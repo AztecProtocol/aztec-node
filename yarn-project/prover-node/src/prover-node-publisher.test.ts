@@ -106,7 +106,6 @@ describe('prover-node-publisher', () => {
         attestationsHash: Buffer32.fromString(computeAttestationsHash(postedAttestations)),
         payloadDigest: Buffer32.ZERO, // unused,
         headerHash: Buffer32.ZERO, // unused,
-        blobCommitmentsHash: Buffer32.ZERO, // unused,
         outHash: '0x', // unused,
         slotNumber: SlotNumber(0), // unused,
         feeHeader: {
@@ -502,7 +501,6 @@ describe('prover-node-publisher', () => {
         attestationsHash: Buffer32.fromString(computeAttestationsHash(postedAttestations)),
         payloadDigest: Buffer32.ZERO,
         headerHash: Buffer32.ZERO,
-        blobCommitmentsHash: Buffer32.ZERO,
         outHash: '0x',
         slotNumber: SlotNumber(0),
         feeHeader: { excessMana: 0n, manaUsed: 0n, ethPerFeeAsset: 0n, protocolFee: 0n, proverCost: 0n },
@@ -641,7 +639,6 @@ describe('prover-node-publisher', () => {
         attestationsHash: Buffer32.fromString(computeAttestationsHash(postedAttestations)),
         payloadDigest: Buffer32.ZERO, // unused,
         headerHash: Buffer32.ZERO, // unused,
-        blobCommitmentsHash: Buffer32.ZERO, // unused,
         outHash: '0x', // unused,
         slotNumber: SlotNumber(0), // unused,
         feeHeader: {

@@ -181,7 +181,6 @@ export type FeeHeader = {
 export type CheckpointLog = {
   archive: Fr;
   headerHash: Buffer32;
-  blobCommitmentsHash: Buffer32;
   attestationsHash: Buffer32;
   payloadDigest: Buffer32;
   slotNumber: SlotNumber;
@@ -202,13 +201,12 @@ export type L1FeeData = {
  */
 export enum TempCheckpointLogField {
   HeaderHash = 0,
-  BlobCommitmentsHash = 1,
-  OutHash = 2,
-  AttestationsHash = 3,
-  PayloadDigest = 4,
-  SlotNumber = 5,
-  FeeHeader = 6,
-  InboxRollingHash = 7,
+  OutHash = 1,
+  AttestationsHash = 2,
+  PayloadDigest = 3,
+  SlotNumber = 4,
+  FeeHeader = 5,
+  InboxRollingHash = 6,
 }
 
 /**
@@ -850,7 +848,6 @@ export class RollupContract {
     return {
       archive: Fr.fromString(result.archive),
       headerHash: Buffer32.fromString(result.headerHash),
-      blobCommitmentsHash: Buffer32.fromString(result.blobCommitmentsHash),
       attestationsHash: Buffer32.fromString(result.attestationsHash),
       payloadDigest: Buffer32.fromString(result.payloadDigest),
       slotNumber: SlotNumber.fromBigInt(result.slotNumber),
@@ -1135,8 +1132,8 @@ export class RollupContract {
    * the L1 contract reads during `propose()` for the checkpoint that builds on top of it (proposer
    * pipelining simulation). Mirrors the writes done by `ProposeLib.addTempCheckpointLog`.
    *
-   * `blobCommitmentsHash` and `attestationsHash` are intentionally not exposed here — the propose path
-   * never asserts against them, so leaving them at storage zero is harmless.
+   * `attestationsHash` is intentionally not exposed here — the propose path never asserts against it, so leaving
+   * it at storage zero is harmless.
    *
    * One diff entry is emitted per storage word touched, so words left out keep their on-chain values.
    * `slotNumber` and the two inbox consumption counts share a word: any of them rewrites all three.
@@ -1485,14 +1482,6 @@ export class RollupContract {
       address = address.toString();
     }
     return (await this.rollup.read.getStatus([address])) as AttesterStatus;
-  }
-
-  async getBlobCommitmentsHash(checkpointNumber: CheckpointNumber): Promise<Buffer32> {
-    return Buffer32.fromString(await this.rollup.read.getBlobCommitmentsHash([BigInt(checkpointNumber)]));
-  }
-
-  async getCurrentBlobCommitmentsHash(): Promise<Buffer32> {
-    return Buffer32.fromString(await this.rollup.read.getCurrentBlobCommitmentsHash());
   }
 
   public getAttesterExitWindow(): Promise<bigint> {

@@ -50,7 +50,6 @@ import { Buffer32 } from '@aztec-labs/foundation/buffer';
 import { times, timesParallel } from '@aztec-labs/foundation/collection';
 import { SecretValue } from '@aztec-labs/foundation/config';
 import { Secp256k1Signer, flipSignature } from '@aztec-labs/foundation/crypto/secp256k1-signer';
-import { sha256ToField } from '@aztec-labs/foundation/crypto/sha256';
 import { Fr } from '@aztec-labs/foundation/curves/bn254';
 import { EthAddress } from '@aztec-labs/foundation/eth-address';
 import { createLogger } from '@aztec-labs/foundation/log';
@@ -686,8 +685,6 @@ describeAcrossL1Forks('L1Publisher integration', () => {
         const checkpointBlobFields = checkpoint.toBlobFields();
         const blockBlobs = await getBlobsPerL1Block(checkpointBlobFields);
 
-        const prevBlobAccumulatorHash = (await rollup.getCurrentBlobCommitmentsHash()).toBuffer();
-
         blocks.push(block);
         blockBlobFieldsPerCheckpoint.push(checkpoint.blocks.map(b => b.toBlobFields()));
 
@@ -724,27 +721,6 @@ describeAcrossL1Forks('L1Publisher integration', () => {
         });
         expect(logs).toHaveLength(i + 1);
         expect(logs[i].args.checkpointNumber).toEqual(BigInt(i + 1));
-        const thisCheckpointNumber = checkpoint.number;
-        const prevCheckpointNumber = CheckpointNumber(thisCheckpointNumber - 1);
-        const isFirstCheckpointOfEpoch =
-          thisCheckpointNumber == CheckpointNumber(1) ||
-          (await rollup.getEpochNumberForCheckpoint(thisCheckpointNumber)) >
-            (await rollup.getEpochNumberForCheckpoint(prevCheckpointNumber));
-        const currentBlobAccumulatorHash = (await rollup.getCurrentBlobCommitmentsHash()).toBuffer();
-        // The first blob of the epoch initializes the hash, and each step hashes a flag byte marking the first blob of
-        // its checkpoint (true, i.e. 0x01, for the epoch's first blob; j === 0 afterwards, 0x01 or 0x00), which binds
-        // how the blobs split into checkpoints.
-        let expectedBlobAccumulatorHash = prevBlobAccumulatorHash;
-        blockBlobs
-          .map(b => b.commitment)
-          .forEach((c, j) => {
-            expectedBlobAccumulatorHash = (
-              isFirstCheckpointOfEpoch && j === 0
-                ? sha256ToField([true, c])
-                : sha256ToField([expectedBlobAccumulatorHash, j === 0, c])
-            ).toBuffer();
-          });
-        expect(currentBlobAccumulatorHash).toEqual(expectedBlobAccumulatorHash);
 
         const ethTx = await l1Client.getTransaction({
           hash: logs[i].transactionHash!,

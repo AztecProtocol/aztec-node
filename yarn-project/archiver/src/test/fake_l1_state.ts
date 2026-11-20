@@ -650,7 +650,6 @@ export class FakeL1State {
       return Promise.resolve({
         archive: cpData.checkpoint.archive.root,
         headerHash: Buffer32.ZERO,
-        blobCommitmentsHash: Buffer32.ZERO,
         attestationsHash: cpData.attestationsHash,
         payloadDigest: cpData.payloadDigest,
         slotNumber: cpData.checkpoint.header.slotNumber,

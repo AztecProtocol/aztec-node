@@ -296,18 +296,13 @@ describe('Blob Batching', () => {
     const shiftedBatch = await BatchedBlobAccumulator.batch(shifted);
     expect(shiftedBatch.blobCommitmentsHash).not.toEqual(honestBatch.blobCommitmentsHash);
 
-    // Run with AZTEC_GENERATE_TEST_DATA=1 to update the noir and L1 test data. The noir test takes its commitments from
-    // the 3-blob case above.
+    // Run with AZTEC_GENERATE_TEST_DATA=1 to update the noir test data. The noir test takes its commitments from the
+    // 3-blob case above.
     updateInlineFndTestData(
       'noir-projects/fnd/noir-protocol-circuits/crates/blob/src/blob_batching.nr',
       'blob_commitments_hash_two_checkpoints_from_ts',
       honestBatch.blobCommitmentsHash.toString(),
     );
-    const l1TestPath = 'l1-contracts/test/rollup/libraries/bloblib/blobCommitmentsHash.t.sol';
-    blobs.forEach((blob, i) =>
-      updateInlineFndTestData(l1TestPath, `C_${i}`, `hex"${blob.commitment.toString('hex')}"`),
-    );
-    updateInlineFndTestData(l1TestPath, 'PROVEN_BLOB_COMMITMENTS_HASH', honestBatch.blobCommitmentsHash.toString());
   });
 });
 
