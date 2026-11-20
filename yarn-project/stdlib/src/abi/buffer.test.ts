@@ -15,36 +15,34 @@ describe('buffer', () => {
     expect(() => bufferAsFields(buffer, 3)).toThrow(/exceeds maximum size/);
   });
 
-  it('pads with zeros when declared length exceeds payload', () => {
-    // Create a small buffer, encode it, then truncate the field array before decoding.
-    const buffer = Buffer.from('aabbccdd', 'hex'); // 4 bytes
-    const fields = bufferAsFields(buffer, 10);
-    // Declared length is 4 bytes, stored in fields[0]. Payload fields follow.
-    // Artificially inflate the declared length to 62 bytes (2 full fields).
-
-    const inflatedFields = [new Fr(62), ...fields.slice(1)];
-    const result = bufferFromFields(inflatedFields);
-    // Result should be exactly 62 bytes: original 4 bytes followed by 58 zero bytes.
-    expect(result.length).toBe(62);
-    expect(result.subarray(0, 4).toString('hex')).toEqual('aabbccdd');
-    expect(result.subarray(4).every(b => b === 0)).toBe(true);
+  it('adds no zero-fields without a target length', () => {
+    const buffer = Buffer.from('ab'.repeat(32), 'hex');
+    const fields = bufferAsFields(buffer);
+    expect(fields).toEqual([
+      new Fr(32),
+      Fr.fromHexString('0x' + 'ab'.repeat(31)),
+      Fr.fromHexString('0xab' + '00'.repeat(30)),
+    ]);
+    expect(bufferAsFields(Buffer.alloc(0))).toEqual([Fr.ZERO]);
   });
 
-  it('pads with zeros when payload fields are truncated', () => {
-    // Simulate the blob reconstruction scenario: declared length says 93 bytes (3 fields),
-    // but only 1 payload field is present.
+  it('cuts a declared length above the bytes the fields carry', () => {
+    const fields = [new Fr(93), Fr.fromBuffer(Buffer.from('00' + 'ab'.repeat(31), 'hex'))];
+    expect(bufferFromFields(fields)).toEqual(Buffer.from('ab'.repeat(31), 'hex'));
+  });
 
-    const payloadField = Fr.fromBuffer(
-      Buffer.from('00' + 'ab'.repeat(31), 'hex'), // 31 bytes of 0xab
-    );
-    // Declared length = 93 bytes (would need 3 fields), but only 1 field in payload.
-    const fields = [new Fr(93), payloadField];
-    const result = bufferFromFields(fields);
-    expect(result.length).toBe(93);
-    // First 31 bytes come from the single payload field.
-    expect(result.subarray(0, 31).every(b => b === 0xab)).toBe(true);
-    // Remaining 62 bytes are zero-padded.
-    expect(result.subarray(31).every(b => b === 0)).toBe(true);
+  it('cuts a declared length as large as a field', () => {
+    const fields = [new Fr(Fr.MODULUS - 1n), Fr.fromBuffer(Buffer.from('00' + 'ab'.repeat(31), 'hex'))];
+    expect(bufferFromFields(fields)).toEqual(Buffer.from('ab'.repeat(31), 'hex'));
+  });
+
+  it('ignores the bytes after the declared length and the top byte of each field', () => {
+    const fields = [new Fr(2), Fr.fromBuffer(Buffer.from('20' + 'ab'.repeat(31), 'hex')), Fr.ONE];
+    expect(bufferFromFields(fields)).toEqual(Buffer.from('abab', 'hex'));
+  });
+
+  it('decodes a declared length with no fields after it to an empty buffer', () => {
+    expect(bufferFromFields([new Fr(10)])).toEqual(Buffer.alloc(0));
   });
 
   it('returns exact buffer when payload matches declared length', () => {

@@ -1,4 +1,5 @@
 import {
+  CONTRACT_CLASS_LOG_HEADER_LENGTH,
   CONTRACT_CLASS_LOG_SIZE_IN_FIELDS,
   CONTRACT_CLASS_PUBLISHED_MAGIC_VALUE,
   MAX_CONTRACT_CLASS_LOGS_PER_TX,
@@ -10,7 +11,8 @@ import { Fr } from '@aztec-labs/foundation/curves/bn254';
 import { ProtocolContractAddress } from '@aztec-labs/protocol-contracts';
 import { bufferAsFields } from '@aztec-labs/stdlib/abi';
 import { AztecAddress } from '@aztec-labs/stdlib/aztec-address';
-import { computeContractClassId, computePublicBytecodeCommitment } from '@aztec-labs/stdlib/contract';
+import { computeContractClassId } from '@aztec-labs/stdlib/contract';
+import { computeContractClassLogPayloadDigest } from '@aztec-labs/stdlib/hash';
 import { LogHash, ScopedLogHash } from '@aztec-labs/stdlib/kernel';
 import { ContractClassLog, ContractClassLogFields, PrivateLog } from '@aztec-labs/stdlib/logs';
 import { mockTx } from '@aztec-labs/stdlib/testing';
@@ -21,9 +23,9 @@ import {
   TX_ERROR_CONTRACT_CLASS_LOGS,
   TX_ERROR_CONTRACT_CLASS_LOG_COUNT,
   TX_ERROR_CONTRACT_CLASS_LOG_LENGTH,
+  TX_ERROR_CONTRACT_CLASS_LOG_PADDING,
   TX_ERROR_INCORRECT_CALLDATA,
   TX_ERROR_INCORRECT_CONTRACT_CLASS_ID,
-  TX_ERROR_MALFORMED_CONTRACT_CLASS_LOG,
   TX_ERROR_PRIVATE_LOG_PADDING,
   type Tx,
 } from '@aztec-labs/stdlib/tx';
@@ -42,24 +44,27 @@ const mockTxs = (numTxs: number) =>
   );
 
 // Added separately to avoid slowing down test with large CC logs when not required.
-const mockTxsWithCCLog = (numTxs: number) =>
+// Without a given length, each log's is random, from the header's up to one below the log size, so that a test can make
+// the length cover an extra field.
+const mockTxsWithCCLog = (numTxs: number, emittedLength?: number) =>
   timesParallel(numTxs, async i => {
     const tx = await mockTx(i, {
       numberOfNonRevertiblePublicCallRequests: 2,
       numberOfRevertiblePublicCallRequests: 2,
       hasPublicTeardownCallRequest: true,
     });
-    // The length is at least 1 and at most CONTRACT_CLASS_LOG_SIZE_IN_FIELDS - 1.
-    // -1 so that we can tweak the fields to have an extra field.
     const emittedLengths = times(
       MAX_CONTRACT_CLASS_LOGS_PER_TX,
-      () => 1 + randomInt(CONTRACT_CLASS_LOG_SIZE_IN_FIELDS - 2),
+      () =>
+        emittedLength ??
+        CONTRACT_CLASS_LOG_HEADER_LENGTH +
+          randomInt(CONTRACT_CLASS_LOG_SIZE_IN_FIELDS - CONTRACT_CLASS_LOG_HEADER_LENGTH),
     );
     const logs = times(MAX_CONTRACT_CLASS_LOGS_PER_TX, i => ContractClassLogFields.random(emittedLengths[i]));
     const logHashes = await Promise.all(
       logs.map(async (log, i) =>
         LogHash.from({
-          value: await log.hash(),
+          value: await log.hash(emittedLengths[i]),
           length: emittedLengths[i],
         }).scope(await AztecAddress.random()),
       ),
@@ -339,51 +344,85 @@ describe('TxDataValidator', () => {
   //   await expectInvalid(badTxs[1], 'Incorrectly sorted contract class logs');
   // });
 
-  it('rejects txs with mismatched contract class logs', async () => {
-    const goodTxs = await mockTxsWithCCLog(3);
-    const badTxs = await mockTxsWithCCLog(2);
+  describe('contract class log fields', () => {
+    /** The fields of the tx's only contract class log and the kernel's log hash for it. */
+    const getLog = (tx: Tx) => ({
+      fields: tx.contractClassLogFields[0].fields,
+      logHash: tx.data.forPublic!.nonRevertibleAccumulatedData.contractClassLogsHashes[0].logHash,
+    });
 
-    const badLogHash = badTxs[0].data.forPublic!.nonRevertibleAccumulatedData.contractClassLogsHashes[0];
-    badLogHash.logHash.value = badLogHash.value.add(Fr.ONE);
-    badTxs[0].data.forPublic!.nonRevertibleAccumulatedData.contractClassLogsHashes[0] = badLogHash;
-    badTxs[1].contractClassLogFields[0].fields[0] = badTxs[1].contractClassLogFields[0].fields[0].add(Fr.ONE);
+    it('accepts logs whose fields match the kernel log hashes and lengths', async () => {
+      await expectValid(await mockTxsWithCCLog(3));
+      await expectValid(await mockTxsWithCCLog(1, CONTRACT_CLASS_LOG_HEADER_LENGTH));
+      await expectValid(await mockTxsWithCCLog(1, CONTRACT_CLASS_LOG_SIZE_IN_FIELDS));
+    });
 
-    await expectValid(goodTxs);
+    it('rejects a changed payload field', async () => {
+      const [tx] = await mockTxsWithCCLog(1, 100);
+      const { fields, logHash } = getLog(tx);
+      fields[logHash.length - 1] = fields[logHash.length - 1].add(Fr.ONE);
+      await expectInvalid(tx, TX_ERROR_CONTRACT_CLASS_LOGS);
+    });
 
-    await expectInvalid(badTxs[0], TX_ERROR_CONTRACT_CLASS_LOGS);
-    await expectInvalid(badTxs[1], TX_ERROR_CONTRACT_CLASS_LOGS);
-  });
+    it('rejects a changed header field', async () => {
+      const [tx] = await mockTxsWithCCLog(1, 100);
+      const { fields } = getLog(tx);
+      fields[CONTRACT_CLASS_LOG_HEADER_LENGTH - 1] = fields[CONTRACT_CLASS_LOG_HEADER_LENGTH - 1].add(Fr.ONE);
+      await expectInvalid(tx, TX_ERROR_CONTRACT_CLASS_LOGS);
+    });
 
-  it('rejects txs with mismatched contract class logs length', async () => {
-    const goodTxs = await mockTxsWithCCLog(1);
-    const badTxs = await mockTxsWithCCLog(2);
+    it('rejects a changed kernel hash', async () => {
+      const [tx] = await mockTxsWithCCLog(1, 100);
+      const { logHash } = getLog(tx);
+      logHash.value = logHash.value.add(Fr.ONE);
+      await expectInvalid(tx, TX_ERROR_CONTRACT_CLASS_LOGS);
+    });
 
-    // Cover a trailing zero field. The hash is unchanged, since it covers the full padded log.
-    badTxs[1].data.forPublic!.nonRevertibleAccumulatedData.contractClassLogsHashes[0].logHash.length += 1;
+    it('rejects a length that covers a trailing zero field', async () => {
+      const [tx] = await mockTxsWithCCLog(1, 100);
+      getLog(tx).logHash.length += 1;
+      await expectInvalid(tx, TX_ERROR_CONTRACT_CLASS_LOGS);
+    });
 
-    // Add an extra non-zero field.
-    const log = badTxs[0].contractClassLogFields[0];
-    const logHash = badTxs[0].data.forPublic!.nonRevertibleAccumulatedData.contractClassLogsHashes[0].logHash;
-    log.fields[logHash.length] = Fr.ONE;
-    // Update the corresponding hash because changing the raw log results in an incorrect hash, which throws first.
-    logHash.value = await log.hash();
+    it('rejects a length that leaves out a non-zero field', async () => {
+      const [tx] = await mockTxsWithCCLog(1, 100);
+      getLog(tx).logHash.length -= 1;
+      await expectInvalid(tx, TX_ERROR_CONTRACT_CLASS_LOG_PADDING);
+    });
 
-    await expectValid(goodTxs);
+    it('rejects non-zero fields after the length', async () => {
+      const [tx] = await mockTxsWithCCLog(1, 100);
+      const { fields, logHash } = getLog(tx);
+      fields[CONTRACT_CLASS_LOG_SIZE_IN_FIELDS - 1] = Fr.ONE;
+      // The hash covers only the first `length` fields, so it still matches.
+      expect(logHash.value).toEqual(await tx.contractClassLogFields[0].hash(logHash.length));
+      await expectInvalid(tx, TX_ERROR_CONTRACT_CLASS_LOG_PADDING);
+    });
 
-    await expectInvalid(badTxs[0], TX_ERROR_CONTRACT_CLASS_LOG_LENGTH);
-    await expectInvalid(badTxs[1], TX_ERROR_CONTRACT_CLASS_LOG_LENGTH);
-  });
+    it('rejects a length shorter than the header', async () => {
+      const [tx] = await mockTxsWithCCLog(1, CONTRACT_CLASS_LOG_HEADER_LENGTH - 1);
+      await expectInvalid(tx, TX_ERROR_CONTRACT_CLASS_LOG_LENGTH);
+    });
 
-  it('rejects txs with a zero-length contract class log', async () => {
-    const [tx] = await mockTxs(1);
-    const log = ContractClassLogFields.empty();
-    tx.contractClassLogFields.push(log);
-    tx.data.forPublic!.nonRevertibleAccumulatedData.contractClassLogsHashes[0] = LogHash.from({
-      value: await log.hash(),
-      length: 0,
-    }).scope(await AztecAddress.random());
+    it('rejects a length longer than the log', async () => {
+      const [tx] = await mockTxsWithCCLog(1, CONTRACT_CLASS_LOG_SIZE_IN_FIELDS);
+      const { logHash } = getLog(tx);
+      logHash.length += 1;
+      logHash.value = await tx.contractClassLogFields[0].hash(logHash.length);
+      await expectInvalid(tx, TX_ERROR_CONTRACT_CLASS_LOG_LENGTH);
+    });
 
-    await expectInvalid(tx, TX_ERROR_CONTRACT_CLASS_LOG_LENGTH);
+    it('rejects a zero-length log', async () => {
+      const [tx] = await mockTxs(1);
+      const log = ContractClassLogFields.empty();
+      tx.contractClassLogFields.push(log);
+      tx.data.forPublic!.nonRevertibleAccumulatedData.contractClassLogsHashes[0] = LogHash.from({
+        value: await log.hash(0),
+        length: 0,
+      }).scope(await AztecAddress.random());
+
+      await expectInvalid(tx, TX_ERROR_CONTRACT_CLASS_LOG_LENGTH);
+    });
   });
 
   describe('private log padding', () => {
@@ -433,148 +472,81 @@ describe('TxDataValidator', () => {
   describe('contract class id validation', () => {
     /**
      * Builds a ContractClassLog encoding a ContractClassPublishedEvent.
-     * Layout: [magic, contractClassId, version, artifactHash, privateFunctionsRoot, ...bytecodeAsFields]
+     * Layout: [magic, contractClassId, version, artifactHash, privateFunctionsRoot, ...payload]
+     * @param opts.payload - The published payload. Defaults to the canonical packing of a small bytecode.
+     * @param opts.contractClassId - The class id in the header. Defaults to the one derived from the payload's digest.
      */
-    async function buildContractClassLog(opts?: { contractClassId?: Fr }): Promise<{
-      log: ContractClassLog;
-      emittedLength: number;
-    }> {
+    async function buildContractClassLog(opts?: { payload?: Fr[]; contractClassId?: Fr }): Promise<ContractClassLog> {
       const artifactHash = Fr.random();
       const privateFunctionsRoot = Fr.random();
-      const packedBytecode = Buffer.from('aabbccdd', 'hex');
+      const payload = opts?.payload ?? bufferAsFields(Buffer.from('aabbccdd', 'hex'));
 
-      const bytecodeCommitment = await computePublicBytecodeCommitment(packedBytecode);
-      const correctClassId = await computeContractClassId({
-        artifactHash,
-        privateFunctionsRoot,
-        publicBytecodeCommitment: bytecodeCommitment,
-      });
-      const contractClassId = opts?.contractClassId ?? correctClassId;
+      const contractClassId =
+        opts?.contractClassId ??
+        (await computeContractClassId({
+          artifactHash,
+          privateFunctionsRoot,
+          publicBytecodeCommitment: computeContractClassLogPayloadDigest(payload),
+        }));
 
-      const bytecodeFields = bufferAsFields(packedBytecode, CONTRACT_CLASS_LOG_SIZE_IN_FIELDS);
-      let lastNonZero = bytecodeFields.length - 1;
-      while (lastNonZero >= 0 && bytecodeFields[lastNonZero].isZero()) {
-        lastNonZero--;
-      }
-      const bytecodeEmittedFields = bytecodeFields.slice(0, lastNonZero + 1);
-
-      const headerFields = [
+      const emittedFields = [
         new Fr(CONTRACT_CLASS_PUBLISHED_MAGIC_VALUE),
         contractClassId,
         new Fr(1), // version
         artifactHash,
         privateFunctionsRoot,
+        ...payload,
       ];
-
-      const emittedFields = [...headerFields, ...bytecodeEmittedFields];
-      const emittedLength = emittedFields.length;
-
-      const allFields = [
-        ...emittedFields,
-        ...Array(CONTRACT_CLASS_LOG_SIZE_IN_FIELDS - emittedFields.length).fill(Fr.ZERO),
-      ];
-
-      const fields = new ContractClassLogFields(allFields);
-      const log = new ContractClassLog(ProtocolContractAddress.ContractClassRegistry, fields, emittedLength);
-      return { log, emittedLength };
+      return new ContractClassLog(
+        ProtocolContractAddress.ContractClassRegistry,
+        ContractClassLogFields.fromEmittedFields(emittedFields),
+        emittedFields.length,
+      );
     }
 
-    async function injectContractClassLog(tx: Tx, log: ContractClassLog, emittedLength: number) {
-      tx.contractClassLogFields.push(log.fields);
-      const logHashes = tx.data.forPublic!.nonRevertibleAccumulatedData.contractClassLogsHashes;
-      const emptyIdx = logHashes.findIndex(h => h.isEmpty());
-      if (emptyIdx >= 0) {
-        logHashes[emptyIdx] = LogHash.from({
-          value: await log.fields.hash(),
-          length: emittedLength,
-        }).scope(log.contractAddress);
-      }
-    }
-
-    it('allows transactions with correct contract class ids', async () => {
-      const tx = await mockTx(2, {
+    async function makeTxWithContractClassLog(seed: number, log: ContractClassLog) {
+      const tx = await mockTx(seed, {
         numberOfNonRevertiblePublicCallRequests: 1,
         numberOfRevertiblePublicCallRequests: 0,
       });
-      const { log, emittedLength } = await buildContractClassLog();
-      await injectContractClassLog(tx, log, emittedLength);
+      tx.contractClassLogFields.push(log.fields);
+      tx.data.forPublic!.nonRevertibleAccumulatedData.contractClassLogsHashes[0] = LogHash.from({
+        value: await log.hash(),
+        length: log.emittedLength,
+      }).scope(log.contractAddress);
       await tx.recomputeHash();
+      return tx;
+    }
+
+    it('allows transactions with correct contract class ids', async () => {
+      const tx = await makeTxWithContractClassLog(2, await buildContractClassLog());
+      await expect(validator.validateTx(tx)).resolves.toEqual({ result: 'valid' });
+    });
+
+    it('allows a payload whose last packed field is zero', async () => {
+      const payload = bufferAsFields(Buffer.concat([Buffer.from('aabbccdd', 'hex'), Buffer.alloc(31)]));
+      expect(payload.at(-1)).toEqual(Fr.ZERO);
+      const tx = await makeTxWithContractClassLog(3, await buildContractClassLog({ payload }));
       await expect(validator.validateTx(tx)).resolves.toEqual({ result: 'valid' });
     });
 
     it('rejects transactions with incorrect contract class ids', async () => {
-      const tx = await mockTx(3, {
-        numberOfNonRevertiblePublicCallRequests: 1,
-        numberOfRevertiblePublicCallRequests: 0,
-      });
-      const { log, emittedLength } = await buildContractClassLog({ contractClassId: Fr.random() });
-      await injectContractClassLog(tx, log, emittedLength);
-      await tx.recomputeHash();
+      const tx = await makeTxWithContractClassLog(4, await buildContractClassLog({ contractClassId: Fr.random() }));
       await expect(validator.validateTx(tx)).resolves.toEqual({
         result: 'invalid',
         reason: [TX_ERROR_INCORRECT_CONTRACT_CLASS_ID],
       });
     });
 
-    it('rejects transactions with malformed contract class logs', async () => {
-      const tx = await mockTx(4, {
-        numberOfNonRevertiblePublicCallRequests: 1,
-        numberOfRevertiblePublicCallRequests: 0,
-      });
-      const headerFields = [
-        new Fr(CONTRACT_CLASS_PUBLISHED_MAGIC_VALUE),
-        Fr.random(),
-        new Fr(1),
-        Fr.random(),
-        Fr.random(),
-        new Fr(999999), // bogus bytecode length
-      ];
-      const allFields = [
-        ...headerFields,
-        ...Array(CONTRACT_CLASS_LOG_SIZE_IN_FIELDS - headerFields.length).fill(Fr.ZERO),
-      ];
-      const fields = new ContractClassLogFields(allFields);
-      const log = new ContractClassLog(ProtocolContractAddress.ContractClassRegistry, fields, headerFields.length);
-      await injectContractClassLog(tx, log, headerFields.length);
-      await tx.recomputeHash();
-      const result = await validator.validateTx(tx);
-      expect(result.result).toBe('invalid');
-      expect(result.result === 'invalid' && result.reason[0]).toMatch(
-        new RegExp(`${TX_ERROR_INCORRECT_CONTRACT_CLASS_ID}|${TX_ERROR_MALFORMED_CONTRACT_CLASS_LOG}`),
-      );
-    });
-
-    it('rejects an over-large declared bytecode length without allocating it', async () => {
-      const tx = await mockTx(5, {
-        numberOfNonRevertiblePublicCallRequests: 1,
-        numberOfRevertiblePublicCallRequests: 0,
-      });
-      // A small log that declares a 16 MiB packed-bytecode length. The fixed-size class log can only
-      // carry ~93 KiB, so decoding it must reject rather than Buffer.alloc the attacker-declared size.
+    it('allows a payload that declares more bytes than it publishes, without allocating them', async () => {
+      // The class id commits to the payload as published, whatever bytecode it decodes to.
       const overLargeByteLength = 16 * 1024 * 1024;
-      const headerFields = [
-        new Fr(CONTRACT_CLASS_PUBLISHED_MAGIC_VALUE),
-        Fr.random(),
-        new Fr(1),
-        Fr.random(),
-        Fr.random(),
-        new Fr(overLargeByteLength),
-      ];
-      const allFields = [
-        ...headerFields,
-        ...Array(CONTRACT_CLASS_LOG_SIZE_IN_FIELDS - headerFields.length).fill(Fr.ZERO),
-      ];
-      const fields = new ContractClassLogFields(allFields);
-      const log = new ContractClassLog(ProtocolContractAddress.ContractClassRegistry, fields, headerFields.length);
-      await injectContractClassLog(tx, log, headerFields.length);
-      await tx.recomputeHash();
+      const payload = [new Fr(overLargeByteLength), Fr.random()];
+      const tx = await makeTxWithContractClassLog(5, await buildContractClassLog({ payload }));
 
       const allocSpy = jest.spyOn(Buffer, 'alloc');
       try {
-        const result = await validator.validateTx(tx);
-        expect(result.result).toBe('invalid');
-        expect(result.result === 'invalid' && result.reason[0]).toBe(TX_ERROR_MALFORMED_CONTRACT_CLASS_LOG);
-        // The declared length was never allocated.
+        await expect(validator.validateTx(tx)).resolves.toEqual({ result: 'valid' });
         expect(allocSpy.mock.calls.some(([size]) => Number(size) >= overLargeByteLength)).toBe(false);
       } finally {
         allocSpy.mockRestore();

@@ -1,4 +1,8 @@
-import { CONTRACT_CLASS_LOG_LENGTH, CONTRACT_CLASS_LOG_SIZE_IN_FIELDS } from '@aztec-labs/constants';
+import {
+  CONTRACT_CLASS_LOG_HEADER_LENGTH,
+  CONTRACT_CLASS_LOG_LENGTH,
+  CONTRACT_CLASS_LOG_SIZE_IN_FIELDS,
+} from '@aztec-labs/constants';
 import { times } from '@aztec-labs/foundation/collection';
 import { poseidon2Hash } from '@aztec-labs/foundation/crypto/poseidon';
 import { Fr } from '@aztec-labs/foundation/curves/bn254';
@@ -15,6 +19,7 @@ import type { FieldsOf } from '@aztec-labs/foundation/types';
 import { z } from 'zod';
 
 import { AztecAddress } from '../aztec-address/index.js';
+import { computeContractClassLogPayloadDigest } from '../hash/hash.js';
 
 export class ContractClassLogFields {
   // Below line gives error 'Type instantiation is excessively deep and possibly infinite. ts(2589)'
@@ -106,8 +111,20 @@ export class ContractClassLogFields {
     );
   }
 
-  async hash() {
-    return await poseidon2Hash(this.fields);
+  /**
+   * Computes the hash of the log as emitted with `emittedLength` fields: its header of
+   * `CONTRACT_CLASS_LOG_HEADER_LENGTH` fields, then the digest of its payload (the fields after the header, up to
+   * `emittedLength`, trailing zeros included).
+   */
+  async hash(emittedLength: number): Promise<Fr> {
+    const header = this.fields.slice(0, CONTRACT_CLASS_LOG_HEADER_LENGTH);
+    const payload = this.fields.slice(CONTRACT_CLASS_LOG_HEADER_LENGTH, emittedLength);
+    return await poseidon2Hash([...header, computeContractClassLogPayloadDigest(payload)]);
+  }
+
+  /** Returns whether every field after the first `emittedLength` is zero. */
+  hasZeroPadding(emittedLength: number): boolean {
+    return this.fields.slice(emittedLength).every(f => f.isZero());
   }
 
   clone() {
@@ -194,8 +211,9 @@ export class ContractClassLog {
     );
   }
 
-  async hash() {
-    return await this.fields.hash();
+  /** Computes the hash of the log, which the kernels carry in its `LogHash`. */
+  async hash(): Promise<Fr> {
+    return await this.fields.hash(this.emittedLength);
   }
 
   static get schema() {

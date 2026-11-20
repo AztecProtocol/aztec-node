@@ -1,12 +1,8 @@
-import { CONTRACT_CLASS_PUBLISHED_MAGIC_VALUE, MAX_PACKED_PUBLIC_BYTECODE_SIZE_IN_FIELDS } from '@aztec-labs/constants';
-import { Fr } from '@aztec-labs/foundation/curves/bn254';
-import { FieldReader } from '@aztec-labs/foundation/serialize';
+import { CONTRACT_CLASS_LOG_HEADER_LENGTH, CONTRACT_CLASS_PUBLISHED_MAGIC_VALUE } from '@aztec-labs/constants';
+import type { Fr } from '@aztec-labs/foundation/curves/bn254';
 import { bufferFromFields } from '@aztec-labs/stdlib/abi';
-import {
-  type ContractClassPublic,
-  type ContractClassPublicWithCommitment,
-  computePublicBytecodeCommitment,
-} from '@aztec-labs/stdlib/contract';
+import type { ContractClassPublic, ContractClassPublicWithCommitment } from '@aztec-labs/stdlib/contract';
+import { computeContractClassLogPayloadDigest } from '@aztec-labs/stdlib/hash';
 import type { ContractClassLog } from '@aztec-labs/stdlib/logs';
 
 import { ProtocolContractAddress } from '../protocol_contract_data.js';
@@ -19,6 +15,8 @@ export class ContractClassPublishedEvent {
     public readonly artifactHash: Fr,
     public readonly privateFunctionsRoot: Fr,
     public readonly packedPublicBytecode: Buffer,
+    /** The digest of the log's payload as published, which the class id commits to. */
+    public readonly publicBytecodeCommitment: Fr,
   ) {}
 
   static isContractClassPublishedEvent(log: ContractClassLog) {
@@ -28,35 +26,26 @@ export class ContractClassPublishedEvent {
     );
   }
 
+  /**
+   * Parses the event from a log of the ContractClassRegistry. Every log parses: the bytecode is decoded from the
+   * payload as published, its declared length cut to the bytes the payload carries.
+   */
   static fromLog(log: ContractClassLog) {
     // See how the log is serialized in `noir-projects/fnd/noir-contracts/contracts/protocol/contract_class_registry_contract/src/events/class_published.nr`.
-    const fieldsWithoutTag = log.fields.fields.slice(1);
-    const reader = new FieldReader(fieldsWithoutTag);
-    const contractClassId = reader.readField();
-    const version = reader.readField().toNumber();
-    const artifactHash = reader.readField();
-    const privateFunctionsRoot = reader.readField();
-    const bytecodeFields = reader.readFieldArray(fieldsWithoutTag.length - reader.cursor);
-    // Bound the declared length by both the physical capacity of this log's bytecode encoding and the
-    // protocol's maximum packed public bytecode. Both limits count one length-prefix field, with each
-    // remaining field carrying 31 bytes. The physical bound stops a malformed log declaring a multi-MiB
-    // length backed by a tiny payload and forcing a large allocation during early (pre-proof) validation;
-    // the semantic bound stops a length that decodes here only to fail later when the bytecode commitment
-    // repacks it into fields.
-    const maxByteLength =
-      (Math.min(bytecodeFields.length, MAX_PACKED_PUBLIC_BYTECODE_SIZE_IN_FIELDS) - 1) * (Fr.SIZE_IN_BYTES - 1);
-    const packedPublicBytecode = bufferFromFields(bytecodeFields, maxByteLength);
+    const [, contractClassId, version, artifactHash, privateFunctionsRoot] = log.fields.fields;
+    const payload = log.fields.fields.slice(CONTRACT_CLASS_LOG_HEADER_LENGTH, log.emittedLength);
 
     return new ContractClassPublishedEvent(
       contractClassId,
-      version,
+      version.toNumberUnsafe(),
       artifactHash,
       privateFunctionsRoot,
-      packedPublicBytecode,
+      bufferFromFields(payload),
+      computeContractClassLogPayloadDigest(payload),
     );
   }
 
-  /** Converts the event to a contract class, without computing or validating the bytecode commitment. */
+  /** Converts the event to a contract class, without its bytecode commitment. */
   toContractClassPublic(): ContractClassPublic {
     return {
       id: this.contractClassId,
@@ -67,10 +56,9 @@ export class ContractClassPublishedEvent {
     };
   }
 
-  /** Converts the event to a contract class with its bytecode commitment (expensive). */
-  async toContractClassPublicWithBytecodeCommitment(): Promise<ContractClassPublicWithCommitment> {
-    const publicBytecodeCommitment = await computePublicBytecodeCommitment(this.packedPublicBytecode);
-    return { ...this.toContractClassPublic(), publicBytecodeCommitment };
+  /** Converts the event to a contract class with its bytecode commitment. */
+  toContractClassPublicWithBytecodeCommitment(): ContractClassPublicWithCommitment {
+    return { ...this.toContractClassPublic(), publicBytecodeCommitment: this.publicBytecodeCommitment };
   }
 
   public static extractContractClassEvents(logs: ContractClassLog[]): ContractClassPublishedEvent[] {

@@ -12,10 +12,10 @@ import '@aztec-labs/stdlib/testing/jest';
 
 import { ContractClassStore } from './contract_class_store.js';
 
-async function withCommitment(contractClass: ContractClassPublic): Promise<ContractClassPublicWithCommitment> {
+function withCommitment(contractClass: ContractClassPublic): ContractClassPublicWithCommitment {
   return {
     ...contractClass,
-    publicBytecodeCommitment: await computePublicBytecodeCommitment(contractClass.packedBytecode),
+    publicBytecodeCommitment: computePublicBytecodeCommitment(contractClass.packedBytecode),
   };
 }
 
@@ -32,7 +32,7 @@ describe('ContractClassStore', () => {
 
     beforeEach(async () => {
       contractClass = await makeContractClassPublic();
-      await contractClassStore.addContractClasses([await withCommitment(contractClass)], BlockNumber(blockNum));
+      await contractClassStore.addContractClasses([withCommitment(contractClass)], BlockNumber(blockNum));
     });
 
     it('returns previously stored contract class', async () => {
@@ -46,15 +46,15 @@ describe('ContractClassStore', () => {
 
     it('throws if the same contract class is added again at a different block', async () => {
       await expect(
-        contractClassStore.addContractClasses([await withCommitment(contractClass)], BlockNumber(blockNum + 1)),
+        contractClassStore.addContractClasses([withCommitment(contractClass)], BlockNumber(blockNum + 1)),
       ).rejects.toThrow(/already exists/);
     });
 
     it('treats re-adding the same contract class at the same block as a no-op (A-1350)', async () => {
       // An L1 reorg can re-present an already-stored checkpoint, replaying this class at the same block.
-      const originalCommitment = await computePublicBytecodeCommitment(contractClass.packedBytecode);
+      const originalCommitment = computePublicBytecodeCommitment(contractClass.packedBytecode);
       await expect(
-        contractClassStore.addContractClasses([await withCommitment(contractClass)], BlockNumber(blockNum)),
+        contractClassStore.addContractClasses([withCommitment(contractClass)], BlockNumber(blockNum)),
       ).resolves.not.toThrow();
       await expect(contractClassStore.getContractClass(contractClass.id)).resolves.toMatchObject(contractClass);
       await expect(contractClassStore.getBytecodeCommitment(contractClass.id)).resolves.toEqual(originalCommitment);
@@ -71,9 +71,9 @@ describe('ContractClassStore', () => {
 
     it('reports success for batch adds and deletes', async () => {
       const other = await makeContractClassPublic();
-      await expect(
-        contractClassStore.addContractClasses([await withCommitment(other)], BlockNumber(blockNum)),
-      ).resolves.toBe(true);
+      await expect(contractClassStore.addContractClasses([withCommitment(other)], BlockNumber(blockNum))).resolves.toBe(
+        true,
+      );
       await expect(
         contractClassStore.deleteContractClasses([contractClass, other], BlockNumber(blockNum)),
       ).resolves.toBe(true);
@@ -90,13 +90,13 @@ describe('ContractClassStore', () => {
     beforeEach(async () => {
       const base = await makeContractClassPublic();
       protocolClass = { ...base, id: ProtocolContractClassId.ContractClassRegistry };
-      await contractClassStore.addContractClasses([await withCommitment(protocolClass)], BlockNumber(preloadBlock));
+      await contractClassStore.addContractClasses([withCommitment(protocolClass)], BlockNumber(preloadBlock));
     });
 
     it('treats re-publish of a preloaded protocol class as a no-op and keeps it queryable', async () => {
-      const originalCommitment = await computePublicBytecodeCommitment(protocolClass.packedBytecode);
+      const originalCommitment = computePublicBytecodeCommitment(protocolClass.packedBytecode);
       await expect(
-        contractClassStore.addContractClasses([await withCommitment(protocolClass)], BlockNumber(50)),
+        contractClassStore.addContractClasses([withCommitment(protocolClass)], BlockNumber(50)),
       ).resolves.not.toThrow();
       await expect(contractClassStore.getContractClass(protocolClass.id)).resolves.toMatchObject(protocolClass);
       // The block-0 preload must be left untouched: the re-publish must not clobber the stored bytecode commitment.
@@ -110,9 +110,9 @@ describe('ContractClassStore', () => {
 
     it('still throws when a non-protocol class is added twice', async () => {
       const nonProtocolClass = await makeContractClassPublic(123);
-      await contractClassStore.addContractClasses([await withCommitment(nonProtocolClass)], BlockNumber(10));
+      await contractClassStore.addContractClasses([withCommitment(nonProtocolClass)], BlockNumber(10));
       await expect(
-        contractClassStore.addContractClasses([await withCommitment(nonProtocolClass)], BlockNumber(11)),
+        contractClassStore.addContractClasses([withCommitment(nonProtocolClass)], BlockNumber(11)),
       ).rejects.toThrow(/already exists/);
     });
   });

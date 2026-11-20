@@ -68,7 +68,7 @@ describe('public_processor', () => {
     tx.contractClassLogFields.push(logFields);
 
     const contractClassLogHash = LogHash.from({
-      value: await logFields.hash(),
+      value: await logFields.hash(emittedLength),
       length: emittedLength,
     }).scope(contractAddress);
     if (revertible) {

@@ -179,6 +179,16 @@ export function computeCalldataHash(calldata: Fr[]): Promise<Fr> {
 }
 
 /**
+ * Computes the digest of a contract class log's payload: the SHA-256 of its fields, each as 32 big-endian bytes, as a
+ * field (the hash's first 31 bytes). For the payload of a contract class publication, this is the class's public
+ * bytecode commitment.
+ * @param payload - The fields of the log after its header.
+ */
+export function computeContractClassLogPayloadDigest(payload: Fr[]): Fr {
+  return sha256ToField(payload);
+}
+
+/**
  * Computes the hash of the private content of an L1 to L2 message.
  * @dev Used for the L1 to L2 message flow and for the TransparentNote.
  * @param privateContent - The private content of the message (e.g. `[claimSecret]`)

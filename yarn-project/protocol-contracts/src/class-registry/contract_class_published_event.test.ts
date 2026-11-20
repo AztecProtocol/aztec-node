@@ -6,6 +6,8 @@ import {
 import { Fr } from '@aztec-labs/foundation/curves/bn254';
 import { setupCustomSnapshotSerializers } from '@aztec-labs/foundation/testing';
 import { bufferAsFields } from '@aztec-labs/stdlib/abi';
+import { computePublicBytecodeCommitment } from '@aztec-labs/stdlib/contract';
+import { computeContractClassLogPayloadDigest } from '@aztec-labs/stdlib/hash';
 import { ContractClassLog, ContractClassLogFields } from '@aztec-labs/stdlib/logs';
 import { Buffer } from 'buffer';
 
@@ -13,24 +15,20 @@ import { ProtocolContractAddress } from '../protocol_contract_data.js';
 import { getSampleContractClassPublishedEventPayload } from '../tests/fixtures.js';
 import { ContractClassPublishedEvent } from './contract_class_published_event.js';
 
-/**
- * Builds a fixed-width ContractClassPublished log whose bytecode encoding declares `byteLength` bytes
- * but carries no payload bytes, as malformed log data within the physical log width would.
- */
-function buildPublicationLogWithDeclaredLength(byteLength: number): ContractClassLog {
-  const fields = [
+/** Builds a ContractClassPublished log that publishes exactly `payload` after its header. */
+function buildPublicationLog(payload: Fr[]): ContractClassLog {
+  const emittedFields = [
     new Fr(CONTRACT_CLASS_PUBLISHED_MAGIC_VALUE),
     Fr.random(), // contractClassId
     new Fr(1), // version
     Fr.random(), // artifactHash
     Fr.random(), // privateFunctionsRoot
-    new Fr(byteLength),
+    ...payload,
   ];
-  const padded = [...fields, ...Array(CONTRACT_CLASS_LOG_SIZE_IN_FIELDS - fields.length).fill(Fr.ZERO)];
   return new ContractClassLog(
     ProtocolContractAddress.ContractClassRegistry,
-    new ContractClassLogFields(padded),
-    fields.length,
+    ContractClassLogFields.fromEmittedFields(emittedFields),
+    emittedFields.length,
   );
 }
 
@@ -47,51 +45,63 @@ describe('ContractClassPublishedEvent', () => {
     expect(event).toMatchSnapshot();
   });
 
+  it('gives back the bytecode of a canonical payload, with its commitment', () => {
+    const bytecode = Buffer.from('aabbccdd'.repeat(20), 'hex');
+    const event = ContractClassPublishedEvent.fromLog(buildPublicationLog(bufferAsFields(bytecode)));
+
+    expect(event.packedPublicBytecode).toEqual(bytecode);
+    expect(event.publicBytecodeCommitment).toEqual(computePublicBytecodeCommitment(bytecode));
+  });
+
+  it('gives back the bytecode of a canonical payload whose last packed field is zero', () => {
+    const bytecode = Buffer.concat([Buffer.from('aabbccdd', 'hex'), Buffer.alloc(40)]);
+    const payload = bufferAsFields(bytecode);
+    expect(payload.at(-1)).toEqual(Fr.ZERO);
+
+    const event = ContractClassPublishedEvent.fromLog(buildPublicationLog(payload));
+
+    expect(event.packedPublicBytecode).toEqual(bytecode);
+    expect(event.publicBytecodeCommitment).toEqual(computePublicBytecodeCommitment(bytecode));
+  });
+
+  it('gives back the empty bytecode', () => {
+    const event = ContractClassPublishedEvent.fromLog(buildPublicationLog(bufferAsFields(Buffer.alloc(0))));
+
+    expect(event.packedPublicBytecode).toEqual(Buffer.alloc(0));
+    expect(event.publicBytecodeCommitment).toEqual(computePublicBytecodeCommitment(Buffer.alloc(0)));
+  });
+
+  it('cuts a declared bytecode length above the published bytes, and commits to the payload as published', () => {
+    const chunk = Fr.fromBuffer(Buffer.from('00' + 'ab'.repeat(31), 'hex'));
+    const payload = [new Fr(Fr.MODULUS - 1n), chunk, chunk];
+
+    const event = ContractClassPublishedEvent.fromLog(buildPublicationLog(payload));
+
+    expect(event.packedPublicBytecode).toEqual(Buffer.from('ab'.repeat(62), 'hex'));
+    expect(event.publicBytecodeCommitment).toEqual(computeContractClassLogPayloadDigest(payload));
+  });
+
+  it('decodes no bytecode from an empty payload', () => {
+    const event = ContractClassPublishedEvent.fromLog(buildPublicationLog([]));
+
+    expect(event.packedPublicBytecode).toEqual(Buffer.alloc(0));
+    expect(event.publicBytecodeCommitment).toEqual(computeContractClassLogPayloadDigest([]));
+  });
+
   it('fits a max-size public bytecode within CONTRACT_CLASS_LOG_SIZE_IN_FIELDS', () => {
-    // Create a bytecode that fills the maximum allowed size.
-    // bufferAsFields encodes as [length_in_bytes, ...31-byte-chunks, ...zero-padding] up to the target length.
     // The max bytecode in bytes is (MAX_PACKED_PUBLIC_BYTECODE_SIZE_IN_FIELDS - 1) * 31,
     // since one field is used for the length prefix.
     const maxBytecodeBytes = (MAX_PACKED_PUBLIC_BYTECODE_SIZE_IN_FIELDS - 1) * 31;
     const maxBytecode = Buffer.alloc(maxBytecodeBytes, 0xab);
 
-    // Encode the bytecode as fields (same encoding used in the Noir contract).
-    const bytecodeFields = bufferAsFields(maxBytecode, MAX_PACKED_PUBLIC_BYTECODE_SIZE_IN_FIELDS);
-    expect(bytecodeFields).toHaveLength(MAX_PACKED_PUBLIC_BYTECODE_SIZE_IN_FIELDS);
+    const payload = bufferAsFields(maxBytecode);
+    expect(payload).toHaveLength(MAX_PACKED_PUBLIC_BYTECODE_SIZE_IN_FIELDS);
 
-    // The event header: [magic, contractClassId, version, artifactHash, privateFunctionsRoot]
-    const headerFields = [
-      new Fr(CONTRACT_CLASS_PUBLISHED_MAGIC_VALUE),
-      Fr.random(), // contractClassId
-      new Fr(1), // version
-      Fr.random(), // artifactHash
-      Fr.random(), // privateFunctionsRoot
-    ];
-
-    // This is the main assertion: the CONTRACT_CLASS_LOG_SIZE_IN_FIELDS is enough such that
-    // a max-size bytecode can be included in the event log together with the header fields
-    const totalFields = headerFields.length + bytecodeFields.length;
-    expect(totalFields).toBeLessThanOrEqual(CONTRACT_CLASS_LOG_SIZE_IN_FIELDS);
-
-    // Verify it round-trips through ContractClassLog and ContractClassPublishedEvent.
-    const allFields = [...headerFields, ...bytecodeFields];
-    const padded = [...allFields, ...Array(CONTRACT_CLASS_LOG_SIZE_IN_FIELDS - allFields.length).fill(Fr.ZERO)];
-    const logFields = new ContractClassLogFields(padded);
-    const log = new ContractClassLog(ProtocolContractAddress.ContractClassRegistry, logFields, allFields.length);
-
+    const log = buildPublicationLog(payload);
+    expect(log.emittedLength).toBeLessThanOrEqual(CONTRACT_CLASS_LOG_SIZE_IN_FIELDS);
     expect(ContractClassPublishedEvent.isContractClassPublishedEvent(log)).toBe(true);
 
     const event = ContractClassPublishedEvent.fromLog(log);
     expect(event.packedPublicBytecode).toEqual(maxBytecode);
-  });
-
-  it('rejects a declared bytecode length one byte over the packed public bytecode limit', () => {
-    const maxBytecodeBytes = (MAX_PACKED_PUBLIC_BYTECODE_SIZE_IN_FIELDS - 1) * (Fr.SIZE_IN_BYTES - 1);
-    const log = buildPublicationLogWithDeclaredLength(maxBytecodeBytes + 1);
-
-    expect(ContractClassPublishedEvent.isContractClassPublishedEvent(log)).toBe(true);
-    expect(() => ContractClassPublishedEvent.fromLog(log)).toThrow(
-      `Declared byte length ${maxBytecodeBytes + 1} exceeds maximum ${maxBytecodeBytes}`,
-    );
   });
 });

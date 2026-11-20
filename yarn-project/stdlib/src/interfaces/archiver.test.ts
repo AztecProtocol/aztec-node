@@ -226,7 +226,7 @@ describe('ArchiverApiSchema', () => {
   it('getBytecodeCommitment', async () => {
     const contractClass = await getContractClassFromArtifact(artifact);
     const result = await context.client.getBytecodeCommitment(Fr.random());
-    expect(result).toEqual(await computePublicBytecodeCommitment(contractClass.packedBytecode));
+    expect(result).toEqual(computePublicBytecodeCommitment(contractClass.packedBytecode));
   });
 
   it('getContractClassIds', async () => {

@@ -34,6 +34,7 @@ export const TX_ERROR_CONTRACT_CLASS_LOG_COUNT = 'Mismatched number of contract 
 export const TX_ERROR_CONTRACT_CLASS_LOG_LENGTH = 'Incorrect contract class logs length';
 export const TX_ERROR_CONTRACT_CLASS_LOGS = 'Mismatched contract class logs';
 export const TX_ERROR_CONTRACT_CLASS_LOG_SORTING = 'Incorrectly sorted contract class logs';
+export const TX_ERROR_CONTRACT_CLASS_LOG_PADDING = 'Non-zero contract class log fields beyond emitted length';
 export const TX_ERROR_PRIVATE_LOG_PADDING = 'Non-zero private log fields beyond emitted length';
 export const TX_ERROR_INCORRECT_HASH = 'Incorrect tx hash';
 
@@ -49,7 +50,6 @@ export const TX_ERROR_MALFORMED_CONTRACT_INSTANCE_LOG = 'Failed to parse contrac
 
 // Contract class
 export const TX_ERROR_INCORRECT_CONTRACT_CLASS_ID = 'Incorrect contract class id';
-export const TX_ERROR_MALFORMED_CONTRACT_CLASS_LOG = 'Failed to parse contract class registration log';
 
 // General
 export const TX_ERROR_DURING_VALIDATION = 'Unexpected error during validation';

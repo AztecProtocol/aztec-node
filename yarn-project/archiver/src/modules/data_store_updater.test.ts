@@ -1,9 +1,4 @@
-import {
-  CONTRACT_CLASS_LOG_SIZE_IN_FIELDS,
-  CONTRACT_CLASS_PUBLISHED_MAGIC_VALUE,
-  CONTRACT_INSTANCE_UPDATED_MAGIC_VALUE,
-  MAX_PACKED_PUBLIC_BYTECODE_SIZE_IN_FIELDS,
-} from '@aztec-labs/constants';
+import { CONTRACT_CLASS_PUBLISHED_MAGIC_VALUE, CONTRACT_INSTANCE_UPDATED_MAGIC_VALUE } from '@aztec-labs/constants';
 import {
   BlockNumber,
   CheckpointNumber,
@@ -25,7 +20,9 @@ import { bufferAsFields } from '@aztec-labs/stdlib/abi';
 import { AztecAddress } from '@aztec-labs/stdlib/aztec-address';
 import { CommitteeAttestationsAndSigners, GENESIS_BLOCK_HEADER_HASH, L2Block } from '@aztec-labs/stdlib/block';
 import { CheckpointValidationError } from '@aztec-labs/stdlib/checkpoint';
+import { computeContractClassId } from '@aztec-labs/stdlib/contract';
 import { TestRollupFeeConfigProvider } from '@aztec-labs/stdlib/gas';
+import { computeContractClassLogPayloadDigest } from '@aztec-labs/stdlib/hash';
 import { ContractClassLog, ContractClassLogFields, PrivateLog, PublicLog } from '@aztec-labs/stdlib/logs';
 import { InboxMessagePrefixRef } from '@aztec-labs/stdlib/messaging';
 import { CheckpointHeader } from '@aztec-labs/stdlib/rollup';
@@ -68,43 +65,32 @@ function buildProtocolContractClassLog(contractClass: {
   packedBytecode: Buffer;
   id: Fr;
 }): ContractClassLog {
-  const fields = [
-    new Fr(CONTRACT_CLASS_PUBLISHED_MAGIC_VALUE),
+  return buildContractClassPublishedLog(
     contractClass.id,
-    new Fr(1), // version
     contractClass.artifactHash,
     contractClass.privateFunctionsRoot,
-    // The remaining fields encode the packed bytecode; size it to fill the rest of the log so that
-    // ContractClassPublishedEvent.fromLog reads back the full bytecode buffer.
-    ...bufferAsFields(contractClass.packedBytecode, CONTRACT_CLASS_LOG_SIZE_IN_FIELDS - 5),
-  ];
-  return new ContractClassLog(
-    ProtocolContractAddress.ContractClassRegistry,
-    new ContractClassLogFields(fields),
-    fields.length,
+    bufferAsFields(contractClass.packedBytecode),
   );
 }
 
-/** Fields a ContractClassPublished log leaves for the bytecode encoding (length prefix included) after tag and metadata. */
-const BYTECODE_ENCODING_FIELDS = CONTRACT_CLASS_LOG_SIZE_IN_FIELDS - 5;
-
-/**
- * Builds a publication-looking ContractClassPublished log whose bytecode encoding declares
- * `declaredByteLength` bytes but carries an all-zero payload.
- */
-function buildContractClassPublishedLog(declaredByteLength: number, classId: Fr): ContractClassLog {
+/** Builds a ContractClassPublished log that publishes exactly `payload` after its header. */
+function buildContractClassPublishedLog(
+  classId: Fr,
+  artifactHash: Fr,
+  privateFunctionsRoot: Fr,
+  payload: Fr[],
+): ContractClassLog {
   const fields = [
     new Fr(CONTRACT_CLASS_PUBLISHED_MAGIC_VALUE),
     classId,
     new Fr(1), // version
-    Fr.random(), // artifactHash
-    Fr.random(), // privateFunctionsRoot
-    new Fr(declaredByteLength),
+    artifactHash,
+    privateFunctionsRoot,
+    ...payload,
   ];
-  const padded = [...fields, ...Array(CONTRACT_CLASS_LOG_SIZE_IN_FIELDS - fields.length).fill(Fr.ZERO)];
   return new ContractClassLog(
     ProtocolContractAddress.ContractClassRegistry,
-    new ContractClassLogFields(padded),
+    ContractClassLogFields.fromEmittedFields(fields),
     fields.length,
   );
 }
@@ -539,44 +525,49 @@ describe('ArchiverDataStoreUpdater', () => {
       expect(await store.contractInstances.getContractInstance(instanceAddress, timestamp)).toBeDefined();
     });
 
-    it('persists the checkpoint when a contract class log declares a bytecode length over the packed limit', async () => {
-      // One byte past the protocol maximum still fits the physical log width, so the decoder used to
-      // accept it and the bytecode commitment blew up later, aborting the whole checkpoint transaction.
-      const overLimitLength = (MAX_PACKED_PUBLIC_BYTECODE_SIZE_IN_FIELDS - 1) * (Fr.SIZE_IN_BYTES - 1) + 1;
-      const malformedClassId = Fr.random();
+    /** Builds a ContractClassPublished log for `payload` whose class id derives from the payload's digest. */
+    async function buildDerivedContractClassPublishedLog(payload: Fr[]) {
+      const artifactHash = Fr.random();
+      const privateFunctionsRoot = Fr.random();
+      const publicBytecodeCommitment = computeContractClassLogPayloadDigest(payload);
+      const classId = await computeContractClassId({ artifactHash, privateFunctionsRoot, publicBytecodeCommitment });
+      const log = buildContractClassPublishedLog(classId, artifactHash, privateFunctionsRoot, payload);
+      return { log, classId, publicBytecodeCommitment };
+    }
 
-      // A tx can carry at most one contract class log, so the malformed one rides its own tx effect.
+    it('stores a class whose payload declares more bytes than it publishes, cut to the published bytes', async () => {
+      const chunk = Fr.fromBuffer(Buffer.from('00' + 'ab'.repeat(31), 'hex'));
+      const { log, classId, publicBytecodeCommitment } = await buildDerivedContractClassPublishedLog([
+        new Fr(16 * 1024 * 1024),
+        chunk,
+      ]);
+
       const block = await randomBlock(1, {
         checkpointNumber: CheckpointNumber(1),
         indexWithinCheckpoint: IndexWithinCheckpoint(0),
-        txsPerBlock: 2,
       });
-      block.body.txEffects[0].contractClassLogs = [contractClassLog];
-      block.body.txEffects[1].contractClassLogs = [buildContractClassPublishedLog(overLimitLength, malformedClassId)];
+      block.body.txEffects[0].contractClassLogs = [log];
 
-      await expect(
-        updater.addCheckpoints([makePublishedCheckpoint(makeCheckpoint([block]), 10)]),
-      ).resolves.toBeDefined();
+      await updater.addCheckpoints([makePublishedCheckpoint(makeCheckpoint([block]), 10)]);
 
-      const storedBlock = await store.blocks.getBlock({ number: BlockNumber(1) });
-      expect(storedBlock?.archive.root.equals(block.archive.root)).toBe(true);
-      expect(await store.contractClasses.getContractClass(contractClassId)).toBeDefined();
-      expect(await store.contractClasses.getContractClass(malformedClassId)).toBeUndefined();
+      const storedClass = await store.contractClasses.getContractClass(classId);
+      expect(storedClass?.packedBytecode).toEqual(Buffer.from('ab'.repeat(31), 'hex'));
+      expect(await store.contractClasses.getBytecodeCommitment(classId)).toEqual(publicBytecodeCommitment);
     });
 
-    it('persists the checkpoint when a contract class log declares a bytecode length over the log capacity', async () => {
-      const overCapacityLength = (BYTECODE_ENCODING_FIELDS - 1) * (Fr.SIZE_IN_BYTES - 1) + 1;
-      const malformedClassId = Fr.random();
+    it('persists the checkpoint and skips a class whose id does not derive from its published payload', async () => {
+      const derived = await buildDerivedContractClassPublishedLog(bufferAsFields(Buffer.from('aabbccdd', 'hex')));
+      const mismatchedClassId = Fr.random();
 
-      // A tx can carry at most one contract class log, so the malformed one rides its own tx effect.
+      // A tx can carry at most one contract class log, so the mismatched one rides its own tx effect.
       const block = await randomBlock(1, {
         checkpointNumber: CheckpointNumber(1),
         indexWithinCheckpoint: IndexWithinCheckpoint(0),
         txsPerBlock: 2,
       });
-      block.body.txEffects[0].contractClassLogs = [contractClassLog];
+      block.body.txEffects[0].contractClassLogs = [derived.log];
       block.body.txEffects[1].contractClassLogs = [
-        buildContractClassPublishedLog(overCapacityLength, malformedClassId),
+        buildContractClassPublishedLog(mismatchedClassId, Fr.random(), Fr.random(), [new Fr(1024), Fr.random()]),
       ];
 
       await expect(
@@ -585,42 +576,8 @@ describe('ArchiverDataStoreUpdater', () => {
 
       const storedBlock = await store.blocks.getBlock({ number: BlockNumber(1) });
       expect(storedBlock?.archive.root.equals(block.archive.root)).toBe(true);
-      expect(await store.contractClasses.getContractClass(contractClassId)).toBeDefined();
-      expect(await store.contractClasses.getContractClass(malformedClassId)).toBeUndefined();
-    });
-
-    it('persists the checkpoint when computing a bytecode commitment fails for one class', async () => {
-      const failingClassId = Fr.random();
-      const original = ContractClassPublishedEvent.prototype.toContractClassPublicWithBytecodeCommitment;
-      const spy = jest
-        .spyOn(ContractClassPublishedEvent.prototype, 'toContractClassPublicWithBytecodeCommitment')
-        .mockImplementation(function (this: ContractClassPublishedEvent) {
-          return this.contractClassId.equals(failingClassId)
-            ? Promise.reject(new Error('bytecode commitment failed'))
-            : original.call(this);
-        });
-
-      try {
-        // A tx can carry at most one contract class log, so the malformed one rides its own tx effect.
-        const block = await randomBlock(1, {
-          checkpointNumber: CheckpointNumber(1),
-          indexWithinCheckpoint: IndexWithinCheckpoint(0),
-          txsPerBlock: 2,
-        });
-        block.body.txEffects[0].contractClassLogs = [contractClassLog];
-        block.body.txEffects[1].contractClassLogs = [buildContractClassPublishedLog(0, failingClassId)];
-
-        await expect(
-          updater.addCheckpoints([makePublishedCheckpoint(makeCheckpoint([block]), 10)]),
-        ).resolves.toBeDefined();
-
-        const storedBlock = await store.blocks.getBlock({ number: BlockNumber(1) });
-        expect(storedBlock?.archive.root.equals(block.archive.root)).toBe(true);
-        expect(await store.contractClasses.getContractClass(contractClassId)).toBeDefined();
-        expect(await store.contractClasses.getContractClass(failingClassId)).toBeUndefined();
-      } finally {
-        spy.mockRestore();
-      }
+      expect(await store.contractClasses.getContractClass(derived.classId)).toBeDefined();
+      expect(await store.contractClasses.getContractClass(mismatchedClassId)).toBeUndefined();
     });
   });
 

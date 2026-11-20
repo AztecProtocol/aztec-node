@@ -1155,7 +1155,7 @@ export async function makeContractClassPublic(seed = 0, publicBytecode?: Buffer)
   const artifactHash = fr(seed + 1);
   const privateFunctionsRoot = fr(seed + 3);
   const packedBytecode = publicBytecode ?? makeBytes(100, seed + 4);
-  const publicBytecodeCommitment = await computePublicBytecodeCommitment(packedBytecode);
+  const publicBytecodeCommitment = computePublicBytecodeCommitment(packedBytecode);
   const id = await computeContractClassId({ artifactHash, privateFunctionsRoot, publicBytecodeCommitment });
   return {
     id,
@@ -1451,10 +1451,10 @@ export function makeAvmContractClassHint(seed = 0): AvmContractClassHint {
   return new AvmContractClassHint(seed, new Fr(seed), new Fr(seed + 0x2), new Fr(seed + 0x3), bytecode);
 }
 
-export async function makeAvmBytecodeCommitmentHint(seed = 0): Promise<AvmBytecodeCommitmentHint> {
+export function makeAvmBytecodeCommitmentHint(seed = 0): Promise<AvmBytecodeCommitmentHint> {
   const classId = new Fr(seed + 2);
   const bytecode = makeBytes(32, seed + 0x5);
-  return new AvmBytecodeCommitmentHint(seed, classId, await computePublicBytecodeCommitment(bytecode));
+  return Promise.resolve(new AvmBytecodeCommitmentHint(seed, classId, computePublicBytecodeCommitment(bytecode)));
 }
 
 export async function makePublicCallRequestWithCalldata(seed = 0): Promise<PublicCallRequestWithCalldata> {

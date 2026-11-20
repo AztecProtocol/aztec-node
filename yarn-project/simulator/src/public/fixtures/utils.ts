@@ -206,7 +206,7 @@ export async function addNewContractClassToTx(
   const logFields = ContractClassLogFields.fromEmittedFields(contractClassLogFields);
 
   const contractClassLogHash = LogHash.from({
-    value: await logFields.hash(),
+    value: await logFields.hash(emittedLength),
     length: emittedLength,
   }).scope(contractAddress);
 

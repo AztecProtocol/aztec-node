@@ -1,9 +1,9 @@
-import { DomainSeparator, MAX_PACKED_PUBLIC_BYTECODE_SIZE_IN_FIELDS } from '@aztec-labs/constants';
+import { DomainSeparator } from '@aztec-labs/constants';
 import { poseidon2HashWithSeparator } from '@aztec-labs/foundation/crypto/poseidon';
-import { Fr } from '@aztec-labs/foundation/curves/bn254';
-import { assert } from '@aztec-labs/foundation/validation';
+import type { Fr } from '@aztec-labs/foundation/curves/bn254';
 
 import { bufferAsFields } from '../abi/index.js';
+import { computeContractClassLogPayloadDigest } from '../hash/hash.js';
 import type { ContractClass } from './interfaces/contract_class.js';
 import { computePrivateFunctionsRoot } from './private_function.js';
 
@@ -14,7 +14,7 @@ import { computePrivateFunctionsRoot } from './private_function.js';
  * version = 1
  * private_function_leaves = private_functions.map(fn => poseidon2(DOM_SEP__PRIVATE_FUNCTION_LEAF, [fn.function_selector as Field, fn.vk_hash]))
  * private_functions_root = merkleize(private_function_leaves)
- * bytecode_commitment = calculate_commitment(packed_bytecode)
+ * bytecode_commitment = sha256_to_field(be32(p_0) || ... || be32(p_n-1)), with p the canonical packing of packed_bytecode
  * contract_class_id = poseidon2(DOM_SEP__CONTRACT_CLASS_ID, [version, artifact_hash, private_functions_root, bytecode_commitment])
  * ```
  * @param contractClass - Contract class.
@@ -36,7 +36,7 @@ export async function computeContractClassIdWithPreimage(
   const publicBytecodeCommitment =
     'publicBytecodeCommitment' in contractClass
       ? contractClass.publicBytecodeCommitment
-      : await computePublicBytecodeCommitment(contractClass.packedBytecode);
+      : computePublicBytecodeCommitment(contractClass.packedBytecode);
   const id = await poseidon2HashWithSeparator(
     [artifactHash, privateFunctionsRoot, publicBytecodeCommitment],
     DomainSeparator.CONTRACT_CLASS_ID,
@@ -47,7 +47,7 @@ export async function computeContractClassIdWithPreimage(
 /** Returns the preimage of a contract class id given a contract class. */
 export async function computeContractClassIdPreimage(contractClass: ContractClass): Promise<ContractClassIdPreimage> {
   const privateFunctionsRoot = await computePrivateFunctionsRoot(contractClass.privateFunctions);
-  const publicBytecodeCommitment = await computePublicBytecodeCommitment(contractClass.packedBytecode);
+  const publicBytecodeCommitment = computePublicBytecodeCommitment(contractClass.packedBytecode);
   return { artifactHash: contractClass.artifactHash, privateFunctionsRoot, publicBytecodeCommitment };
 }
 
@@ -58,19 +58,11 @@ export type ContractClassIdPreimage = {
   publicBytecodeCommitment: Fr;
 };
 
-export async function computePublicBytecodeCommitment(packedBytecode: Buffer) {
-  // Encode the buffer into field elements (chunked into 31 bytes each)
-  // The first element is the length of the bytecode (in bytes)
-  const [bytecodeLengthAsField, ...bytecodeAsFields] = bufferAsFields(
-    packedBytecode,
-    MAX_PACKED_PUBLIC_BYTECODE_SIZE_IN_FIELDS,
-  );
-
-  const bytecodeLength = Math.ceil(bytecodeLengthAsField.toNumber() / (Fr.SIZE_IN_BYTES - 1));
-  assert(bytecodeLength < MAX_PACKED_PUBLIC_BYTECODE_SIZE_IN_FIELDS, 'Bytecode exceeds maximum deployable size');
-
-  // NOTE: hash the bytecode here only up to the actual length of the bytecode.
-  // We do not hash the entire max bytecode length!
-  const sep = BigInt(DomainSeparator.PUBLIC_BYTECODE) + (bytecodeLengthAsField.toBigInt() << 32n);
-  return await poseidon2HashWithSeparator(bytecodeAsFields.slice(0, bytecodeLength), new Fr(sep).toNumber());
+/**
+ * Computes the commitment to a class's public bytecode: the payload digest of the bytecode's canonical packing, which
+ * is the payload of the log that publishes the class. The packing is the length in bytes, then the bytecode in 31-byte
+ * chunks as big-endian fields, the last one zero-padded after its bytes: exactly `1 + ceil(length / 31)` fields.
+ */
+export function computePublicBytecodeCommitment(packedBytecode: Buffer): Fr {
+  return computeContractClassLogPayloadDigest(bufferAsFields(packedBytecode));
 }

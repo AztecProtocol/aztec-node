@@ -592,23 +592,7 @@ export class ArchiverDataStoreUpdater {
     blockNum: BlockNumber,
     operation: Operation,
   ): Promise<boolean> {
-    // A malformed publication log must not abort the enclosing checkpoint transaction: rolling it back
-    // would discard the canonical blocks and the sync cursor, leaving L1 sync to retry the same range
-    // forever. Skip the derived class instead and keep the rest of the batch.
-    const contractClassPublishedEvents: ContractClassPublishedEvent[] = [];
-    for (const log of allLogs) {
-      if (!ContractClassPublishedEvent.isContractClassPublishedEvent(log)) {
-        continue;
-      }
-      try {
-        contractClassPublishedEvents.push(ContractClassPublishedEvent.fromLog(log));
-      } catch (err) {
-        this.log.warn('Skipping unparseable contract class publication log', {
-          blockNum,
-          error: err instanceof Error ? err.message : String(err),
-        });
-      }
-    }
+    const contractClassPublishedEvents = ContractClassPublishedEvent.extractContractClassEvents(allLogs);
 
     if (operation == Operation.Delete) {
       const contractClasses = contractClassPublishedEvents.map(e => e.toContractClassPublic());
@@ -619,20 +603,9 @@ export class ArchiverDataStoreUpdater {
       return true;
     }
 
-    // Compute bytecode commitments and validate class IDs in a single pass.
     const contractClasses: ContractClassPublicWithCommitment[] = [];
     for (const event of contractClassPublishedEvents) {
-      let contractClass: ContractClassPublicWithCommitment;
-      try {
-        contractClass = await event.toContractClassPublicWithBytecodeCommitment();
-      } catch (err) {
-        this.log.warn('Skipping contract class with invalid packed bytecode', {
-          blockNum,
-          contractClassId: event.contractClassId.toString(),
-          error: err instanceof Error ? err.message : String(err),
-        });
-        continue;
-      }
+      const contractClass = event.toContractClassPublicWithBytecodeCommitment();
       const computedClassId = await computeContractClassId({
         artifactHash: contractClass.artifactHash,
         privateFunctionsRoot: contractClass.privateFunctionsRoot,

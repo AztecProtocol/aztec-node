@@ -214,7 +214,7 @@ export async function registerProtocolContracts(stores: ArchiverDataStores) {
       continue;
     }
 
-    const publicBytecodeCommitment = await computePublicBytecodeCommitment(contract.contractClass.packedBytecode);
+    const publicBytecodeCommitment = computePublicBytecodeCommitment(contract.contractClass.packedBytecode);
     const contractClassPublic: ContractClassPublicWithCommitment = {
       ...contract.contractClass,
       publicBytecodeCommitment,
@@ -244,7 +244,7 @@ export async function registerStandardContracts(stores: ArchiverDataStores) {
       continue;
     }
 
-    const publicBytecodeCommitment = await computePublicBytecodeCommitment(contract.contractClass.packedBytecode);
+    const publicBytecodeCommitment = computePublicBytecodeCommitment(contract.contractClass.packedBytecode);
     const contractClassPublic: ContractClassPublicWithCommitment = {
       ...contract.contractClass,
       publicBytecodeCommitment,

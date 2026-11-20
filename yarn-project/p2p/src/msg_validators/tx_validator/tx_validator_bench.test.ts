@@ -77,7 +77,7 @@ describe('TxValidator: Benchmarks', () => {
   let blockHeaderValidator: BlockHeaderTxValidator<Tx>;
   let worldStateService: NativeWorldStateService;
 
-  // Deterministic CC log fields for the poseidon2 microbenchmark
+  // Deterministic CC log fields for the class log hash microbenchmark
   let ccLogFields: ContractClassLogFields;
 
   function makeEntry(name: string, unit: 'ms' | 'us'): BenchEntry {
@@ -106,7 +106,7 @@ describe('TxValidator: Benchmarks', () => {
       hasPublicTeardownCallRequest: true,
     });
     ccLogFields = ContractClassLogFields.random();
-    const logHash = await ccLogFields.hash();
+    const logHash = await ccLogFields.hash(CONTRACT_CLASS_LOG_SIZE_IN_FIELDS);
     const scopedLogHash = LogHash.from({ value: logHash, length: CONTRACT_CLASS_LOG_SIZE_IN_FIELDS }).scope(
       AztecAddress.fromNumberUnsafe(1),
     );
@@ -204,7 +204,7 @@ describe('TxValidator: Benchmarks', () => {
     dataValidator = new DataTxValidator();
 
     // --- Warmup: run each validator once to warm WASM/JIT ---
-    await ccLogFields.hash();
+    await ccLogFields.hash(CONTRACT_CLASS_LOG_SIZE_IN_FIELDS);
     await dataValidator.validateTx(privateTx);
     await dataValidator.validateTx(publicTx);
     await dataValidator.validateTx(ccLogTx);
@@ -245,11 +245,11 @@ describe('TxValidator: Benchmarks', () => {
     }
   });
 
-  it('poseidon2Hash of CONTRACT_CLASS_LOG_SIZE_IN_FIELDS fields', async () => {
-    const entry = makeEntry('poseidon2Hash-3023-fields', 'ms');
+  it('contract class log hash of CONTRACT_CLASS_LOG_SIZE_IN_FIELDS fields', async () => {
+    const entry = makeEntry('contractClassLogHash-3023-fields', 'ms');
     for (let i = 0; i < RUNS; i++) {
       const timer = new Timer();
-      await ccLogFields.hash();
+      await ccLogFields.hash(CONTRACT_CLASS_LOG_SIZE_IN_FIELDS);
       entry.histogram.record(Math.max(1, Math.ceil(timer.ms())));
     }
   });

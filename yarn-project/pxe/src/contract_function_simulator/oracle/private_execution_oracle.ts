@@ -609,7 +609,7 @@ export class PrivateExecutionOracle extends UtilityExecutionOracle implements IP
    * keep the preimage in ts for later.
    * @param contractAddress - The address of the contract emitting the log.
    * @param message - The log fields, zero-padded to `CONTRACT_CLASS_LOG_SIZE_IN_FIELDS`.
-   * @param length - How many of the fields are meaningful, trailing zeros excluded.
+   * @param length - How many of the fields are emitted: the header and the payload, trailing zeros included.
    * @param counter - The contract class log's counter.
    */
   public notifyCreatedContractClassLog(contractAddress: AztecAddress, message: Fr[], length: number, counter: number) {

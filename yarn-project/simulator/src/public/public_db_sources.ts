@@ -172,7 +172,7 @@ export class PublicContractsDB implements PublicContractsDBInterface {
       return undefined;
     }
 
-    const value = await computePublicBytecodeCommitment(contractClass.packedBytecode);
+    const value = computePublicBytecodeCommitment(contractClass.packedBytecode);
     // Add to cache (current checkpoint state) so we don't compute again
     currentState.addBytecodeCommitment(contractClassId, value);
     return value;
@@ -188,8 +188,10 @@ export class PublicContractsDB implements PublicContractsDBInterface {
   ) {
     for (const event of contractClassEvents) {
       this.log.debug(`Adding class ${event.contractClassId.toString()} to contract state`);
-      const contractClass = event.toContractClassPublic();
-      state.addClass(event.contractClassId, contractClass);
+      state.addClass(event.contractClassId, event.toContractClassPublic());
+      // The class id commits to the payload as published, which repacking the decoded bytecode gives back only when
+      // the payload is the bytecode's canonical packing.
+      state.addBytecodeCommitment(event.contractClassId, event.publicBytecodeCommitment);
     }
   }
 

@@ -2,22 +2,29 @@ import { Fr } from '@aztec-labs/foundation/curves/bn254';
 import { Buffer } from 'buffer';
 import chunk from 'lodash.chunk';
 
+const BYTES_PER_FIELD = Fr.SIZE_IN_BYTES - 1;
+
 /**
  * Formats a buffer as an array of fields. Splits the input into 31-byte chunks, and stores each
- * of them into a field, omitting the field's first byte, then adds zero-fields at the end until the max length.
+ * of them into a field, omitting the field's first byte. With a target length, adds zero-fields at the end until it.
  * @param input - Input to format.
- * @param targetLength - Length of the target array in number of fields.
- * @returns A field with the total length in bytes, followed by an array of fields such that their concatenation is equal to the input buffer, followed by enough zeroes to reach targetLength.
+ * @param targetLength - Length of the target array in number of fields. Without it, no zero-fields are added, so the
+ * result has exactly `1 + ceil(input.length / 31)` fields.
+ * @returns A field with the total length in bytes, followed by an array of fields such that their concatenation is
+ * equal to the input buffer (the last one zero-padded after its bytes), followed by enough zeroes to reach targetLength.
  */
-export function bufferAsFields(input: Buffer, targetLength: number): Fr[] {
+export function bufferAsFields(input: Buffer, targetLength?: number): Fr[] {
   const encoded = [
     new Fr(input.length),
-    ...chunk(input, Fr.SIZE_IN_BYTES - 1).map(c => {
+    ...chunk(input, BYTES_PER_FIELD).map(c => {
       const fieldBytes = Buffer.alloc(Fr.SIZE_IN_BYTES);
       Buffer.from(c).copy(fieldBytes, 1);
       return Fr.fromBuffer(fieldBytes);
     }),
   ];
+  if (targetLength === undefined) {
+    return encoded;
+  }
   if (encoded.length > targetLength) {
     throw new Error(`Input buffer exceeds maximum size: got ${encoded.length} but max is ${targetLength}`);
   }
@@ -26,44 +33,19 @@ export function bufferAsFields(input: Buffer, targetLength: number): Fr[] {
 }
 
 /**
- * Recovers a buffer from an array of fields previously encoded with bufferAsFields.
- *
- * The first field encodes the byte length of the original buffer. The remaining fields
- * each carry 31 bytes of payload (the leading byte of each 32-byte field element is skipped).
- *
- * If the declared byte length exceeds the bytes available from the payload fields, the result
- * is zero-padded to the full declared length. This is important for correctness when the field
- * array has been truncated (e.g. contract class logs reconstructed from blobs using a short
- * emittedLength): without padding, the resulting buffer would be shorter than declared, causing
- * bytecode commitment computations to diverge from what the circuit produced.
- *
- * @param fields - An output from bufferAsFields: [byteLength, ...payloadFields].
- * @param maxByteLength - Optional upper bound on the declared byte length. When the field array comes
- *   from untrusted input (e.g. a gossiped contract-class log), pass the payload capacity so an
- *   attacker-declared length cannot force a large `Buffer.alloc` before the value is otherwise
- *   rejected. Throws if the declared length exceeds it, before allocating.
- * @returns A buffer of exactly `byteLength` bytes.
+ * Decodes a buffer from fields laid out as {@link bufferAsFields} lays them out. Every array of fields decodes to some
+ * buffer: the first field declares the length in bytes and each next field carries its low 31 bytes. A declared length
+ * above the bytes the fields carry is cut to them, and the bytes after the declared length are ignored, as is the top
+ * byte of each field.
+ * @param fields - The byte length, then the fields carrying the bytes.
+ * @returns A buffer of `min(declared length, 31 * (fields.length - 1))` bytes, empty for an empty array.
  */
-export function bufferFromFields(fields: Fr[], maxByteLength?: number): Buffer {
-  // A valid bufferAsFields output always has at least the leading byte-length field, so an empty
-  // input encodes no data. Guard so `length` (the destructured head) is never undefined.
+export function bufferFromFields(fields: Fr[]): Buffer {
   if (fields.length === 0) {
     return Buffer.alloc(0);
   }
-  const [length, ...payload] = fields;
-  const byteLength = length.toNumber();
-  if (maxByteLength !== undefined && byteLength > maxByteLength) {
-    throw new Error(`Declared byte length ${byteLength} exceeds maximum ${maxByteLength}`);
-  }
-  const raw = Buffer.concat(payload.map(f => f.toBuffer().subarray(1)));
-  if (raw.length >= byteLength) {
-    return raw.subarray(0, byteLength);
-  }
-  // Pad with zeros if the declared length exceeds the available payload bytes.
-  // This ensures the returned buffer always matches the declared length, so that
-  // downstream bytecode commitment computations are consistent even when the
-  // source field array was truncated (e.g. reconstructed from blob with a short emittedLength).
-  const result = Buffer.alloc(byteLength);
-  raw.copy(result);
-  return result;
+  const [declaredLength, ...payload] = fields;
+  const available = payload.length * BYTES_PER_FIELD;
+  const byteLength = declaredLength.toBigInt() < BigInt(available) ? Number(declaredLength.toBigInt()) : available;
+  return Buffer.concat(payload.map(f => f.toBuffer().subarray(1))).subarray(0, byteLength);
 }

@@ -45,7 +45,7 @@ function smallFixture(): TxEffect {
     [new PublicDataWrite(new Fr(41), new Fr(42))],
     [PrivateLog.fromBlobFields(3, [new Fr(101), new Fr(102), new Fr(103)])],
     [new PublicLog(AztecAddress.fromBigIntUnsafe(PUBLIC_LOG_ADDRESS), [new Fr(201), new Fr(202)])],
-    [ContractClassLog.fromBlobFields(2, [new Fr(CONTRACT_CLASS_LOG_ADDRESS), new Fr(301), new Fr(302)])],
+    [ContractClassLog.fromBlobFields(7, [new Fr(CONTRACT_CLASS_LOG_ADDRESS), ...times(7, i => new Fr(301 + i))])],
   );
 }
 
@@ -194,7 +194,7 @@ describe('TxEffect', () => {
     it('computes the leaf of the fixture', async () => {
       const leaf = await smallFixture().computeTxEffectsTreeLeaf();
       expect(leaf.toString()).toMatchInlineSnapshot(
-        `"0x2d0cc62a893d49f71987d6bddb8d5d3f1efe4c7f015cbc8f4b7b2b04331a8978"`,
+        `"0x2071a53043c57e3ee54b311db07125d0c7f1f8f8d724ccd09fd4c60d544b94a9"`,
       );
 
       // Run with AZTEC_GENERATE_TEST_DATA=1 to update noir test data
@@ -216,10 +216,10 @@ describe('TxEffect', () => {
         `"0x036639112ad40a8f951bfcc348b9906cee3f554dd05d0903c6e32a42d3f15d5a"`,
       );
       expect(maximumLeaf.toString()).toMatchInlineSnapshot(
-        `"0x228fa718cc3dd39f719454454739a177add7a7ee2a127c3923f47a6b23d68118"`,
+        `"0x111a42d2604d54f6ce69dc09b4504c614934c0cc54ba4d56bdfb0de1038c0d69"`,
       );
       expect(threeTxRoot.toString()).toMatchInlineSnapshot(
-        `"0x10aefe4df8cb37d89dc3278432c6c732c7b3740fb53d5ef128f86f9a9b4bbafb"`,
+        `"0x1547394bf07e26c401e12f495d318a492cf6ce80b014939236fb4c92f5e21c0f"`,
       );
 
       updateInlineFndTestData(

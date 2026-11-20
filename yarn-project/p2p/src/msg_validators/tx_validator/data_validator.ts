@@ -1,4 +1,8 @@
-import { MAX_FR_CALLDATA_TO_ALL_ENQUEUED_CALLS } from '@aztec-labs/constants';
+import {
+  CONTRACT_CLASS_LOG_HEADER_LENGTH,
+  CONTRACT_CLASS_LOG_SIZE_IN_FIELDS,
+  MAX_FR_CALLDATA_TO_ALL_ENQUEUED_CALLS,
+} from '@aztec-labs/constants';
 import { type Logger, type LoggerBindings, createLogger } from '@aztec-labs/foundation/log';
 import { ContractClassPublishedEvent } from '@aztec-labs/protocol-contracts/class-registry';
 import { computeContractClassId } from '@aztec-labs/stdlib/contract';
@@ -9,11 +13,11 @@ import {
   TX_ERROR_CONTRACT_CLASS_LOGS,
   TX_ERROR_CONTRACT_CLASS_LOG_COUNT,
   TX_ERROR_CONTRACT_CLASS_LOG_LENGTH,
+  TX_ERROR_CONTRACT_CLASS_LOG_PADDING,
   TX_ERROR_CONTRACT_CLASS_LOG_SORTING,
   TX_ERROR_INCORRECT_CALLDATA,
   TX_ERROR_INCORRECT_CONTRACT_CLASS_ID,
   TX_ERROR_INCORRECT_HASH,
-  TX_ERROR_MALFORMED_CONTRACT_CLASS_LOG,
   TX_ERROR_PRIVATE_LOG_PADDING,
   Tx,
   type TxValidationResult,
@@ -123,61 +127,58 @@ export class DataTxValidator implements TxValidator<Tx> {
   }
 
   async #hasCorrectContractClassLogs(tx: Tx): Promise<string | undefined> {
+    const txHash = tx.getTxHash().toString();
     const contractClassLogsHashes = tx.data.getNonEmptyContractClassLogsHashes();
     if (contractClassLogsHashes.length !== tx.contractClassLogFields.length) {
       this.#log.verbose(
-        `Rejecting tx ${tx.getTxHash().toString()} because of mismatched number of contract class logs. Expected ${
+        `Rejecting tx ${txHash} because of mismatched number of contract class logs. Expected ${
           contractClassLogsHashes.length
         }. Got ${tx.contractClassLogFields.length}.`,
       );
       return TX_ERROR_CONTRACT_CLASS_LOG_COUNT;
     }
 
-    const expectedHashes = await Promise.all(tx.contractClassLogFields.map(l => l.hash()));
-    for (const [i, logHash] of contractClassLogsHashes.entries()) {
-      const hash = expectedHashes[i];
-      if (!logHash.value.equals(hash)) {
-        if (expectedHashes.some(h => logHash.value.equals(h))) {
-          const matchingLogIndex = expectedHashes.findIndex(l => logHash.value.equals(l));
-          this.#log.verbose(
-            `Rejecting tx ${tx
-              .getTxHash()
-              .toString()} because of mismatched contract class logs indices. Expected ${i} from the kernel's log hashes. Got ${matchingLogIndex} in the tx.`,
-          );
-          return TX_ERROR_CONTRACT_CLASS_LOG_SORTING;
-        } else {
-          this.#log.verbose(
-            `Rejecting tx ${tx.getTxHash().toString()} because of mismatched contract class logs. Expected hash ${
-              logHash.value
-            } from the kernels. Got ${hash} in the tx.`,
-          );
-          return TX_ERROR_CONTRACT_CLASS_LOGS;
-        }
-      }
-
-      // The private kernel tail requires every contract class log within the claimed count to have a non-zero length,
-      // and the tx base treats a zero-length log as absent, so a tx carrying one can never be proven.
-      if (logHash.logHash.length === 0) {
-        const txHash = tx.getTxHash().toString();
-        this.#log.verbose(`Rejecting tx ${txHash} because of a zero-length contract class log at index ${i}.`, {
+    // Only the first `length` fields of a log are published, and its hash covers exactly those. A length outside the
+    // bounds the epoch proof accepts makes the tx unprovable; non-zero fields past it would be neither hashed nor
+    // published.
+    for (const [i, { logHash }] of contractClassLogsHashes.entries()) {
+      if (logHash.length < CONTRACT_CLASS_LOG_HEADER_LENGTH || logHash.length > CONTRACT_CLASS_LOG_SIZE_IN_FIELDS) {
+        this.#log.verbose(`Rejecting tx ${txHash} because of an out of bounds contract class log length.`, {
           txHash,
           logIndex: i,
+          length: logHash.length,
         });
         return TX_ERROR_CONTRACT_CLASS_LOG_LENGTH;
       }
-
-      // The tx base requires exactly the trimmed length; any other length makes the tx unprovable.
-      const expectedLength = 1 + tx.contractClassLogFields[i].fields.findLastIndex(f => !f.isZero());
-      if (logHash.logHash.length !== expectedLength) {
-        this.#log.verbose(
-          `Rejecting tx ${tx
-            .getTxHash()
-            .toString()} because of incorrect contract class log length. Expected ${expectedLength}. Got ${
-            logHash.logHash.length
-          }.`,
-        );
-        return TX_ERROR_CONTRACT_CLASS_LOG_LENGTH;
+      if (!tx.contractClassLogFields[i].hasZeroPadding(logHash.length)) {
+        this.#log.verbose(`Rejecting tx ${txHash} because of non-zero contract class log fields beyond its length.`, {
+          txHash,
+          logIndex: i,
+          length: logHash.length,
+        });
+        return TX_ERROR_CONTRACT_CLASS_LOG_PADDING;
       }
+    }
+
+    const expectedHashes = await Promise.all(
+      tx.contractClassLogFields.map((fields, i) => fields.hash(contractClassLogsHashes[i].logHash.length)),
+    );
+    for (const [i, { logHash }] of contractClassLogsHashes.entries()) {
+      const hash = expectedHashes[i];
+      if (logHash.value.equals(hash)) {
+        continue;
+      }
+      const matchingLogIndex = expectedHashes.findIndex(h => logHash.value.equals(h));
+      if (matchingLogIndex !== -1) {
+        this.#log.verbose(
+          `Rejecting tx ${txHash} because of mismatched contract class logs indices. Expected ${i} from the kernel's log hashes. Got ${matchingLogIndex} in the tx.`,
+        );
+        return TX_ERROR_CONTRACT_CLASS_LOG_SORTING;
+      }
+      this.#log.verbose(
+        `Rejecting tx ${txHash} because of mismatched contract class logs. Expected hash ${logHash.value} from the kernels. Got ${hash} in the tx.`,
+      );
+      return TX_ERROR_CONTRACT_CLASS_LOGS;
     }
 
     return undefined;
@@ -202,36 +203,14 @@ export class DataTxValidator implements TxValidator<Tx> {
   }
 
   async #hasCorrectContractClassIds(tx: Tx): Promise<string | undefined> {
-    const contractClassLogs = tx.getContractClassLogs();
-    for (const log of contractClassLogs) {
-      if (!ContractClassPublishedEvent.isContractClassPublishedEvent(log)) {
-        continue;
-      }
-
-      let event;
-      try {
-        event = ContractClassPublishedEvent.fromLog(log);
-      } catch (e) {
-        this.#log.warn(`Rejecting tx ${tx.getTxHash()}: failed to parse contract class event: ${e}`);
-        return TX_ERROR_MALFORMED_CONTRACT_CLASS_LOG;
-      }
-
-      try {
-        const { publicBytecodeCommitment } = await event.toContractClassPublicWithBytecodeCommitment();
-        const computedClassId = await computeContractClassId({
-          artifactHash: event.artifactHash,
-          privateFunctionsRoot: event.privateFunctionsRoot,
-          publicBytecodeCommitment,
-        });
-        if (!computedClassId.equals(event.contractClassId)) {
-          this.#log.warn(
-            `Rejecting tx ${tx.getTxHash()}: contract class id mismatch. Claimed ${event.contractClassId}, computed ${computedClassId}`,
-          );
-          return TX_ERROR_INCORRECT_CONTRACT_CLASS_ID;
-        }
-      } catch (e) {
-        this.#log.warn(`Rejecting tx ${tx.getTxHash()}: failed to compute contract class id: ${e}`);
-        return TX_ERROR_MALFORMED_CONTRACT_CLASS_LOG;
+    const events = ContractClassPublishedEvent.extractContractClassEvents(tx.getContractClassLogs());
+    for (const event of events) {
+      const computedClassId = await computeContractClassId(event.toContractClassPublicWithBytecodeCommitment());
+      if (!computedClassId.equals(event.contractClassId)) {
+        this.#log.warn(
+          `Rejecting tx ${tx.getTxHash()}: contract class id mismatch. Claimed ${event.contractClassId}, computed ${computedClassId}`,
+        );
+        return TX_ERROR_INCORRECT_CONTRACT_CLASS_ID;
       }
     }
     return undefined;
