@@ -19,7 +19,7 @@ describe('AVM check-circuit – public fee payment', () => {
 
   beforeEach(async () => {
     worldStateService = await NativeWorldStateService.tmp();
-    tester = await AvmProvingTester.new(worldStateService, /*checkCircuitOnly*/ true);
+    tester = await AvmProvingTester.new(worldStateService);
 
     await tester.setFeePayerBalance(feePayer, initialFeeJuiceBalance);
 
@@ -38,7 +38,7 @@ describe('AVM check-circuit – public fee payment', () => {
   it(
     'fee payment',
     async () => {
-      await tester.simProveVerify(
+      await tester.simulateAndWriteInputs(
         sender,
         /*setupCalls=*/ [],
         /*appCalls=*/ [

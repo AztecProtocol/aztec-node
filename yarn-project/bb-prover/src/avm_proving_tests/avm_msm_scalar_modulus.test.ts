@@ -28,8 +28,7 @@ describe('AVM MSM scalar close to modulus', () => {
 
   beforeEach(async () => {
     worldStateService = await NativeWorldStateService.tmp();
-    // FULL PROVING (not check-circuit) so the gap is exercised through the real bb-prover path.
-    tester = await AvmProvingTester.new(worldStateService, /*checkCircuitOnly=*/ false, /*globals=*/ defaultGlobals());
+    tester = await AvmProvingTester.new(worldStateService, /*globals=*/ defaultGlobals());
     contract = await tester.registerAndDeployContract(
       /*constructorArgs=*/ [],
       sender,
@@ -43,7 +42,7 @@ describe('AVM MSM scalar close to modulus', () => {
   });
 
   it('reverts on a scalar equal to the Grumpkin scalar field modulus', async () => {
-    await tester.simProveVerifyAppLogic(
+    await tester.simulateAppLogicAndWriteInputs(
       {
         address: contract.address,
         fnName: 'variable_base_msm',
@@ -60,7 +59,7 @@ describe('AVM MSM scalar close to modulus', () => {
   }, 240_000);
 
   it('accepts the largest canonical scalar (modulus - 1)', async () => {
-    await tester.simProveVerifyAppLogic(
+    await tester.simulateAppLogicAndWriteInputs(
       {
         address: contract.address,
         fnName: 'variable_base_msm',

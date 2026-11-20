@@ -6,8 +6,7 @@ import { NativeWorldStateService } from '@aztec-labs/world-state';
 
 import { AvmProvingTester } from './avm_proving_tester.js';
 
-// Regression for the AVM-transpiled MSM zero-scalar invalid-point gap, exercised through the full bb-prover
-// proving path.
+// Regression for the AVM-transpiled MSM zero-scalar invalid-point gap.
 //
 // The hand-written MSM procedure (avm-transpiler/src/procedures/msm.rs) used to skip a term as soon as both
 // scalar limbs were zero, before validating the corresponding point. Native Brillig/BN254 `multi_scalar_mul`
@@ -15,7 +14,7 @@ import { AvmProvingTester } from './avm_proving_tester.js';
 // (x=1, y=1, is_infinite=false) even with a zero scalar
 // (noir/noir-repo/acvm-repo/bn254_blackbox_solver/src/embedded_curve_ops.rs). The fix forces an on-curve
 // ECADD check for every input point before the zero-scalar skip, so this off-curve point must now revert in
-// the public AVM proving path instead of silently returning the point at infinity.
+// public AVM execution instead of silently returning the point at infinity.
 //
 // The AvmTestContract `variable_base_msm_with_point` function takes the point coordinates as arguments, so
 // we can hand it the off-curve point (1, 1) directly without patching bytecode.
@@ -29,8 +28,7 @@ describe('AVM MSM zero-scalar invalid-point regression', () => {
 
   beforeEach(async () => {
     worldStateService = await NativeWorldStateService.tmp();
-    // FULL PROVING (not check-circuit) so the gap is exercised through the real bb-prover path.
-    tester = await AvmProvingTester.new(worldStateService, /*checkCircuitOnly=*/ false, /*globals=*/ defaultGlobals());
+    tester = await AvmProvingTester.new(worldStateService, /*globals=*/ defaultGlobals());
     contract = await tester.registerAndDeployContract(
       /*constructorArgs=*/ [],
       sender,
@@ -44,7 +42,7 @@ describe('AVM MSM zero-scalar invalid-point regression', () => {
   });
 
   it('reverts on an off-curve point even when its scalar is zero', async () => {
-    await tester.simProveVerifyAppLogic(
+    await tester.simulateAppLogicAndWriteInputs(
       {
         address: contract.address,
         fnName: 'variable_base_msm_with_point',

@@ -62,7 +62,7 @@ describe('AVM check-circuit - contract updates', () => {
       // Contract was not originally the avmTestContract
       const originalClassId = new Fr(27);
       const globals = defaultGlobals();
-      tester = await AvmProvingTester.new(worldStateService, /*checkCircuitOnly*/ true, globals);
+      tester = await AvmProvingTester.new(worldStateService, globals);
 
       avmTestContractInstance = await tester.registerAndDeployContract(
         /*constructorArgs=*/ [],
@@ -82,7 +82,7 @@ describe('AVM check-circuit - contract updates', () => {
         globals.timestamp,
       );
 
-      await tester.simProveVerify(
+      await tester.simulateAndWriteInputs(
         sender,
         /*setupCalls=*/ [],
         /*appCalls=*/ [
@@ -101,7 +101,7 @@ describe('AVM check-circuit - contract updates', () => {
       // Contract was not originally the avmTestContract
       const originalClassId = new Fr(27);
       const globals = defaultGlobals();
-      tester = await AvmProvingTester.new(worldStateService, /*checkCircuitOnly*/ true, globals);
+      tester = await AvmProvingTester.new(worldStateService, globals);
       avmTestContractInstance = await tester.registerAndDeployContract(
         /*constructorArgs=*/ [],
         sender,
@@ -121,7 +121,7 @@ describe('AVM check-circuit - contract updates', () => {
       );
 
       await expect(
-        tester.simProveVerify(
+        tester.simulateAndWriteInputs(
           sender,
           /*setupCalls=*/ [],
           /*appCalls=*/ [
@@ -142,7 +142,7 @@ describe('AVM check-circuit - contract updates', () => {
       const newClassId = new Fr(27);
 
       const globals = defaultGlobals();
-      tester = await AvmProvingTester.new(worldStateService, /*checkCircuitOnly*/ true, globals);
+      tester = await AvmProvingTester.new(worldStateService, globals);
       avmTestContractInstance = await tester.registerAndDeployContract(
         /*constructorArgs=*/ [],
         sender,
@@ -159,7 +159,7 @@ describe('AVM check-circuit - contract updates', () => {
         globals.timestamp + 1n,
       );
 
-      await tester.simProveVerify(
+      await tester.simulateAndWriteInputs(
         sender,
         /*setupCalls=*/ [],
         /*appCalls=*/ [
@@ -179,7 +179,7 @@ describe('AVM check-circuit - contract updates', () => {
       const newClassId = new Fr(27);
 
       const globals = defaultGlobals();
-      tester = await AvmProvingTester.new(worldStateService, /*checkCircuitOnly*/ true, globals);
+      tester = await AvmProvingTester.new(worldStateService, globals);
       avmTestContractInstance = await tester.registerAndDeployContract(
         /*constructorArgs=*/ [],
         sender,
@@ -197,7 +197,7 @@ describe('AVM check-circuit - contract updates', () => {
       );
 
       await expect(
-        tester.simProveVerify(
+        tester.simulateAndWriteInputs(
           sender,
           /*setupCalls=*/ [],
           /*appCalls=*/ [

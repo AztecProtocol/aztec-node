@@ -18,7 +18,7 @@ describe('AVM check-circuit – unhappy paths 2', () => {
 
   beforeEach(async () => {
     worldStateService = await NativeWorldStateService.tmp();
-    tester = await AvmProvingTester.new(worldStateService, /*checkCircuitOnly*/ true);
+    tester = await AvmProvingTester.new(worldStateService);
     avmTestContractInstance = await tester.registerAndDeployContract(
       /*constructorArgs=*/ [],
       /*deployer=*/ AztecAddress.fromNumberUnsafe(420),
@@ -34,7 +34,7 @@ describe('AVM check-circuit – unhappy paths 2', () => {
   it(
     'an exceptional halt due to a nested call to non-existent contract is propagated to top-level',
     async () => {
-      await tester.simProveVerifyAppLogic(
+      await tester.simulateAppLogicAndWriteInputs(
         { address: avmTestContractInstance.address, fnName: 'nested_call_to_nothing', args: [] },
         /*expectRevert=*/ true,
       );
@@ -45,7 +45,7 @@ describe('AVM check-circuit – unhappy paths 2', () => {
   it(
     'an exceptional halt due to a nested call to non-existent contract is recovered from in caller',
     async () => {
-      await tester.simProveVerifyAppLogic(
+      await tester.simulateAppLogicAndWriteInputs(
         { address: avmTestContractInstance.address, fnName: 'nested_call_to_nothing_recovers', args: [] },
         /*expectRevert=*/ false,
       );
@@ -55,11 +55,11 @@ describe('AVM check-circuit – unhappy paths 2', () => {
 
   it('top-level exceptional halts due to a non-existent contract in app-logic and teardown', async () => {
     // don't insert contracts into trees, and make sure retrieval fails
-    const noContractsTester = await AvmProvingTester.new(worldStateService, /*checkCircuitOnly=*/ true);
+    const noContractsTester = await AvmProvingTester.new(worldStateService);
     try {
       // Note: we need to specify the contract artifacts here because we intentionally skip registration,
       // so the tester can't retrieve them on its own.
-      await noContractsTester.simProveVerify(
+      await noContractsTester.simulateAndWriteInputs(
         sender,
         /*setupCalls=*/ [],
         /*appCalls=*/ [
@@ -88,7 +88,7 @@ describe('AVM check-circuit – unhappy paths 2', () => {
     // errors out and the tx skips to teardown. Note: nullifier *collisions* during revertible
     // insertions are unprovable (not revertible), so we use the side-effect limit path instead.
     const revertibleNullifiers = times(MAX_NULLIFIERS_PER_TX, i => new Fr(100_000 + i));
-    await tester.simProveVerify(
+    await tester.simulateAndWriteInputs(
       sender,
       /*setupCalls=*/ [],
       /*appCalls=*/ [
@@ -118,7 +118,7 @@ describe('AVM check-circuit – unhappy paths 2', () => {
   it(
     'enqueued calls in every phase, with enqueued calls that depend on each other',
     async () => {
-      await tester.simProveVerify(
+      await tester.simulateAndWriteInputs(
         sender,
         /*setupCalls=*/ [
           { address: avmTestContractInstance.address, fnName: 'read_assert_storage_single', args: [new Fr(0)] },
@@ -141,7 +141,7 @@ describe('AVM check-circuit – unhappy paths 2', () => {
   it(
     'Should prove and verify a TX that reverts in teardown',
     async () => {
-      await tester.simProveVerify(
+      await tester.simulateAndWriteInputs(
         sender,
         /*setupCalls=*/ [],
         /*appCalls=*/ [],

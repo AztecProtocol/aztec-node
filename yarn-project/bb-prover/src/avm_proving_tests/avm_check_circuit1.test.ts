@@ -23,7 +23,7 @@ describe('AVM check-circuit – unhappy paths 1', () => {
 
   beforeEach(async () => {
     worldStateService = await NativeWorldStateService.tmp();
-    tester = await AvmProvingTester.new(worldStateService, /*checkCircuitOnly*/ true);
+    tester = await AvmProvingTester.new(worldStateService);
     avmTestContractInstance = await tester.registerAndDeployContract(
       /*constructorArgs=*/ [],
       /*deployer=*/ AztecAddress.fromNumberUnsafe(420),
@@ -39,7 +39,7 @@ describe('AVM check-circuit – unhappy paths 1', () => {
   it(
     'perform too many storage writes and revert',
     async () => {
-      await tester.simProveVerifyAppLogic(
+      await tester.simulateAppLogicAndWriteInputs(
         {
           address: avmTestContractInstance.address,
           fnName: 'n_storage_writes',
@@ -53,7 +53,7 @@ describe('AVM check-circuit – unhappy paths 1', () => {
   it(
     'create too many note hashes and revert',
     async () => {
-      await tester.simProveVerifyAppLogic(
+      await tester.simulateAppLogicAndWriteInputs(
         {
           address: avmTestContractInstance.address,
           fnName: 'n_new_note_hashes',
@@ -67,7 +67,7 @@ describe('AVM check-circuit – unhappy paths 1', () => {
   it(
     'create too many nullifiers and revert',
     async () => {
-      await tester.simProveVerifyAppLogic(
+      await tester.simulateAppLogicAndWriteInputs(
         {
           address: avmTestContractInstance.address,
           fnName: 'n_new_nullifiers',
@@ -81,7 +81,7 @@ describe('AVM check-circuit – unhappy paths 1', () => {
   it(
     'create too many l2tol1 messages and revert',
     async () => {
-      await tester.simProveVerifyAppLogic(
+      await tester.simulateAppLogicAndWriteInputs(
         {
           address: avmTestContractInstance.address,
           fnName: 'n_new_l2_to_l1_msgs',
@@ -95,7 +95,7 @@ describe('AVM check-circuit – unhappy paths 1', () => {
   it(
     'create too many public logs and revert',
     async () => {
-      await tester.simProveVerifyAppLogic(
+      await tester.simulateAppLogicAndWriteInputs(
         {
           address: avmTestContractInstance.address,
           fnName: 'n_new_public_logs',

@@ -25,7 +25,7 @@ describe('AVM check-circuit – unhappy paths 3', () => {
 
   beforeEach(async () => {
     worldStateService = await NativeWorldStateService.tmp();
-    tester = await AvmProvingTester.new(worldStateService, /*checkCircuitOnly*/ true);
+    tester = await AvmProvingTester.new(worldStateService);
     avmTestContractInstance = await tester.registerAndDeployContract(
       /*constructorArgs=*/ [],
       /*deployer=*/ AztecAddress.fromNumberUnsafe(420),
@@ -41,7 +41,7 @@ describe('AVM check-circuit – unhappy paths 3', () => {
   it(
     'top-level exceptional halts in both app logic and teardown',
     async () => {
-      await tester.simProveVerify(
+      await tester.simulateAndWriteInputs(
         sender,
         /*setupCalls=*/ [],
         /*appCalls=*/ [{ address: avmTestContractInstance.address, fnName: 'divide_by_zero', args: [0] }],
@@ -55,7 +55,7 @@ describe('AVM check-circuit – unhappy paths 3', () => {
   it(
     'top-level exceptional halt in app logic, but teardown succeeds',
     async () => {
-      await tester.simProveVerify(
+      await tester.simulateAndWriteInputs(
         sender,
         /*setupCalls=*/ [],
         /*appCalls=*/ [{ address: avmTestContractInstance.address, fnName: 'divide_by_zero', args: [0] }],
@@ -73,7 +73,7 @@ describe('AVM check-circuit – unhappy paths 3', () => {
   it(
     'top-level exceptional halt in app logic, and remaining app logic calls are skipped, no teardown',
     async () => {
-      await tester.simProveVerify(
+      await tester.simulateAndWriteInputs(
         sender,
         /*setupCalls=*/ [],
         /*appCalls=*/ [
@@ -91,7 +91,7 @@ describe('AVM check-circuit – unhappy paths 3', () => {
   it(
     'top-level exceptional halt in app logic, remaining app logic calls are skipped, and teardown is fine',
     async () => {
-      await tester.simProveVerify(
+      await tester.simulateAndWriteInputs(
         sender,
         /*setupCalls=*/ [],
         /*appCalls=*/ [
@@ -119,7 +119,7 @@ describe('AVM check-circuit – unhappy paths 3', () => {
       // 1 non-revertible + MAX_NULLIFIERS_PER_TX revertible exceeds the limit on the last revertible
       // nullifier insertion; subsequent revertible note hashes and L2→L1 messages are skipped.
       const revertibleNullifiers = times(MAX_NULLIFIERS_PER_TX, i => new Fr(100_000 + i));
-      await tester.simProveVerify(
+      await tester.simulateAndWriteInputs(
         sender,
         /*setupCalls=*/ [],
         /*appCalls=*/ [
@@ -167,7 +167,7 @@ describe('AVM check-circuit – unhappy paths 3', () => {
   it(
     'top-level exceptional halt in teardown, but app logic succeeds',
     async () => {
-      await tester.simProveVerify(
+      await tester.simulateAndWriteInputs(
         sender,
         /*setupCalls=*/ [],
         /*appCalls=*/ [
@@ -182,7 +182,7 @@ describe('AVM check-circuit – unhappy paths 3', () => {
   it(
     'a nested exceptional halt propagate to top-level',
     async () => {
-      await tester.simProveVerifyAppLogic(
+      await tester.simulateAppLogicAndWriteInputs(
         { address: avmTestContractInstance.address, fnName: 'external_call_to_divide_by_zero', args: [] },
         /*expectRevert=*/ true,
       );
@@ -196,7 +196,7 @@ describe('AVM check-circuit – unhappy paths 3', () => {
       // The contract requires >200k DA gas (it allocates da_gas_left - 200_000 to the nested call).
       // Use a higher DA gas limit than the default since the per-block DA share is ~196k at 4 blocks/checkpoint.
       const gasLimits = new Gas(MAX_PROCESSABLE_DA_GAS_PER_CHECKPOINT, MAX_PROCESSABLE_L2_GAS);
-      await tester.simProveVerifyAppLogic(
+      await tester.simulateAppLogicAndWriteInputs(
         { address: avmTestContractInstance.address, fnName: 'external_call_to_divide_by_zero_recovers', args: [] },
         /*expectRevert=*/ false,
         /*txLabel=*/ 'unlabeledTx',

@@ -17,7 +17,7 @@ describe('AVM check-circuit - contract class limits', () => {
 
   beforeEach(async () => {
     worldStateService = await NativeWorldStateService.tmp();
-    tester = await AvmProvingTester.new(worldStateService, /*checkCircuitOnly=*/ true);
+    tester = await AvmProvingTester.new(worldStateService);
     // create enough unique contract classes to hit the limit
     instances = [];
     for (let i = 0; i <= MAX_PUBLIC_CALLS_TO_UNIQUE_CONTRACT_CLASS_IDS; i++) {
@@ -61,7 +61,7 @@ describe('AVM check-circuit - contract class limits', () => {
       );
       instanceAddresses.push(instanceSameClassAsFirstContract.address);
 
-      await tester.simProveVerifyAppLogic(
+      await tester.simulateAppLogicAndWriteInputs(
         {
           address: avmTestContractAddress,
           fnName: 'nested_call_to_add_n_times_different_addresses',
@@ -81,7 +81,7 @@ describe('AVM check-circuit - contract class limits', () => {
       const instanceAddresses = instances.map(instance => instance.address);
       // push an empty one (just padding to match function calldata size of MAX_PUBLIC_CALLS_TO_UNIQUE_CONTRACT_CLASS_IDS+2)
       instanceAddresses.push(AztecAddress.zero());
-      await tester.simProveVerifyAppLogic(
+      await tester.simulateAppLogicAndWriteInputs(
         {
           address: avmTestContractAddress,
           fnName: 'nested_call_to_add_n_times_different_addresses',

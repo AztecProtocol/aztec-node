@@ -1,7 +1,4 @@
-import type { AvmStat } from '@aztec-foundation/bb.js';
-
 import { getEnv } from '@aztec-labs/foundation/config/env';
-import { createLogger } from '@aztec-labs/foundation/log';
 import { Timer } from '@aztec-labs/foundation/timer';
 import {
   type MeasuredSimulatorFactory,
@@ -13,48 +10,48 @@ import {
 } from '@aztec-labs/simulator/public/fixtures';
 import { AvmSimulatorPool, MeasuredPublicTxSimulator } from '@aztec-labs/simulator/server';
 import type { PublicTxResult } from '@aztec-labs/simulator/server';
-import { AvmCircuitInputs, AvmCircuitPublicInputs, PublicSimulatorConfig } from '@aztec-labs/stdlib/avm';
+import { AvmCircuitInputs, PublicSimulatorConfig } from '@aztec-labs/stdlib/avm';
 import { AztecAddress } from '@aztec-labs/stdlib/aztec-address';
 import type { Gas } from '@aztec-labs/stdlib/gas';
 import type { MerkleTreeWriteOperations } from '@aztec-labs/stdlib/interfaces/server';
 import type { GlobalVariables } from '@aztec-labs/stdlib/tx';
 import { NativeWorldStateService } from '@aztec-labs/world-state';
+import { mkdirSync, writeFileSync } from 'fs';
 import path from 'path';
 
-import { BBJsFactory } from '../bb/bb_js_backend.js';
-
-const BB_PATH = path.resolve('../../labs-aztec-toolchain/bin/bb-avm');
-
-// Config with collectHints enabled for proving tests
-const provingConfig: PublicSimulatorConfig = PublicSimulatorConfig.from({
+const simulationConfig: PublicSimulatorConfig = PublicSimulatorConfig.from({
   skipFeeEnforcement: false,
   collectCallMetadata: true, // For results.
   collectDebugLogs: false,
-  collectHints: true, // Required for proving!
-  collectPublicInputs: true, // Required for proving!
+  collectHints: true, // Part of the AVM inputs.
+  collectPublicInputs: true, // Part of the AVM inputs.
   collectStatistics: false,
 });
 
+// Numbers the files of every tester in this process, so that their names give the order the
+// transactions were simulated in.
+let inputsWritten = 0;
+
+/**
+ * Simulates public transactions and, when DUMP_AVM_INPUTS_TO_DIR is set, writes each transaction's
+ * AVM inputs (msgpack AvmCircuitInputs, the input of `bb avm_simulate` and of the Rust simulator)
+ * to that directory as avm-circuit-inputs-<NNN>.bin, numbered in the order they are simulated.
+ */
 export class AvmProvingTester extends PublicTxSimulationTester {
-  private readonly bbJsFactory = new BBJsFactory(BB_PATH, {
-    debugDir: getEnv().BB_DEBUG_OUTPUT_DIR,
-    logger: createLogger('bb-prover:avm-proving-tester'),
-  });
+  private readonly dumpDir = getEnv().DUMP_AVM_INPUTS_TO_DIR;
 
   constructor(
-    private checkCircuitOnly: boolean,
     contractDataSource: SimpleContractDataSource,
     merkleTrees: MerkleTreeWriteOperations,
     globals?: GlobalVariables,
     metrics?: TestExecutorMetrics,
     simulatorFactory?: MeasuredSimulatorFactory,
   ) {
-    super(merkleTrees, contractDataSource, globals, metrics, simulatorFactory, provingConfig);
+    super(merkleTrees, contractDataSource, globals, metrics, simulatorFactory, simulationConfig);
   }
 
   static async new(
     worldStateService: NativeWorldStateService, // make sure to close this later
-    checkCircuitOnly: boolean = false,
     globals?: GlobalVariables,
     metrics?: TestExecutorMetrics,
   ) {
@@ -65,92 +62,23 @@ export class AvmProvingTester extends PublicTxSimulationTester {
     const simulatorFactory: MeasuredSimulatorFactory = (mt, cdb, g, m, c) =>
       new MeasuredPublicTxSimulator(avmSimulator, g, cdb, mt.getRevision().forkId, m, c, undefined);
 
-    const tester = new AvmProvingTester(
-      checkCircuitOnly,
-      contractDataSource,
-      merkleTrees,
-      globals,
-      metrics,
-      simulatorFactory,
-    );
+    const tester = new AvmProvingTester(contractDataSource, merkleTrees, globals, metrics, simulatorFactory);
     tester.avmSimulator = avmSimulator;
     return tester;
   }
 
-  public override async close(): Promise<void> {
-    const results = await Promise.allSettled([super.close(), this.bbJsFactory.destroy()]);
-    const errors = results.flatMap(result => (result.status === 'rejected' ? [result.reason] : []));
-    if (errors.length > 0) {
-      throw new AggregateError(errors, `Failed to close AVM proving tester`);
-    }
-  }
-
-  /**
-   * Generate an AVM proof (or run check-circuit if configured). Records per-stage timings in the test metrics.
-   * Returns the in-memory proof fields on success; throws via jest expect() on failure.
-   */
-  async prove(avmCircuitInputs: AvmCircuitInputs, txLabel: string = 'unlabeledTx'): Promise<Uint8Array[]> {
-    const inputsBuffer = avmCircuitInputs.serializeWithMessagePack();
-
-    if (this.checkCircuitOnly) {
-      await using instance = await this.bbJsFactory.getInstance();
-      const { passed, stats } = await instance.checkAvmCircuit(inputsBuffer);
-      this.recordProverMetrics(stats, txLabel);
-      expect(passed).toBe(true);
-      return [];
-    }
-
-    await using instance = await this.bbJsFactory.getInstance();
-    const { proof, stats } = await instance.generateAvmProof(inputsBuffer);
-    this.recordProverMetrics(stats, txLabel);
-    return proof;
-  }
-
-  async verify(proof: Uint8Array[], publicInputs: AvmCircuitPublicInputs): Promise<void> {
-    if (this.checkCircuitOnly) {
-      // Check-circuit did not generate a proof; nothing to verify.
+  private writeInputs(avmCircuitInputs: AvmCircuitInputs) {
+    if (!this.dumpDir) {
       return;
     }
-    const piBuffer = publicInputs.serializeWithMessagePack();
-    await using instance = await this.bbJsFactory.getInstance();
-    const { verified } = await instance.verifyAvmProof(proof, piBuffer);
-    expect(verified).toBe(true);
+    mkdirSync(this.dumpDir, { recursive: true });
+    inputsWritten++;
+    const file = path.join(this.dumpDir, `avm-circuit-inputs-${String(inputsWritten).padStart(3, '0')}.bin`);
+    writeFileSync(file, avmCircuitInputs.serializeWithMessagePack());
+    this.logger.debug(`Wrote the AVM inputs to ${file}`);
   }
 
-  public async proveVerify(avmCircuitInputs: AvmCircuitInputs, txLabel: string = 'unlabeledTx') {
-    const proof = await this.prove(avmCircuitInputs, txLabel);
-    await this.verify(proof, avmCircuitInputs.publicInputs);
-  }
-
-  private recordProverMetrics(stats: AvmStat[], txLabel: string) {
-    // Build a lookup keyed on the stage name with the `_ms` suffix stripped, matching the legacy
-    // stdout-scraped shape. bb::avm2::Stats::time() stores keys with `_ms` appended.
-    const times: { [key: string]: number } = {};
-    for (const { name, valueMs } of stats) {
-      const key = name.endsWith('_ms') ? name.slice(0, -'_ms'.length) : name;
-      times[key] = valueMs;
-    }
-    if (Object.keys(times).length === 0) {
-      throw new Error('AVM response did not contain any proving-stage timings!');
-    }
-    // Hack to make labels match.
-    const txLabelWithCount = `${txLabel}/${this.txCount - 1}`;
-    // Cast because TS doesn't realize `metrics` is protected, not private on the parent class.
-    (this as any).metrics?.recordProverMetrics(txLabelWithCount, {
-      proverSimulationStepMs: times['simulation/all'],
-      proverProvingStepMs: times['proving/all'],
-      proverTraceGenerationStepMs: times['tracegen/all'],
-      traceGenerationInteractionsMs: times['tracegen/interactions'],
-      traceGenerationTracesMs: times['tracegen/traces'],
-      provingSumcheckMs: times['prove/sumcheck'],
-      provingPcsMs: times['prove/pcs_rounds'],
-      provingLogDerivativeInverseMs: times['prove/log_derivative_inverse_round'],
-      provingLogDerivativeInverseCommitmentsMs: times['prove/log_derivative_inverse_commitments_round'],
-      provingWireCommitmentsMs: times['prove/wire_commitments_round'],
-    });
-  }
-
-  public async simProveVerify(
+  public async simulateAndWriteInputs(
     sender: AztecAddress,
     setupCalls: TestEnqueuedCall[],
     appCalls: TestEnqueuedCall[],
@@ -173,19 +101,13 @@ export class AvmProvingTester extends PublicTxSimulationTester {
       txLabel,
       gasLimits,
     );
-    const simDuration = simTimer.ms();
-    this.logger.info(`Simulation took ${simDuration} ms for tx ${txLabel}`);
+    this.logger.info(`Simulation took ${simTimer.ms()} ms for tx ${txLabel}`);
 
     if (!disableRevertCheck) {
       expect(simRes.revertCode.isOK()).toBe(expectRevert ? false : true);
     }
 
-    const opString = this.checkCircuitOnly ? 'Check circuit' : 'Proving and verification';
-
-    const avmCircuitInputs = new AvmCircuitInputs(simRes.hints!, simRes.publicInputs!);
-    const timer = new Timer();
-    await this.proveVerify(avmCircuitInputs, txLabel);
-    this.logger.info(`${opString} took ${timer.ms()} ms for tx ${txLabel}`);
+    this.writeInputs(new AvmCircuitInputs(simRes.hints!, simRes.publicInputs!));
 
     return simRes;
   }
@@ -200,7 +122,7 @@ export class AvmProvingTester extends PublicTxSimulationTester {
     privateInsertions?: TestPrivateInsertions,
     gasLimits?: Gas,
   ) {
-    return await this.simProveVerify(
+    return await this.simulateAndWriteInputs(
       sender,
       setupCalls ?? [],
       appCalls ?? [],
@@ -214,13 +136,13 @@ export class AvmProvingTester extends PublicTxSimulationTester {
     );
   }
 
-  public async simProveVerifyAppLogic(
+  public async simulateAppLogicAndWriteInputs(
     appCall: TestEnqueuedCall,
     expectRevert?: boolean,
     txLabel: string = 'unlabeledTx',
     gasLimits?: Gas,
   ) {
-    await this.simProveVerify(
+    await this.simulateAndWriteInputs(
       /*sender=*/ AztecAddress.fromNumberUnsafe(42),
       /*setupCalls=*/ [],
       [appCall],

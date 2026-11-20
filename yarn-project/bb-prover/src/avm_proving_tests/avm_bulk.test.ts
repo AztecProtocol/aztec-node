@@ -16,14 +16,8 @@ describe('AVM proven bulk test', () => {
   let worldStateService: NativeWorldStateService;
 
   beforeEach(async () => {
-    // FULL PROVING! Not check-circuit.
     worldStateService = await NativeWorldStateService.tmp();
-    tester = await AvmProvingTester.new(
-      worldStateService,
-      /*checkCircuitOnly=*/ false,
-      /*globals=*/ defaultGlobals(),
-      metrics,
-    );
+    tester = await AvmProvingTester.new(worldStateService, /*globals=*/ defaultGlobals(), metrics);
   });
 
   afterEach(async () => {
@@ -45,7 +39,7 @@ describe('AVM proven bulk test', () => {
   });
 
   it(
-    'Prove and verify',
+    'Simulate',
     async () => {
       const result = await bulkTest(tester, logger, AvmTestContractArtifact);
       expect(result.revertCode.isOK()).toBe(true);

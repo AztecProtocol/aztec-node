@@ -23,14 +23,8 @@ describe.skip('AVM proven gadgets test', () => {
   let avmGadgetsTestContract: ContractInstanceWithAddress;
 
   beforeEach(async () => {
-    // FULL PROVING! Not check-circuit.
     worldStateService = await NativeWorldStateService.tmp();
-    tester = await AvmProvingTester.new(
-      worldStateService,
-      /*checkCircuitOnly=*/ false,
-      /*globals=*/ defaultGlobals(),
-      metrics,
-    );
+    tester = await AvmProvingTester.new(worldStateService, /*globals=*/ defaultGlobals(), metrics);
     tester.setMetricsPrefix(`AvmGadgetsTest contract tests`);
     avmGadgetsTestContract = await tester.registerAndDeployContract(
       /*constructorArgs=*/ [],
@@ -114,7 +108,7 @@ describe('AVM proven gadgets test: test vectors', () => {
 
   beforeEach(async () => {
     worldStateService = await NativeWorldStateService.tmp();
-    tester = await AvmProvingTester.new(worldStateService, /*checkCircuitOnly=*/ false, /*globals=*/ defaultGlobals());
+    tester = await AvmProvingTester.new(worldStateService, /*globals=*/ defaultGlobals());
     avmGadgetsTestContract = await tester.registerAndDeployContract(
       /*constructorArgs=*/ [],
       sender,

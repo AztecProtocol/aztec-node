@@ -18,12 +18,7 @@ describe('AVM proven TokenContract', () => {
   beforeAll(async () => {
     // Check-circuit only (no full proving).
     worldStateService = await NativeWorldStateService.tmp();
-    tester = await AvmProvingTester.new(
-      worldStateService,
-      /*checkCircuitOnly=*/ true,
-      /*globals=*/ defaultGlobals(),
-      metrics,
-    );
+    tester = await AvmProvingTester.new(worldStateService, /*globals=*/ defaultGlobals(), metrics);
   });
 
   afterAll(async () => {
