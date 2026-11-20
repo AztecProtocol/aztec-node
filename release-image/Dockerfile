@@ -9,7 +9,7 @@ ENV BUILD_METADATA=$BUILD_METADATA
 # Provide paths to bb and noir-execute for use in yarn-project, also create default working directories for each
 ENV UV_THREADPOOL_SIZE=8
 ENV BB_WORKING_DIRECTORY=/usr/src/bb
-ENV BB_BINARY_PATH=/usr/src/labs-aztec-toolchain/bin/bb-avm
+ENV BB_BINARY_PATH=/usr/src/labs-aztec-toolchain/bin/bb
 ENV NOIR_EXECUTE_WORKING_DIRECTORY=/usr/src/noir-execute
 ENV NOIR_EXECUTE_BINARY_PATH=/usr/src/labs-aztec-toolchain/bin/noir-execute
 RUN mkdir -p $BB_WORKING_DIRECTORY $NOIR_EXECUTE_WORKING_DIRECTORY && chmod 777 $BB_WORKING_DIRECTORY $NOIR_EXECUTE_WORKING_DIRECTORY

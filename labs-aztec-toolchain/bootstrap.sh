@@ -2,8 +2,8 @@
 "$(git rev-parse --show-toplevel)/bootstrap.sh" init || exit 1
 source $(git rev-parse --show-toplevel)/ci3/source_bootstrap
 
-# Provisions the binaries the labs components build with (bb, nargo, noir-execute,
-# noir-profiler, and optionally bb-avm) into bin/, from one of two sources:
+# Provisions the binaries the labs components build with (bb, nargo, noir-execute and
+# noir-profiler) into bin/, from one of two sources:
 #
 # - Foundation mode (FND_ROOT non-empty): symlink the binaries built inside the checkout at
 #   FND_ROOT (barretenberg/cpp and the noir submodule), and derive the toolchain identity
@@ -21,7 +21,6 @@ FND_ROOT=${AZTEC_TOOLCHAIN_FND_ROOT-$(cat .fnd-root 2>/dev/null || true)}
 
 TARGET_DIR=bin
 BB_BINARY=bb
-BB_AVM_BINARY=bb-avm
 NARGO_BINARY=nargo
 NOIR_EXECUTE_BINARY=noir-execute
 NOIR_PROFILER_BINARY=noir-profiler
@@ -38,7 +37,7 @@ FND_HASHES_FILE=fnd-hashes
 # locally built binaries instead and ignores these). These versions are also hardcoded in
 # other files throughout the repo: pins.mjs owns that list. `./bootstrap.sh set-pins`
 # bumps this file and every copy, and check_pin_drift fails the build on any mismatch.
-# BB_VERSION doubles as the version of the @aztec-foundation npm packages bb and bb-avm ship in.
+# BB_VERSION doubles as the version of the @aztec-foundation npm package bb ships in.
 BB_VERSION=7.0.0-nightly.20261110
 # NOIR_VERSION must be the noir release the $BB_VERSION aztec-packages release was built
 # against (its noir submodule): the pinned nargo's output is consumed by tools from that
@@ -47,15 +46,13 @@ BB_VERSION=7.0.0-nightly.20261110
 NOIR_VERSION=1.0.0-rc.5
 
 # The releases are fetched at build time; overridable for testing/mirroring.
-# bb and bb-avm come from the npm packages the foundation publishes, fetched as plain
-# tarballs over https rather than through a package manager: no node_modules tree, no
-# lockfile, and the pinned version makes the URL fully determined (see install_npm_binary).
+# bb comes from the npm package the foundation publishes, fetched as a plain tarball over
+# https rather than through a package manager: no node_modules tree, no lockfile, and the
+# pinned version makes the URL fully determined (see install_npm_binary).
 NPM_REGISTRY=${NPM_REGISTRY:-https://registry.npmjs.org}
 # The published platform packages, named by node's process.platform-process.arch (see
-# npm_platform). bb-avm builds only for linux, so a mac keeps working without it while
-# CI - where the AVM tests run - requires it, see require_optional_binaries.
+# npm_platform).
 BB_PLATFORMS="linux-x64 linux-arm64 darwin-x64 darwin-arm64"
-BB_AVM_PLATFORMS="linux-x64 linux-arm64"
 # Noir tags releases "v<semver>" and nightlies unprefixed, and publishes one archive per
 # rust target triple (see noir_target), each holding every binary the release ships.
 NOIR_TAG=$NOIR_VERSION
@@ -103,17 +100,12 @@ function build_fnd {
   link_tool "$nargo_full_path" "$NARGO_BINARY"
   link_tool "$noir_profiler_full_path" "$NOIR_PROFILER_BINARY"
 
-  # These may legitimately be absent: bb-avm is skipped by AVM=0 builds, and noir-execute is
-  # only there once the checkout's noir build has produced it. Link whatever exists; a
-  # consumer of an absent binary fails at the point of use.
-  local optional_path
-  for optional_path in \
-    "$FND_ROOT/barretenberg/cpp/build/bin/$BB_AVM_BINARY" \
-    "$FND_ROOT/noir/noir-repo/target/release/$NOIR_EXECUTE_BINARY"; do
-    if [ -f "$optional_path" ]; then
-      link_tool "$optional_path" "$(basename "$optional_path")"
-    fi
-  done
+  # noir-execute may legitimately be absent: it is only there once the checkout's noir build
+  # has produced it. A consumer of an absent binary fails at the point of use.
+  local noir_execute_full_path="$FND_ROOT/noir/noir-repo/target/release/$NOIR_EXECUTE_BINARY"
+  if [ -f "$noir_execute_full_path" ]; then
+    link_tool "$noir_execute_full_path" "$NOIR_EXECUTE_BINARY"
+  fi
 
   # Record the full noir version: the exact tag when the submodule sits on one,
   # otherwise the binary's base version (a bare commit is not installable, so
@@ -139,7 +131,7 @@ function labs_pin_record {
   echo "bb=$BB_VERSION"
   echo "noir=$NOIR_VERSION"
   local name
-  for name in "$BB_BINARY" "$BB_AVM_BINARY" "$NARGO_BINARY" "$NOIR_PROFILER_BINARY" "$NOIR_EXECUTE_BINARY"; do
+  for name in "$BB_BINARY" "$NARGO_BINARY" "$NOIR_PROFILER_BINARY" "$NOIR_EXECUTE_BINARY"; do
     if [ -f "$TARGET_DIR/$name" ]; then
       echo "${name}_hash=$(git hash-object "$TARGET_DIR/$name")"
     fi
@@ -161,16 +153,6 @@ function is_current {
   [ -f "$file" ] &&
     [ "$(pin_value "$release_key")" = "$pinned_version" ] &&
     [ "$(pin_value "${name}_hash")" = "$(git hash-object "$file")" ]
-}
-
-# Drops a binary that cannot be provisioned on this machine. Whatever put it there (a
-# foundation-mode symlink, a manual copy) is unrelated to what this flow installs, and
-# keeping it would leave the record attesting contents from a different provisioning.
-function drop_unprovisionable {
-  if [ -e "$TARGET_DIR/$1" ]; then
-    echo "Removing $1: cannot be provisioned here, and unrelated to what was just installed."
-    rm -f "$TARGET_DIR/$1"
-  fi
 }
 
 # The tag npm names the per-platform packages by: node's process.platform and process.arch,
@@ -214,10 +196,6 @@ NOIR_TARGET=$(noir_target || true)
 # Whether a binary with the given platform list is published for this machine.
 function published_here {
   [ -n "$NPM_PLATFORM" ] && [[ " $1 " == *" $NPM_PLATFORM "* ]]
-}
-
-function bb_avm_published_here {
-  published_here "$BB_AVM_PLATFORMS"
 }
 
 # Installs the binary carried by one of the foundation's per-platform npm packages. The
@@ -282,13 +260,6 @@ function install_noir {
   done
 }
 
-# bb-avm is optional on a developer machine: it is published for linux only. Under CI it is
-# not optional - the AVM tests need it, and a runner that provisioned none would silently
-# take a fallback path or fail far from here.
-function require_optional_binaries {
-  [ "${CI:-0}" -eq 1 ]
-}
-
 function build_pinned {
   echo "Setting up labs' aztec toolchain..."
   echo "Pinned versions: bb $BB_VERSION, noir $NOIR_VERSION"
@@ -297,26 +268,14 @@ function build_pinned {
 
   # Every binary is checked on its own, but the flows that provision them are coarser: one
   # noir archive carries nargo, noir-execute and noir-profiler, so a stale one refetches all
-  # three, while bb and bb-avm (an npm package each) are provisioned individually.
-  # bb-avm is only swept where it can be provisioned; elsewhere it is dropped (a leftover
-  # foundation-mode symlink must not survive a pinned build) rather than marked stale,
-  # which would put the no-op early return below permanently out of reach on those machines.
-  local fetch_bb=false fetch_bb_avm=false fetch_noir=false
+  # three, while bb (an npm package) is provisioned on its own.
+  local fetch_bb=false fetch_noir=false
   is_current "$BB_BINARY" bb "$BB_VERSION" || fetch_bb=true
   is_current "$NARGO_BINARY" noir "$NOIR_VERSION" || fetch_noir=true
   is_current "$NOIR_EXECUTE_BINARY" noir "$NOIR_VERSION" || fetch_noir=true
   is_current "$NOIR_PROFILER_BINARY" noir "$NOIR_VERSION" || fetch_noir=true
-  if bb_avm_published_here; then
-    is_current "$BB_AVM_BINARY" bb "$BB_VERSION" || fetch_bb_avm=true
-  elif require_optional_binaries; then
-    echo_stderr "$BB_AVM_BINARY is required when CI=1, but is not published for $(uname -s)/$(uname -m); published platforms: $BB_AVM_PLATFORMS."
-    exit 1
-  else
-    # Absence is tolerated: its consumers (AVM proving) only run on linux anyway.
-    drop_unprovisionable "$BB_AVM_BINARY"
-  fi
 
-  if ! $fetch_bb && ! $fetch_bb_avm && ! $fetch_noir; then
+  if ! $fetch_bb && ! $fetch_noir; then
     echo "Toolchain matches pinned versions and hashes, nothing to download."
     return
   fi
@@ -328,12 +287,6 @@ function build_pinned {
     install_npm_binary "$tmp" "$BB_BINARY" "$BB_PLATFORMS"
   else
     echo "$BB_BINARY $BB_VERSION already provisioned."
-  fi
-
-  if $fetch_bb_avm; then
-    install_npm_binary "$tmp" "$BB_AVM_BINARY" "$BB_AVM_PLATFORMS"
-  elif bb_avm_published_here; then
-    echo "$BB_AVM_BINARY $BB_VERSION already provisioned."
   fi
 
   if $fetch_noir; then
@@ -418,16 +371,12 @@ function hash {
   fi
   # What the toolchain provides on this machine, including an optional binary's absence, is
   # part of its identity and is known without provisioning: the foundation records the
-  # optional binaries it built; from npm, bb-avm is published for linux only.
+  # optional binaries it built.
   local expected=""
   if [ -n "$FND_ROOT" ]; then
     check_fnd_root
     [ -f "$FND_HASHES_FILE" ] || { echo_stderr "$FND_HASHES_FILE not found: the foundation checkout writes it before building (make labs-use-local)."; exit 1; }
     expected=$(sed -n 's/^optional=//p' "$FND_HASHES_FILE")
-  else
-    if bb_avm_published_here; then
-      expected+=" $BB_AVM_BINARY"
-    fi
   fi
   hash_str "$content_hash" "$expected"
 }

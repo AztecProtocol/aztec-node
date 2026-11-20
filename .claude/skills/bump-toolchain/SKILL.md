@@ -47,12 +47,11 @@ fall back to the previous nightly rather than pinning a broken release.
   ```
 
 - The per-platform binary packages the toolchain curls exist at the target version:
-  `@aztec-foundation/bb-{linux,darwin}-{x64,arm64}` and `@aztec-foundation/bb-avm-linux-{x64,arm64}`
-  (bb-avm is published for linux only). Check the tarball URLs `bootstrap.sh` builds, since
-  a package can exist without the pinned version being published:
+  `@aztec-foundation/bb-{linux,darwin}-{x64,arm64}`. Check the tarball URLs `bootstrap.sh` builds,
+  since a package can exist without the pinned version being published:
 
   ```bash
-  for p in bb-linux-x64 bb-linux-arm64 bb-darwin-x64 bb-darwin-arm64 bb-avm-linux-x64 bb-avm-linux-arm64; do
+  for p in bb-linux-x64 bb-linux-arm64 bb-darwin-x64 bb-darwin-arm64; do
     curl -sfI "https://registry.npmjs.org/@aztec-foundation/$p/-/$p-<version>.tgz" >/dev/null || echo "MISSING: $p"
   done
   ```

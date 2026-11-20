@@ -2,7 +2,7 @@
 *
 !/.version-manifest.json
 # The two toolchain binaries the image runs, via BB_BINARY_PATH and NOIR_EXECUTE_BINARY_PATH.
-!/labs-aztec-toolchain/bin/bb-avm
+!/labs-aztec-toolchain/bin/bb
 !/labs-aztec-toolchain/bin/noir-execute
 !/yarn-project/package.json
 !/yarn-project/yarn.lock

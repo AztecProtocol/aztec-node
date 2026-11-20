@@ -47,7 +47,7 @@ export -f build_prover_agent_image
 # would dangle in the image (build_monorepo provisions bin/ as symlinks).
 function check_toolchain_binaries {
   local binary path
-  for binary in bb-avm noir-execute; do
+  for binary in bb noir-execute; do
     path=$root/labs-aztec-toolchain/bin/$binary
     if [ -L "$path" ]; then
       echo "labs-aztec-toolchain/bin/$binary is a symlink and would dangle in the image. Run labs-aztec-toolchain/bootstrap.sh first."

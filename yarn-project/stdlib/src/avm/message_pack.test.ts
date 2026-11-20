@@ -30,8 +30,8 @@ function treeSnapshotsAt(index: number): TreeSnapshots {
 }
 
 describe('AVM MessagePack serialization', () => {
-  // bb-avm reads nextAvailableLeafIndex into a uint64_t, and msgpack-c rejects a float for an unsigned target. The
-  // trees are 42 levels deep, so the index outgrows the uint32 range msgpackr uses for plain JS numbers.
+  // The C++ AVM simulator reads nextAvailableLeafIndex into a uint64_t, and msgpack-c rejects a float for an unsigned
+  // target. The trees are 42 levels deep, so the index outgrows the uint32 range msgpackr uses for plain JS numbers.
   describe('AppendOnlyTreeSnapshot.nextAvailableLeafIndex', () => {
     it.each([0, 1, 0xffffffff, 2 ** 32, 2 ** 42, Number.MAX_SAFE_INTEGER])(
       'encodes index %s as an integer, not a float',
