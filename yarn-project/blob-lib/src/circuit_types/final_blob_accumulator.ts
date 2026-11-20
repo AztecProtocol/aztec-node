@@ -42,11 +42,8 @@ export class FinalBlobAccumulator {
     ];
   }
 
-  // The below is used to send to L1 for proof verification
+  /** The opening `(z, y, C)` in the layout of the point evaluation precompile's input, its versioned hash slot zeroed. */
   toString() {
-    // We prepend 32 bytes for the (unused) 'blobHash' slot. This is not read or required by getEpochProofPublicInputs() on L1, but
-    // is expected since we usually pass the full precompile inputs via verifyEpochRootProof() to getEpochProofPublicInputs() to ensure
-    // we use calldata rather than a slice in memory:
     const buf = Buffer.concat([Buffer.alloc(32), this.z.toBuffer(), this.y.toBuffer(), this.c.compress()]);
     return buf.toString('hex');
   }

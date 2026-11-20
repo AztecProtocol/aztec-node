@@ -1,6 +1,6 @@
-import { BatchedBlob } from '@aztec-labs/blob-lib/types';
 import { NoAffordablePublisherError } from '@aztec-labs/ethereum/publisher-manager';
 import { BlockNumber, CheckpointNumber, EpochNumber } from '@aztec-labs/foundation/branded-types';
+import { BLS12Point } from '@aztec-labs/foundation/curves/bls12';
 import { promiseWithResolvers } from '@aztec-labs/foundation/promise';
 import { DateProvider } from '@aztec-labs/foundation/timer';
 import { CommitteeAttestationsAndSigners, type L2BlockSource } from '@aztec-labs/stdlib/block';
@@ -98,7 +98,7 @@ describe('ProofPublishingService', () => {
       toCheckpoint: overrides.toCheckpoint ?? CheckpointNumber(1),
       publicInputs: overrides.publicInputs ?? RootRollupPublicInputs.random(),
       proof: overrides.proof ?? Proof.empty(),
-      batchedBlobInputs: overrides.batchedBlobInputs ?? makeBlob(),
+      blobOpening: overrides.blobOpening ?? { d: BLS12Point.random(), e: BLS12Point.random() },
       attestations: overrides.attestations ?? CommitteeAttestationsAndSigners.packAttestations([]),
       headers: overrides.headers ?? [],
     };
@@ -481,17 +481,6 @@ describe('ProofPublishingService', () => {
     second.gate.resolve('published');
     expect(await b).toEqual('published');
   });
-
-  function makeBlob(): BatchedBlob {
-    const pi = RootRollupPublicInputs.random();
-    return new BatchedBlob(
-      pi.blobPublicInputs.blobCommitmentsHash,
-      pi.blobPublicInputs.z,
-      pi.blobPublicInputs.y,
-      pi.blobPublicInputs.c,
-      pi.blobPublicInputs.c.negate(),
-    );
-  }
 });
 
 /**

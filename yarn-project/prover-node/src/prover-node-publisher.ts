@@ -1,7 +1,6 @@
 import { RollupAbi } from '@aztec-foundation/l1-artifacts';
 
-import { BatchedBlob, getEthBlobEvaluationInputs } from '@aztec-labs/blob-lib';
-import { MAX_CHECKPOINTS_PER_EPOCH } from '@aztec-labs/constants';
+import { type EpochBlobOpening, getEpochBlobOpeningInputs, verifyEpochBlobOpening } from '@aztec-labs/blob-lib';
 import {
   type RollupContract,
   type ViemCommitteeAttestations,
@@ -9,10 +8,8 @@ import {
 } from '@aztec-labs/ethereum/contracts';
 import type { L1TxUtils } from '@aztec-labs/ethereum/l1-tx-utils';
 import { CheckpointNumber, EpochNumber } from '@aztec-labs/foundation/branded-types';
-import { areArraysEqual } from '@aztec-labs/foundation/collection';
 import { Fr } from '@aztec-labs/foundation/curves/bn254';
 import { EthAddress } from '@aztec-labs/foundation/eth-address';
-import { inspect } from '@aztec-labs/foundation/inspect';
 import { type Logger, type LoggerBindings, createLogger } from '@aztec-labs/foundation/log';
 import { bufferToHex } from '@aztec-labs/foundation/string';
 import { Timer } from '@aztec-labs/foundation/timer';
@@ -93,7 +90,7 @@ export class ProverNodePublisher {
     toCheckpoint: CheckpointNumber;
     publicInputs: RootRollupPublicInputs;
     proof: Proof;
-    batchedBlobInputs: BatchedBlob;
+    blobOpening: EpochBlobOpening;
     attestations: ViemCommitteeAttestations;
     headers: CheckpointHeader[];
     /** Whether the range covers the whole epoch. Governs whether an already-overtaken proof is still worth sending. */
@@ -194,12 +191,12 @@ export class ProverNodePublisher {
     toCheckpoint: CheckpointNumber;
     publicInputs: RootRollupPublicInputs;
     proof: Proof;
-    batchedBlobInputs: BatchedBlob;
+    blobOpening: EpochBlobOpening;
     attestations: ViemCommitteeAttestations;
     headers: CheckpointHeader[];
     kind: 'full' | 'partial';
   }): Promise<number> {
-    const { fromCheckpoint, toCheckpoint, publicInputs, batchedBlobInputs, attestations, kind } = args;
+    const { fromCheckpoint, toCheckpoint, publicInputs, blobOpening, attestations, kind } = args;
 
     // Check that the checkpoint numbers match the expected epoch to be proven
     const { pending, proven } = await this.rollupContract.getTips();
@@ -247,29 +244,12 @@ export class ProverNodePublisher {
       );
     }
 
-    // Check the batched blob inputs from the root rollup against the batched blob computed in ts
-    const finalBlobAccumulator = batchedBlobInputs.toFinalBlobAccumulator();
-    if (!publicInputs.blobPublicInputs.equals(finalBlobAccumulator)) {
+    // The rollup opens the blobs with the point evaluation precompile on (D, 0, 0, E). Checking it here turns a
+    // wrong opening into a named error before a transaction is sent.
+    if (!verifyEpochBlobOpening(blobOpening)) {
       throw new Error(
-        `Batched blob mismatch: ${inspect(publicInputs.blobPublicInputs)} !== ${inspect(finalBlobAccumulator)}`,
+        `Epoch blob opening rejected by the point evaluation: D=${bufferToHex(blobOpening.d.compress())} E=${bufferToHex(blobOpening.e.compress())}`,
       );
-    }
-
-    // Compare the public inputs computed by the contract with the ones injected
-    const rollupPublicInputs = await this.rollupContract.getEpochProofPublicInputs(
-      this.getEpochProofPublicInputsArgs(args),
-    );
-    const argsPublicInputs = [...publicInputs.toFields()];
-
-    if (!areArraysEqual(rollupPublicInputs, argsPublicInputs, (a, b) => a.equals(b))) {
-      throw await reportPublicInputsMismatch({
-        rollupPublicInputs,
-        argsPublicInputs,
-        fromCheckpoint,
-        toCheckpoint,
-        rollupContract: this.rollupContract,
-        log: this.log,
-      });
     }
 
     // The production rollup advances the proven tip and accounts for rewards atomically. A later proof may
@@ -288,7 +268,7 @@ export class ProverNodePublisher {
     toCheckpoint: CheckpointNumber;
     publicInputs: RootRollupPublicInputs;
     proof: Proof;
-    batchedBlobInputs: BatchedBlob;
+    blobOpening: EpochBlobOpening;
     attestations: ViemCommitteeAttestations;
     headers: CheckpointHeader[];
     /** Whether the range covers the whole epoch. Governs whether an already-overtaken proof is still worth sending. */
@@ -339,7 +319,7 @@ export class ProverNodePublisher {
       toCheckpoint: CheckpointNumber;
       publicInputs: RootRollupPublicInputs;
       proof: Proof;
-      batchedBlobInputs: BatchedBlob;
+      blobOpening: EpochBlobOpening;
       attestations: ViemCommitteeAttestations;
       headers: CheckpointHeader[];
     },
@@ -359,7 +339,7 @@ export class ProverNodePublisher {
       deadline?: Date;
       publicInputs: RootRollupPublicInputs;
       proof: Proof;
-      batchedBlobInputs: BatchedBlob;
+      blobOpening: EpochBlobOpening;
       attestations: ViemCommitteeAttestations;
       headers: CheckpointHeader[];
     },
@@ -423,7 +403,7 @@ export class ProverNodePublisher {
       toCheckpoint: CheckpointNumber;
       publicInputs: RootRollupPublicInputs;
       proof: Proof;
-      batchedBlobInputs: BatchedBlob;
+      blobOpening: EpochBlobOpening;
       attestations: ViemCommitteeAttestations;
       headers: CheckpointHeader[];
     },
@@ -447,29 +427,15 @@ export class ProverNodePublisher {
     }
   }
 
-  private getEpochProofPublicInputsArgs(args: {
-    fromCheckpoint: CheckpointNumber;
-    toCheckpoint: CheckpointNumber;
-    publicInputs: RootRollupPublicInputs;
-    batchedBlobInputs: BatchedBlob;
-    attestations: ViemCommitteeAttestations;
-    headers: CheckpointHeader[];
-  }) {
-    // Returns arguments for EpochProofLib.sol -> getEpochProofPublicInputs()
-    return [
-      BigInt(args.fromCheckpoint) /*_start*/,
-      BigInt(args.toCheckpoint) /*_end*/,
-      {
-        previousArchive: args.publicInputs.previousArchiveRoot.toString(),
-        endArchive: args.publicInputs.endArchiveRoot.toString(),
-        outHash: args.publicInputs.outHash.toString(),
-        previousInboxRollingHash: args.publicInputs.previousInboxRollingHash.toString(),
-        endInboxRollingHash: args.publicInputs.endInboxRollingHash.toString(),
-        proverId: EthAddress.fromField(args.publicInputs.constants.proverId).toString(),
-      } /*_args*/,
-      args.headers.map(header => header.toViem()) /*_headers*/,
-      getEthBlobEvaluationInputs(args.batchedBlobInputs) /*_blobPublicInputs*/,
-    ] as const;
+  private getEpochProofArgs(publicInputs: RootRollupPublicInputs) {
+    return {
+      previousArchive: publicInputs.previousArchiveRoot.toString(),
+      endArchive: publicInputs.endArchiveRoot.toString(),
+      outHash: publicInputs.outHash.toString(),
+      previousInboxRollingHash: publicInputs.previousInboxRollingHash.toString(),
+      endInboxRollingHash: publicInputs.endInboxRollingHash.toString(),
+      proverId: EthAddress.fromField(publicInputs.constants.proverId).toString(),
+    };
   }
 
   private getSubmitEpochProofArgs(
@@ -478,7 +444,7 @@ export class ProverNodePublisher {
       toCheckpoint: CheckpointNumber;
       publicInputs: RootRollupPublicInputs;
       proof: Proof;
-      batchedBlobInputs: BatchedBlob;
+      blobOpening: EpochBlobOpening;
       attestations: ViemCommitteeAttestations;
       headers: CheckpointHeader[];
     },
@@ -486,122 +452,18 @@ export class ProverNodePublisher {
   ) {
     // Returns arguments for EpochProofLib.sol -> submitEpochRootProof()
     const proofHex: Hex = bufferToHex(args.proof.withoutPublicInputs());
-    const argsArray = this.getEpochProofPublicInputsArgs(args);
+    const headers = args.headers.map(header => header.toViem());
     return {
-      start: argsArray[0],
-      end: argsArray[1],
-      args: argsArray[2],
-      provenCheckpointFees: argsArray[3]
+      start: BigInt(args.fromCheckpoint),
+      end: BigInt(args.toCheckpoint),
+      args: this.getEpochProofArgs(args.publicInputs),
+      provenCheckpointFees: headers
         .slice(0, provenPrefixLength)
         .map(({ coinbase, accumulatedFees }) => ({ coinbase, accumulatedFees })),
-      headers: argsArray[3].slice(provenPrefixLength),
+      headers: headers.slice(provenPrefixLength),
       attestations: args.attestations,
-      blobInputs: argsArray[4],
+      blobInputs: getEpochBlobOpeningInputs(args.blobOpening),
       proof: proofHex,
     };
   }
-}
-
-/**
- * Decodes a `Root rollup public inputs mismatch`, fetches the on-chain CheckpointLog for any
- * mismatching `checkpointHeaderHashes[i]`, emits a structured error log, and returns a thrown-ready
- * Error with a human-readable summary.
- *
- * Layout of `RootRollupPublicInputs.toFields()`:
- *   [0]                   previousArchiveRoot
- *   [1]                   endArchiveRoot
- *   [2]                   outHash
- *   [3]                   previousInboxRollingHash
- *   [4]                   endInboxRollingHash
- *   [5 .. 5+N-1]          checkpointHeaderHashes[i] for i in 0..N-1   (N = MAX_CHECKPOINTS_PER_EPOCH)
- *   [5+N .. 5+3N-1]       fees[i] = (recipient, value) for i in 0..N-1
- *   [5+3N .. 5+3N+4]      EpochConstantData (chainId, version, vkTreeRoot, protocolContractsHash, proverId)
- *   [5+3N+5 ..]           blobPublicInputs (FinalBlobAccumulator)
- */
-async function reportPublicInputsMismatch(input: {
-  rollupPublicInputs: readonly Fr[];
-  argsPublicInputs: readonly Fr[];
-  fromCheckpoint: CheckpointNumber;
-  toCheckpoint: CheckpointNumber;
-  rollupContract: RollupContract;
-  log: Logger;
-}): Promise<Error> {
-  const { rollupPublicInputs, argsPublicInputs, fromCheckpoint, toCheckpoint, rollupContract, log } = input;
-  const N = MAX_CHECKPOINTS_PER_EPOCH;
-  const headerHashesStart = 5;
-  const constantsStart = headerHashesStart + 3 * N;
-  const blobStart = constantsStart + 5;
-  const constantLabels = ['chainId', 'version', 'vkTreeRoot', 'protocolContractsHash', 'proverId'];
-
-  const diffs: { index: number; label: string; rollup: Fr; computed: Fr; checkpointIndex?: number }[] = [];
-  const len = Math.max(rollupPublicInputs.length, argsPublicInputs.length);
-  for (let i = 0; i < len; i++) {
-    const a = rollupPublicInputs[i] ?? Fr.ZERO;
-    const b = argsPublicInputs[i] ?? Fr.ZERO;
-    if (a.equals(b)) {
-      continue;
-    }
-    let label: string;
-    let checkpointIndex: number | undefined;
-    if (i === 0) {
-      label = 'previousArchiveRoot';
-    } else if (i === 1) {
-      label = 'endArchiveRoot';
-    } else if (i === 2) {
-      label = 'outHash';
-    } else if (i === 3) {
-      label = 'previousInboxRollingHash';
-    } else if (i === 4) {
-      label = 'endInboxRollingHash';
-    } else if (i < headerHashesStart + N) {
-      checkpointIndex = i - headerHashesStart;
-      label = `checkpointHeaderHashes[${checkpointIndex}]`;
-    } else if (i < headerHashesStart + 3 * N) {
-      const feePairIndex = i - (headerHashesStart + N);
-      const feeIndex = Math.floor(feePairIndex / 2);
-      const sub = feePairIndex % 2 === 0 ? 'recipient' : 'value';
-      label = `fees[${feeIndex}].${sub}`;
-    } else if (i < blobStart) {
-      label = `constants.${constantLabels[i - constantsStart]}`;
-    } else {
-      label = `blobPublicInputs[${i - blobStart}]`;
-    }
-    diffs.push({ index: i, label, rollup: a, computed: b, checkpointIndex });
-  }
-
-  // For each mismatching checkpointHeaderHash, fetch the L1 CheckpointLog so the operator can
-  // see what was published on-chain alongside the prover's recomputed hash.
-  const onChainCheckpoints = await Promise.all(
-    diffs
-      .filter(d => d.checkpointIndex !== undefined)
-      .map(async d => {
-        const checkpointNumber = CheckpointNumber(fromCheckpoint + d.checkpointIndex!);
-        try {
-          const cp = await rollupContract.getCheckpoint(checkpointNumber);
-          return { checkpointIndex: d.checkpointIndex!, checkpointNumber, headerHash: cp.headerHash.toString() };
-        } catch (err) {
-          return { checkpointIndex: d.checkpointIndex!, checkpointNumber, error: (err as Error).message };
-        }
-      }),
-  );
-
-  log.error(`Root rollup public inputs mismatch`, undefined, {
-    fromCheckpoint,
-    toCheckpoint,
-    numDiffs: diffs.length,
-    diffs: diffs.map(d => ({
-      index: d.index,
-      label: d.label,
-      rollup: d.rollup.toString(),
-      computed: d.computed.toString(),
-    })),
-    onChainCheckpoints,
-  });
-
-  const fmt = (inputs: readonly Fr[]) => inputs.map(x => x.toString()).join(', ');
-  const summary = diffs.map(d => `[${d.index} ${d.label}] L1=${d.rollup} prover=${d.computed}`).join('\n');
-  return new Error(
-    `Root rollup public inputs mismatch (${diffs.length} fields differ):\n${summary}\n` +
-      `Rollup:  ${fmt(rollupPublicInputs)}\nComputed:${fmt(argsPublicInputs)}`,
-  );
 }

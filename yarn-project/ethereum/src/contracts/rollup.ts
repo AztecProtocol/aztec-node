@@ -984,11 +984,16 @@ export class RollupContract {
     return EpochNumber.fromBigInt(await this.rollup.read.getEpochAtSlot([BigInt(slotNumber)]));
   }
 
-  async getEpochProofPublicInputs(
+  /**
+   * The digest of the epoch program's output that the rollup rebuilds for an epoch proof submission with these
+   * arguments: the start and end checkpoints, the public input args, the range's headers and the blob inputs `D || E`.
+   * Reverts as the submission would on headers, archives or an inbox rolling hash that differ from L1's, or on a blob
+   * opening the point evaluation rejects.
+   */
+  public async getEpochOutputDigest(
     args: readonly [bigint, bigint, EpochProofPublicInputArgs, readonly ViemHeader[], `0x${string}`],
-  ): Promise<Fr[]> {
-    const result = await this.rollup.read.getEpochProofPublicInputs(args);
-    return result.map(Fr.fromString);
+  ): Promise<Buffer32> {
+    return Buffer32.fromString(await this.rollup.read.getEpochOutputDigest(args));
   }
 
   public async validateHeader(

@@ -1,6 +1,6 @@
 import { RollupAbi } from '@aztec-foundation/l1-artifacts';
 
-import { BatchedBlob } from '@aztec-labs/blob-lib/types';
+import { type EpochBlobOpening, computeEpochBlobOpening } from '@aztec-labs/blob-lib';
 import {
   type RollupContract,
   type ViemCommitteeAttestations,
@@ -13,6 +13,7 @@ import { Buffer32 } from '@aztec-labs/foundation/buffer';
 import { times } from '@aztec-labs/foundation/collection';
 import { SecretValue } from '@aztec-labs/foundation/config';
 import { randomBytes } from '@aztec-labs/foundation/crypto/random';
+import { BLS12Point } from '@aztec-labs/foundation/curves/bls12';
 import { Fr } from '@aztec-labs/foundation/curves/bn254';
 import { EthAddress } from '@aztec-labs/foundation/eth-address';
 import { bufferToHex } from '@aztec-labs/foundation/string';
@@ -57,6 +58,13 @@ describe('prover-node-publisher', () => {
   let publisher: ProverNodePublisher;
 
   let config: TxSenderConfig & PublisherConfig;
+
+  /** The opening of a one-checkpoint range's blobs, which the point evaluation accepts. */
+  let blobOpening: EpochBlobOpening;
+
+  beforeAll(async () => {
+    blobOpening = await computeEpochBlobOpening([[times(10, i => new Fr(i + 1))]]);
+  });
 
   beforeEach(() => {
     rollup = mock<RollupContract>();
@@ -117,18 +125,6 @@ describe('prover-node-publisher', () => {
     ourPublicInputs.previousArchiveRoot = checkpoints[fromCheckpoint - 2]?.endArchiveRoot ?? Fr.ZERO;
     ourPublicInputs.endArchiveRoot = checkpoints[toCheckpoint - 1]?.endArchiveRoot ?? Fr.ZERO;
 
-    const ourBatchedBlob = new BatchedBlob(
-      ourPublicInputs.blobPublicInputs.blobCommitmentsHash,
-      ourPublicInputs.blobPublicInputs.z,
-      ourPublicInputs.blobPublicInputs.y,
-      ourPublicInputs.blobPublicInputs.c,
-      ourPublicInputs.blobPublicInputs.c.negate(), // Fill with dummy value
-    );
-
-    // Return our public inputs
-    const totalFields = ourPublicInputs.toFields();
-    rollup.getEpochProofPublicInputs.mockResolvedValue(totalFields);
-
     return {
       epochNumber: EpochNumber(2),
       kind: 'full' as const,
@@ -137,7 +133,7 @@ describe('prover-node-publisher', () => {
       publicInputs: ourPublicInputs,
       headers: makeHeadersForRange(fromCheckpoint, toCheckpoint),
       proof: Proof.empty(),
-      batchedBlobInputs: ourBatchedBlob,
+      blobOpening,
       attestations: postedAttestations,
     };
   };
@@ -433,7 +429,33 @@ describe('prover-node-publisher', () => {
         headers.slice(0, prefixLength).map(({ coinbase, accumulatedFees }) => ({ coinbase, accumulatedFees })),
       );
       expect(submission.headers).toEqual(headers.slice(prefixLength));
-      expect(rollup.getEpochProofPublicInputs.mock.calls[0][0][3]).toEqual(fullHeaders);
+    });
+  });
+
+  describe('blob opening', () => {
+    const submission = () => {
+      const [{ data }] = l1Utils.sendAndMonitorTransaction.mock.calls[0];
+      const decoded = decodeFunctionData({ abi: RollupAbi, data: data! });
+      if (decoded.functionName !== 'submitEpochRootProof') {
+        throw new Error(`Unexpected function ${decoded.functionName}`);
+      }
+      return decoded.args[0];
+    };
+
+    it('sends D then E, compressed, as the blob inputs', async () => {
+      await publisher.submitEpochProof(setupPublishData(65, 32, 33, 64));
+
+      const blobInputs = Buffer.from(submission().blobInputs.slice(2), 'hex');
+      expect(blobInputs).toHaveLength(96);
+      expect(BLS12Point.decompress(blobInputs.subarray(0, 48))).toEqual(blobOpening.d);
+      expect(BLS12Point.decompress(blobInputs.subarray(48))).toEqual(blobOpening.e);
+    });
+
+    it('refuses to send an opening the point evaluation rejects', async () => {
+      const args = { ...setupPublishData(65, 32, 33, 64), blobOpening: { d: blobOpening.e, e: blobOpening.d } };
+
+      await expect(publisher.submitEpochProof(args)).rejects.toThrow(/rejected by the point evaluation/);
+      expect(l1Utils.sendAndMonitorTransaction).not.toHaveBeenCalled();
     });
   });
 
@@ -490,7 +512,6 @@ describe('prover-node-publisher', () => {
     const ourPublicInputs = RootRollupPublicInputs.random();
     ourPublicInputs.previousArchiveRoot = checkpoints[fromCheckpoint - 2].endArchiveRoot;
     ourPublicInputs.endArchiveRoot = checkpoints[toCheckpoint - 1].endArchiveRoot;
-    rollup.getEpochProofPublicInputs.mockResolvedValue([...ourPublicInputs.toFields()]);
 
     jest.spyOn(l1Utils, 'getSenderAddress').mockReturnValue(EthAddress.random());
     jest.spyOn(l1Utils, 'estimateGas').mockResolvedValue(500_000n);
@@ -503,14 +524,6 @@ describe('prover-node-publisher', () => {
         .mockResolvedValue({ baseFeePerGas: 10_000_000_000n }),
     };
 
-    const batchedBlob = new BatchedBlob(
-      ourPublicInputs.blobPublicInputs.blobCommitmentsHash,
-      ourPublicInputs.blobPublicInputs.z,
-      ourPublicInputs.blobPublicInputs.y,
-      ourPublicInputs.blobPublicInputs.c,
-      ourPublicInputs.blobPublicInputs.c.negate(),
-    );
-
     const headers = makeHeadersForRange(fromCheckpoint, toCheckpoint);
     await publisher.analyzeEpochProofSubmission({
       epochNumber: EpochNumber(2),
@@ -520,7 +533,7 @@ describe('prover-node-publisher', () => {
       publicInputs: ourPublicInputs,
       headers,
       proof: Proof.empty(),
-      batchedBlobInputs: batchedBlob,
+      blobOpening,
       attestations: postedAttestations,
     });
 
@@ -647,18 +660,6 @@ describe('prover-node-publisher', () => {
     ourPublicInputs.previousArchiveRoot = checkpoints[0].endArchiveRoot ?? Fr.ZERO;
     ourPublicInputs.endArchiveRoot = checkpoints[1].endArchiveRoot ?? Fr.ZERO;
 
-    const ourBatchedBlob = new BatchedBlob(
-      ourPublicInputs.blobPublicInputs.blobCommitmentsHash,
-      ourPublicInputs.blobPublicInputs.z,
-      ourPublicInputs.blobPublicInputs.y,
-      ourPublicInputs.blobPublicInputs.c,
-      ourPublicInputs.blobPublicInputs.c.negate(), // Fill with dummy value
-    );
-
-    // Return our public inputs
-    const totalFields = ourPublicInputs.toFields();
-    rollup.getEpochProofPublicInputs.mockResolvedValue(totalFields);
-
     jest.spyOn(l1Utils, 'getSenderBalance').mockResolvedValue(42n);
     jest.spyOn(l1Utils, 'getSenderAddress').mockReturnValue(EthAddress.random());
 
@@ -691,7 +692,7 @@ describe('prover-node-publisher', () => {
       publicInputs: ourPublicInputs,
       headers: makeHeadersForRange(2, 2),
       proof: Proof.empty(),
-      batchedBlobInputs: ourBatchedBlob,
+      blobOpening,
       attestations: postedAttestations,
     });
 

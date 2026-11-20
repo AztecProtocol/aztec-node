@@ -1,4 +1,4 @@
-import type { BatchedBlob } from '@aztec-labs/blob-lib';
+import type { EpochBlobOpening } from '@aztec-labs/blob-lib';
 import type { ViemCommitteeAttestations } from '@aztec-labs/ethereum/contracts';
 import { NoAffordablePublisherError } from '@aztec-labs/ethereum/publisher-manager';
 import { BlockNumber, type CheckpointNumber, type EpochNumber } from '@aztec-labs/foundation/branded-types';
@@ -45,7 +45,7 @@ export type PublishCandidate = {
   toCheckpoint: CheckpointNumber;
   publicInputs: RootRollupPublicInputs;
   proof: Proof;
-  batchedBlobInputs: BatchedBlob;
+  blobOpening: EpochBlobOpening;
   attestations: ViemCommitteeAttestations;
   /** Committee-attested checkpoint headers for the range, supplying the L1-verified fee recipient/value. */
   headers: CheckpointHeader[];
@@ -389,7 +389,7 @@ export class ProofPublishingService {
       toCheckpoint: candidate.toCheckpoint,
       publicInputs: candidate.publicInputs,
       proof: candidate.proof,
-      batchedBlobInputs: candidate.batchedBlobInputs,
+      blobOpening: candidate.blobOpening,
       attestations: candidate.attestations,
       headers: candidate.headers,
       // Stop the L1 tx retrying past the candidate's submission-window deadline.

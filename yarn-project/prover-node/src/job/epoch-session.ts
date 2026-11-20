@@ -19,7 +19,7 @@ import * as crypto from 'node:crypto';
 import type { ProverNodeJobMetrics } from '../metrics.js';
 import type { ProofPublishingService } from '../proof-publishing-service.js';
 import { CheckpointProver } from './checkpoint-prover.js';
-import { TopTreeJob, type TopTreeJobHooks, type TopTreeProof } from './top-tree-job.js';
+import { type RootRollupProof, TopTreeJob, type TopTreeJobHooks, type TopTreeProof } from './top-tree-job.js';
 
 export type { EpochProvingJobState };
 
@@ -53,7 +53,7 @@ export function specKey(spec: SessionSpec): string {
 export type EpochSessionHooks = {
   beforeTopTreeProve?: () => Promise<void> | void;
   afterTopTreeProve?: () => Promise<void> | void;
-  topTreeProveOverride?: (defaultProve: () => Promise<TopTreeProof>) => Promise<TopTreeProof>;
+  topTreeProveOverride?: (defaultProve: () => Promise<RootRollupProof>) => Promise<RootRollupProof>;
 };
 
 export type EpochSessionOptions = {
@@ -372,7 +372,7 @@ export class EpochSession implements Traceable {
       toCheckpoint,
       publicInputs: proof.publicInputs,
       proof: proof.proof,
-      batchedBlobInputs: proof.batchedBlobInputs,
+      blobOpening: proof.blobOpening,
       attestations,
       headers: this.checkpoints.map(c => c.checkpoint.header),
     });

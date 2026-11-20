@@ -1,4 +1,4 @@
-import type { BatchedBlob } from '@aztec-labs/blob-lib/types';
+import { type EpochBlobOpening, computeEpochBlobOpening } from '@aztec-labs/blob-lib';
 import type { CheckpointNumber, EpochNumber } from '@aztec-labs/foundation/branded-types';
 import type { Logger } from '@aztec-labs/foundation/log';
 import { type PromiseWithResolvers, promiseWithResolvers } from '@aztec-labs/foundation/promise';
@@ -16,11 +16,15 @@ import type { RootRollupPublicInputs } from '@aztec-labs/stdlib/rollup';
 import type { ProverNodeJobMetrics } from '../metrics.js';
 import type { CheckpointProver } from './checkpoint-prover.js';
 
-/** Result of a successful top-tree run. */
-export type TopTreeProof = {
+/** The root rollup proof of a top-tree run. */
+export type RootRollupProof = {
   publicInputs: RootRollupPublicInputs;
   proof: Proof;
-  batchedBlobInputs: BatchedBlob;
+};
+
+/** Result of a successful top-tree run: the root rollup proof, and the opening of the range's blobs that L1 checks. */
+export type TopTreeProof = RootRollupProof & {
+  blobOpening: EpochBlobOpening;
 };
 
 /**
@@ -37,7 +41,7 @@ export type TopTreeJobHooks = {
    * runs the real call. Lets tests substitute a synthetic proof or delay/throw without
    * re-implementing the rest of the finalize flow.
    */
-  proveOverride?: (defaultProve: () => Promise<TopTreeProof>) => Promise<TopTreeProof>;
+  proveOverride?: (defaultProve: () => Promise<RootRollupProof>) => Promise<RootRollupProof>;
 };
 
 /**
@@ -173,10 +177,13 @@ export class TopTreeJob {
     try {
       const blobTimer = new Timer();
       const blobFieldsPerCheckpoint = this.snapshot.map(j => j.checkpoint.toBlobFields());
-      const finalBlobBatchingChallenges = await buildFinalBlobChallenges(blobFieldsPerCheckpoint);
+      const [finalBlobBatchingChallenges, blobOpening] = await Promise.all([
+        buildFinalBlobChallenges(blobFieldsPerCheckpoint),
+        computeEpochBlobOpening(this.snapshot.map(j => j.checkpoint.blocks.map(block => block.toBlobFields()))),
+      ]);
       this.deps.metrics.recordBlobProcessing(blobTimer.ms());
       this.deps.log.verbose(
-        `Built final blob batching challenges for epoch ${this.epochNumber} in ${blobTimer.ms()}ms`,
+        `Built final blob batching challenges and blob opening for epoch ${this.epochNumber} in ${blobTimer.ms()}ms`,
         {
           epochNumber: this.epochNumber,
           checkpointCount: this.snapshot.length,
@@ -192,8 +199,15 @@ export class TopTreeJob {
         previousArchiveSiblingPath: j.previousArchiveSiblingPath,
       }));
 
-      const defaultProve = (): Promise<TopTreeProof> =>
-        this.topTree.prove(this.epochNumber, this.snapshot.length, finalBlobBatchingChallenges, checkpointData);
+      const defaultProve = async (): Promise<RootRollupProof> => {
+        const { publicInputs, proof } = await this.topTree.prove(
+          this.epochNumber,
+          this.snapshot.length,
+          finalBlobBatchingChallenges,
+          checkpointData,
+        );
+        return { publicInputs, proof };
+      };
 
       await this.deps.hooks?.beforeProve?.();
       const proveTimer = new Timer();
@@ -206,7 +220,7 @@ export class TopTreeJob {
           checkpointCount: this.snapshot.length,
         },
       );
-      const proof = await (this.deps.hooks?.proveOverride
+      const { publicInputs, proof } = await (this.deps.hooks?.proveOverride
         ? this.deps.hooks.proveOverride(defaultProve)
         : defaultProve());
       await this.deps.hooks?.afterProve?.();
@@ -218,7 +232,7 @@ export class TopTreeJob {
         totalElapsedMs: this.executionTimer.ms(),
       });
 
-      this.result.resolve(proof);
+      this.result.resolve({ publicInputs, proof, blobOpening });
     } catch (err) {
       // Cancel paths surface as TopTreeCancelledError; everything else propagates as-is.
       this.result.reject(err);

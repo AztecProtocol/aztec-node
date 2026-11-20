@@ -1,4 +1,4 @@
-import { BatchedBlob } from '@aztec-labs/blob-lib/types';
+import { computeEpochBlobOpening, verifyEpochBlobOpening } from '@aztec-labs/blob-lib';
 import { ARCHIVE_HEIGHT } from '@aztec-labs/constants';
 import { makeTuple } from '@aztec-labs/foundation/array';
 import { BlockNumber, CheckpointNumber, EpochNumber } from '@aztec-labs/foundation/branded-types';
@@ -27,7 +27,7 @@ import {
   type EpochSessionHooks,
   type SessionSpec,
 } from './epoch-session.js';
-import type { TopTreeProof } from './top-tree-job.js';
+import type { RootRollupProof } from './top-tree-job.js';
 
 describe('EpochSession', () => {
   let proverFactory: ReturnType<typeof mock<EpochProverFactory>>;
@@ -38,7 +38,7 @@ describe('EpochSession', () => {
   let dateProvider: DateProvider;
   let cp: Checkpoint;
   let stubProver: CheckpointProver;
-  let synthProof: TopTreeProof;
+  let synthProof: RootRollupProof;
   /** Resolves on the next createTopTreeOrchestrator call — used to await TopTreeJob construction. */
   let topTreeConstructed: ReturnType<typeof promiseWithResolvers<void>>;
 
@@ -66,7 +66,6 @@ describe('EpochSession', () => {
     synthProof = {
       publicInputs: RootRollupPublicInputs.random(),
       proof: Proof.empty(),
-      batchedBlobInputs: makeBlob(),
     };
   });
 
@@ -133,6 +132,16 @@ describe('EpochSession', () => {
       expect(candidate.endBlock).toEqual(session.getEndBlockNumber());
       expect(candidate.fromCheckpoint).toEqual(CheckpointNumber(1));
       expect(candidate.toCheckpoint).toEqual(CheckpointNumber(1));
+    });
+
+    it("submits the opening of the session's checkpoints' blobs, which the point evaluation accepts", async () => {
+      publishingService.submit.mockResolvedValue('published');
+      const session = makeSession();
+      await session.start();
+      const { blobOpening } = publishingService.submit.mock.calls[0]![0] as PublishCandidate;
+      const expected = await computeEpochBlobOpening([cp.blocks.map(block => block.toBlobFields())]);
+      expect({ d: blobOpening.d, e: blobOpening.e }).toEqual({ d: expected.d, e: expected.e });
+      expect(verifyEpochBlobOpening(blobOpening)).toBe(true);
     });
 
     it('submits the attestations the block source holds for the last checkpoint, not the registered ones', async () => {
@@ -243,7 +252,7 @@ describe('EpochSession', () => {
       // is left pending past assertion: it has a single handler (TopTreeJob.run's await),
       // so it never surfaces as an unhandled rejection. Resolving/rejecting it after the
       // cancel risks leaking an unhandled rejection into the next test.
-      const proveGate = promiseWithResolvers<TopTreeProof>();
+      const proveGate = promiseWithResolvers<RootRollupProof>();
       const session = makeSession({ hooks: { topTreeProveOverride: () => proveGate.promise } });
       const startResult = session.start();
       // Explicit trigger: wait until the TopTreeJob has been constructed (and thus assigned
@@ -256,7 +265,7 @@ describe('EpochSession', () => {
     });
 
     it('aborts the in-flight broker jobs on a normal cancel (abortJobs defaults to true)', async () => {
-      const proveGate = promiseWithResolvers<TopTreeProof>();
+      const proveGate = promiseWithResolvers<RootRollupProof>();
       const session = makeSession({ hooks: { topTreeProveOverride: () => proveGate.promise } });
       const startResult = session.start();
       await topTreeConstructed.promise;
@@ -266,7 +275,7 @@ describe('EpochSession', () => {
     });
 
     it('preserves the in-flight broker jobs when cancelled with abortJobs=false (clean shutdown)', async () => {
-      const proveGate = promiseWithResolvers<TopTreeProof>();
+      const proveGate = promiseWithResolvers<RootRollupProof>();
       const session = makeSession({ hooks: { topTreeProveOverride: () => proveGate.promise } });
       const startResult = session.start();
       await topTreeConstructed.promise;
@@ -300,7 +309,7 @@ describe('EpochSession', () => {
 
   describe('deadline', () => {
     it('fires while prove is in flight → state transitions to "timed-out"', async () => {
-      const proveGate = promiseWithResolvers<TopTreeProof>();
+      const proveGate = promiseWithResolvers<RootRollupProof>();
       // Deadline far in the future — the test drives handleDeadline manually via
       // triggerDeadline(), so the real setTimeout never fires within the test window.
       const deadline = new Date(dateProvider.now() + 60_000);
@@ -555,16 +564,4 @@ function makeStubProver(
     whenDone: () => Promise.resolve(),
     getAbortSignal: () => new AbortController().signal,
   } as unknown as CheckpointProver;
-}
-
-/** Builds a syntactically valid BatchedBlob — values are random but the shape is real. */
-function makeBlob(): BatchedBlob {
-  const pi = RootRollupPublicInputs.random();
-  return new BatchedBlob(
-    pi.blobPublicInputs.blobCommitmentsHash,
-    pi.blobPublicInputs.z,
-    pi.blobPublicInputs.y,
-    pi.blobPublicInputs.c,
-    pi.blobPublicInputs.c.negate(),
-  );
 }

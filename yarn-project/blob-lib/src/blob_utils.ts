@@ -5,10 +5,9 @@ import { Fr } from '@aztec-labs/foundation/curves/bn254';
 import { bufferToHex } from '@aztec-labs/foundation/string';
 import { Buffer } from 'buffer';
 
-import type { BatchedBlob } from './batched_blob.js';
 import { Blob } from './blob.js';
 import { type CheckpointBlobData, decodeCheckpointBlobDataFromBuffer } from './encoding/index.js';
-import { computeBlobsHash, computeEthVersionedBlobHash } from './hash.js';
+import { computeBlobsHash } from './hash.js';
 
 /**
  * @param blobs - The blobs to emit.
@@ -60,26 +59,4 @@ export function computeBlobsHashFromBlobs(blobs: Blob[]): Fr {
 
 export function getBlobCommitmentsFromBlobs(blobs: Blob[]): BLS12Point[] {
   return blobs.map(b => BLS12Point.decompress(b.commitment));
-}
-
-/**
- * Returns a proof of opening of the blobs to verify on L1 using the point evaluation precompile:
- *
- * input[:32]     - versioned_hash
- * input[32:64]   - z
- * input[64:96]   - y
- * input[96:144]  - commitment C
- * input[144:192] - commitment Q (a 'proof' committing to the quotient polynomial q(X))
- *
- * See https://eips.ethereum.org/EIPS/eip-4844#point-evaluation-precompile
- */
-export function getEthBlobEvaluationInputs(batchedBlob: BatchedBlob): `0x${string}` {
-  const buf = Buffer.concat([
-    computeEthVersionedBlobHash(batchedBlob.commitment.compress()),
-    batchedBlob.z.toBuffer(),
-    batchedBlob.y.toBuffer(),
-    batchedBlob.commitment.compress(),
-    batchedBlob.q.compress(),
-  ]);
-  return bufferToHex(buf);
 }

@@ -87,7 +87,8 @@ describe('single-node/prover/full', () => {
     await t.tokenSim.check();
   });
 
-  it(
+  // With real proofs, waits for an epoch proof verifier on L1 that verifies a proof of the epoch program's output digest.
+  (REAL_PROOFS ? it.skip : it)(
     'makes both public and private transfers',
     async () => {
       logger.info(`Starting test for public and private transfer`);

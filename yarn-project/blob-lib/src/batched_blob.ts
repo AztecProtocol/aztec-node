@@ -1,8 +1,6 @@
 import { BLS12Fr, BLS12Point } from '@aztec-labs/foundation/curves/bls12';
 import { Fr } from '@aztec-labs/foundation/curves/bn254';
 
-import { FinalBlobAccumulator } from './circuit_types/index.js';
-
 /**
  * A class to represent the result from accumulating blobs in an epoch using BatchedBlobAccumulator.
  */
@@ -19,8 +17,4 @@ export class BatchedBlob {
     /** KZG opening 'proof' Q (commitment to the quotient poly.), linear combination of all blob kzg 'proofs' Q_i with gamma. */
     public readonly q: BLS12Point,
   ) {}
-
-  toFinalBlobAccumulator() {
-    return new FinalBlobAccumulator(this.blobCommitmentsHash, this.z, this.y, this.commitment);
-  }
 }

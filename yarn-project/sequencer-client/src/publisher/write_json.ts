@@ -1,4 +1,9 @@
-import { BatchedBlob, Blob, getEthBlobEvaluationInputs, getPrefixedEthBlobCommitments } from '@aztec-labs/blob-lib';
+import {
+  Blob,
+  type EpochBlobOpening,
+  getEpochBlobOpeningInputs,
+  getPrefixedEthBlobCommitments,
+} from '@aztec-labs/blob-lib';
 import { getEnv } from '@aztec-labs/foundation/config/env';
 import { Fr } from '@aztec-labs/foundation/curves/bn254';
 import { EthAddress } from '@aztec-labs/foundation/eth-address';
@@ -22,7 +27,7 @@ export async function writeJson(
   block: L2Block,
   l1ToL2Content: Fr[],
   blobs: Blob[],
-  batchedBlob: BatchedBlob,
+  blobOpening: EpochBlobOpening,
   recipientAddress: AztecAddress,
   deployerAddress: `0x${string}`,
 ): Promise<void> {
@@ -50,7 +55,7 @@ export async function writeJson(
       // This should not be a problem for testing as long as the values are not larger than u32.
       archive: asHex(block.archive.root),
       blobCommitments: getPrefixedEthBlobCommitments(blobs),
-      batchedBlobInputs: getEthBlobEvaluationInputs(batchedBlob),
+      blobInputs: getEpochBlobOpeningInputs(blobOpening),
       checkpointNumber: block.number,
       body: bufferToHex(block.body.toBuffer()),
       header: {

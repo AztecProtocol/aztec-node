@@ -3,13 +3,7 @@ import { RollupAbi } from '@aztec-foundation/l1-artifacts';
 import type { ArchiverDataSource } from '@aztec-labs/archiver';
 import { MockL1ToL2MessageSource } from '@aztec-labs/archiver/test';
 import { createBlobClient } from '@aztec-labs/blob-client/client';
-import {
-  BatchedBlob,
-  BatchedBlobAccumulator,
-  Blob,
-  getBlobsPerL1Block,
-  getPrefixedEthBlobCommitments,
-} from '@aztec-labs/blob-lib';
+import { Blob, computeEpochBlobOpening, getBlobsPerL1Block, getPrefixedEthBlobCommitments } from '@aztec-labs/blob-lib';
 import {
   GENESIS_ARCHIVE_ROOT,
   MAX_L1_TO_L2_MSGS_PER_CHECKPOINT,
@@ -620,10 +614,9 @@ describeAcrossL1Forks('L1Publisher integration', () => {
       // The message total the checkpoint chain has consumed through so far.
       let consumedTotal = 0n;
       let previousInboxRollingHash = Fr.ZERO;
-      const blobFieldsPerCheckpoint: Fr[][] = [];
-      // The below batched blob is used for testing different epochs with 1..numberOfConsecutiveBlocks blocks on L1.
-      // For real usage, always collect ALL epoch blobs first then call .batch().
-      let currentBatch: BatchedBlob | undefined;
+      // Each checkpoint's blocks' blob fields, so that each fixture holds the blob opening of the range from the first
+      // checkpoint up to its own, as the L1 tests prove ranges of 1..numberOfConsecutiveBlocks checkpoints.
+      const blockBlobFieldsPerCheckpoint: Fr[][][] = [];
 
       for (let i = 0; i < numberOfConsecutiveBlocks; i++) {
         // With just one l1 client (serial sending) this takes too much time to send MAX_L1_TO_L2_MSGS_PER_CHECKPOINT
@@ -696,10 +689,9 @@ describeAcrossL1Forks('L1Publisher integration', () => {
         const prevBlobAccumulatorHash = (await rollup.getCurrentBlobCommitmentsHash()).toBuffer();
 
         blocks.push(block);
-        blobFieldsPerCheckpoint.push(checkpointBlobFields);
+        blockBlobFieldsPerCheckpoint.push(checkpoint.blocks.map(b => b.toBlobFields()));
 
-        // Batch the blobs so far, so they can be used in the L1 unit tests:
-        currentBatch = await BatchedBlobAccumulator.batch(blobFieldsPerCheckpoint);
+        const blobOpening = await computeEpochBlobOpening(blockBlobFieldsPerCheckpoint);
 
         await writeJson(
           `${jsonFileNamePrefix}_${block.number}`,
@@ -707,7 +699,7 @@ describeAcrossL1Forks('L1Publisher integration', () => {
           block,
           l1ToL2Content,
           blockBlobs,
-          currentBatch,
+          blobOpening,
           recipientAddress,
           deployerAccount.address,
         );
