@@ -73,19 +73,6 @@ export class ProverInstrumentation {
   }
 
   /**
-   * Records the duration of an AVM circuit operation.
-   * @param metric - The metric to record
-   * @param appCircuitName - The name of the function circuit (should be a `contract:function` string)
-   * @param timerOrMS - The duration
-   */
-  recordAvmDuration(metric: 'witGenDuration' | 'provingDuration', appCircuitName: string, timerOrMS: Timer | number) {
-    const s = typeof timerOrMS === 'number' ? timerOrMS / 1000 : timerOrMS.s();
-    this[metric].record(s, {
-      [Attributes.APP_CIRCUIT_NAME]: appCircuitName,
-    });
-  }
-
-  /**
    * Records the size of a circuit operation.
    * @param metric - Records the size of a circuit operation.
    * @param circuitName - The name of the circuit
@@ -98,22 +85,6 @@ export class ProverInstrumentation {
   ) {
     this[metric].record(Math.ceil(size), {
       [Attributes.PROTOCOL_CIRCUIT_NAME]: circuitName,
-    });
-  }
-
-  /**
-   * Records the size of an AVM circuit operation.
-   * @param metric - The metric to record
-   * @param appCircuitName - The name of the function circuit (should be a `contract:function` string)
-   * @param size - The size
-   */
-  recordAvmSize(
-    metric: 'witGenInputSize' | 'witGenOutputSize' | 'proofSize' | 'circuitSize' | 'circuitPublicInputCount',
-    appCircuitName: string,
-    size: number,
-  ) {
-    this[metric].record(Math.ceil(size), {
-      [Attributes.APP_CIRCUIT_NAME]: appCircuitName,
     });
   }
 }

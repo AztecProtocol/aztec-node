@@ -1,4 +1,4 @@
-import { type AvmStat, type BackendOptions, BackendType, Barretenberg } from '@aztec-foundation/bb.js';
+import { type BackendOptions, BackendType, Barretenberg } from '@aztec-foundation/bb.js';
 
 import type { LogFn, Logger } from '@aztec-labs/foundation/log';
 import { FifoMemoryQueue } from '@aztec-labs/foundation/queue';
@@ -60,12 +60,6 @@ export interface BBJsApi {
     flavor: UltraHonkFlavor | 'mega_honk',
   ): Promise<{ circuitSize: number; durationMs: number }>;
   generateContract(verificationKey: Uint8Array): Promise<{ solidityCode: string; durationMs: number }>;
-  /** Generate an AVM proof from serialized inputs. Callers should call verifyAvmProof separately. */
-  generateAvmProof(inputs: Uint8Array): Promise<{ proof: Uint8Array[]; stats: AvmStat[]; durationMs: number }>;
-  /** Verify an AVM proof against serialized public inputs. */
-  verifyAvmProof(proof: Uint8Array[], publicInputs: Uint8Array): Promise<{ verified: boolean; durationMs: number }>;
-  /** Check the AVM circuit from serialized inputs. Returns pass/fail and per-stage timings. */
-  checkAvmCircuit(inputs: Uint8Array): Promise<{ passed: boolean; stats: AvmStat[]; durationMs: number }>;
   destroy(): Promise<void>;
 }
 
@@ -219,30 +213,6 @@ export class BBJsInstance implements BBJsApi {
     const timer = new Timer();
     const result = await this.api.chonkVerifyFromFields({ proof: fieldsWithPublicInputs, vk: verificationKey });
     return { verified: result.valid, durationMs: timer.ms() };
-  }
-
-  /** Generate an AVM proof from serialized inputs. */
-  async generateAvmProof(inputs: Uint8Array): Promise<{ proof: Uint8Array[]; stats: AvmStat[]; durationMs: number }> {
-    const timer = new Timer();
-    const result = await this.api.avmProve({ inputs });
-    return { proof: result.proof, stats: result.stats, durationMs: timer.ms() };
-  }
-
-  /** Verify an AVM proof against serialized public inputs. */
-  async verifyAvmProof(
-    proof: Uint8Array[],
-    publicInputs: Uint8Array,
-  ): Promise<{ verified: boolean; durationMs: number }> {
-    const timer = new Timer();
-    const result = await this.api.avmVerify({ proof, publicInputs });
-    return { verified: result.verified, durationMs: timer.ms() };
-  }
-
-  /** Check the AVM circuit from serialized inputs. */
-  async checkAvmCircuit(inputs: Uint8Array): Promise<{ passed: boolean; stats: AvmStat[]; durationMs: number }> {
-    const timer = new Timer();
-    const result = await this.api.avmCheckCircuit({ inputs });
-    return { passed: result.passed, stats: result.stats, durationMs: timer.ms() };
   }
 
   /** Destroy this instance and kill the underlying bb process. */

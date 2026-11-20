@@ -24,8 +24,8 @@ import { provingRequestTypeCount } from './config.js';
  *
  * Job inputs and proof results travel inline as `data:` URIs on this path, so a single call is routinely larger than
  * the 1 mb the generic JSON-RPC client allows — that default sizes batches of small node requests against the node
- * server's own default. An AVM (`PUBLIC_VM`) result is around 1.3 mb today. This value must stay at or below the
- * broker server's `RPC_MAX_BODY_SIZE`, which deployments set to 50mb.
+ * server's own default. This value must stay at or below the broker server's `RPC_MAX_BODY_SIZE`, which deployments
+ * set to 50mb.
  */
 export const PROVER_BROKER_MAX_REQUEST_BODY_SIZE = 50 * 1024 * 1024;
 

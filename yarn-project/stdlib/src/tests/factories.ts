@@ -6,7 +6,6 @@ import {
 } from '@aztec-labs/blob-lib/testing';
 import {
   ARCHIVE_HEIGHT,
-  AVM_V2_PROOF_LENGTH_IN_FIELDS,
   CHONK_PROOF_LENGTH,
   CONTRACT_CLASS_LOG_SIZE_IN_FIELDS,
   INBOX_PARITY_SIZE_SMALL,
@@ -136,7 +135,7 @@ import { L1ToL2MessageSponge } from '../messaging/l1_to_l2_message_sponge.js';
 import { CountedL2ToL1Message, L2ToL1Message, ScopedL2ToL1Message } from '../messaging/l2_to_l1_message.js';
 import { InboxParityPrivateInputs } from '../parity/inbox_parity_private_inputs.js';
 import { ParityPublicInputs } from '../parity/parity_public_inputs.js';
-import { ProofData, ProofDataForFixedVk } from '../proofs/index.js';
+import { ProofData } from '../proofs/index.js';
 import { Proof } from '../proofs/proof.js';
 import { makeRecursiveProof } from '../proofs/recursive_proof.js';
 import { PrivateBaseRollupHints, PublicBaseRollupHints } from '../rollup/base_rollup_hints.js';
@@ -1081,14 +1080,6 @@ export function makeProofData<T extends Bufferable, PROOF_LENGTH extends number>
   );
 }
 
-function makeProofDataForFixedVk<T extends Bufferable, PROOF_LENGTH extends number>(
-  seed = 0,
-  makePublicInputs: (seed: number) => T,
-  proofSize: PROOF_LENGTH = NESTED_RECURSIVE_ROLLUP_HONK_PROOF_LENGTH as PROOF_LENGTH,
-) {
-  return new ProofDataForFixedVk(makePublicInputs(seed), makeRecursiveProof<PROOF_LENGTH>(proofSize, seed + 0x100));
-}
-
 function makeContractClassLogFields(seed = 1) {
   return new ContractClassLogFields(makeArray(CONTRACT_CLASS_LOG_SIZE_IN_FIELDS, fr, seed));
 }
@@ -1141,12 +1132,12 @@ export function makePublicTxBaseRollupPrivateInputs(seed = 0) {
     makePublicChonkVerifierPublicInputs,
     RECURSIVE_ROLLUP_HONK_PROOF_LENGTH,
   );
-  const avmProofData = makeProofDataForFixedVk(seed + 0x100, makeAvmCircuitPublicInputs, AVM_V2_PROOF_LENGTH_IN_FIELDS);
+  const avmPublicInputs = makeAvmCircuitPublicInputs(seed + 0x100);
   const hints = makePublicBaseRollupHints(seed + 0x200);
 
   return PublicTxBaseRollupPrivateInputs.from({
     publicChonkVerifierProofData,
-    avmProofData,
+    avmPublicInputs,
     hints,
   });
 }

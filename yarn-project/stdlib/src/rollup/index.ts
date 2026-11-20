@@ -1,4 +1,3 @@
-export * from './avm_proof_data.js';
 export * from './base_rollup_hints.js';
 export * from './block_constant_data.js';
 export * from './block_headers_hash.js';

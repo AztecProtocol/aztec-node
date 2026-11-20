@@ -3,27 +3,21 @@ import { AztecClientBackend, Barretenberg } from '@aztec-foundation/bb.js';
 import { CHONK_PROOF_LENGTH, CHONK_VK_LENGTH_IN_FIELDS, ULTRA_VK_LENGTH_IN_FIELDS } from '@aztec-labs/constants';
 import { Fr } from '@aztec-labs/foundation/curves/bn254';
 import { createLogger } from '@aztec-labs/foundation/log';
-import { mapAvmCircuitPublicInputsToNoir } from '@aztec-labs/noir-protocol-circuits-types/server';
-import { AvmTestContractArtifact } from '@aztec-labs/noir-test-contracts.js/AvmTest';
-import { PublicTxSimulationTester, bulkTest } from '@aztec-labs/simulator/public/fixtures';
-import { AvmCircuitInputs, AvmCircuitPublicInputs, PublicSimulatorConfig } from '@aztec-labs/stdlib/avm';
 import { RecursiveProof } from '@aztec-labs/stdlib/proofs';
 import { VerificationKeyAsFields } from '@aztec-labs/stdlib/vks';
-import { NativeWorldStateService } from '@aztec-labs/world-state/native';
 import { jest } from '@jest/globals';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
 import MockHidingJson from '../artifacts/mock_hiding.json' with { type: 'json' };
 import { getWorkingDirectory } from './bb_working_directory.js';
-import { proofBytesToRecursiveProof, proveAvm, proveRollupHonk } from './prove_native.js';
+import { proofBytesToRecursiveProof, proveRollupHonk } from './prove_native.js';
 import type { KernelPublicInputs } from './types/index.js';
 import {
   MockRollupTxBasePrivateCircuit,
   MockRollupTxBasePublicCircuit,
   MockRollupTxMergeCircuit,
   generateTestingIVCStack,
-  mapAvmProofToNoir,
   mapRecursiveProofToNoir,
   mapVerificationKeyToNoir,
   witnessGenMockPublicBaseCircuit,
@@ -38,21 +32,10 @@ jest.setTimeout(150_000);
 
 const logger = createLogger('ivc-integration:test:rollup-native');
 
-const simConfig: PublicSimulatorConfig = PublicSimulatorConfig.from({
-  skipFeeEnforcement: false,
-  collectCallMetadata: true, // For results.
-  collectDebugLogs: false,
-  collectHints: true, // Required for proving!
-  collectPublicInputs: true, // Required for proving!
-  collectStatistics: false,
-});
-
 describe('Rollup IVC Integration', () => {
   let bbBinaryPath: string;
 
   let chonkProof: RecursiveProof<typeof CHONK_PROOF_LENGTH>;
-  let avmProof: Fr[];
-  let avmPublicInputs: AvmCircuitPublicInputs;
 
   let clientIVCPublicInputs: KernelPublicInputs;
   let workingDirectory: string;
@@ -63,11 +46,7 @@ describe('Rollup IVC Integration', () => {
       // logger: (m: string) => logger.info(m),
     });
 
-    bbBinaryPath = path.join(
-      path.dirname(fileURLToPath(import.meta.url)),
-      '../../../labs-aztec-toolchain/bin',
-      'bb-avm',
-    );
+    bbBinaryPath = path.join(path.dirname(fileURLToPath(import.meta.url)), '../../../labs-aztec-toolchain/bin', 'bb');
 
     // Create a client IVC proof using the new AztecClientBackend API
     const [bytecodes, witnessStack, tailPublicInputs, vks, circuitKinds] = await generateTestingIVCStack(1, 0);
@@ -76,28 +55,6 @@ describe('Rollup IVC Integration', () => {
     const backend = new AztecClientBackend(bytecodes, barretenberg, [], circuitKinds);
     const { proofFields: proofAsFields, vk: vkBytes } = await backend.prove(witnessStack, vks);
     chonkProof = await proofBytesToRecursiveProof(proofAsFields, vkBytes);
-
-    // Create an AVM proof
-    const avmWorkingDirectory = await getWorkingDirectory('bb-rollup-ivc-integration-avm-');
-
-    const worldStateService = await NativeWorldStateService.tmp();
-    const simTester = await PublicTxSimulationTester.create(
-      worldStateService,
-      /*globals=*/ undefined, // default
-      /*metrics=*/ undefined,
-      simConfig,
-    );
-    const avmSimulationResult = await bulkTest(simTester, logger, AvmTestContractArtifact);
-    await simTester.close();
-    await worldStateService.close();
-    expect(avmSimulationResult.revertCode.isOK()).toBe(true);
-
-    const avmCircuitInputs = new AvmCircuitInputs(avmSimulationResult.hints!, avmSimulationResult.publicInputs!);
-    ({ proof: avmProof, publicInputs: avmPublicInputs } = await proveAvm(
-      avmCircuitInputs,
-      avmWorkingDirectory,
-      logger,
-    ));
   });
 
   beforeEach(async () => {
@@ -139,8 +96,6 @@ describe('Rollup IVC Integration', () => {
         proof: mapRecursiveProofToNoir(chonkProof),
         vk_data: mapVerificationKeyToNoir(ivcVk, CHONK_VK_LENGTH_IN_FIELDS),
       },
-      proof: mapAvmProofToNoir(avmProof),
-      public_inputs: mapAvmCircuitPublicInputsToNoir(avmPublicInputs),
     });
 
     const publicBaseProof = await proveRollupHonk(

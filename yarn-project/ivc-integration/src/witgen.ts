@@ -1,16 +1,10 @@
 import { CircuitKind } from '@aztec-foundation/bb.js';
 import { type ForeignCallInput, type ForeignCallOutput, Noir } from '@aztec-foundation/noir-noir_js';
 
-import {
-  AVM_CIRCUIT_PUBLIC_INPUTS_LENGTH,
-  AVM_V2_PROOF_LENGTH_IN_FIELDS,
-  MEGA_APP_VK_LENGTH_IN_FIELDS,
-  MEGA_KERNEL_VK_LENGTH_IN_FIELDS,
-} from '@aztec-labs/constants';
+import { MEGA_APP_VK_LENGTH_IN_FIELDS, MEGA_KERNEL_VK_LENGTH_IN_FIELDS } from '@aztec-labs/constants';
 import { padArrayEnd } from '@aztec-labs/foundation/collection';
 import { Fr } from '@aztec-labs/foundation/curves/bn254';
 import { applyStringFormatting, createLogger } from '@aztec-labs/foundation/log';
-import type { AvmCircuitPublicInputs } from '@aztec-labs/stdlib/avm';
 import type { RecursiveProof } from '@aztec-labs/stdlib/proofs';
 import { VerificationKeyAsFields } from '@aztec-labs/stdlib/vks';
 import { strict as assert } from 'assert';
@@ -410,13 +404,6 @@ export function mapRecursiveProofToNoir<N extends number>(proof: RecursiveProof<
   return proof.proof.map(field => field.toString()) as FixedLengthArray<string, N>;
 }
 
-export function mapAvmProofToNoir(proof: Fr[]): FixedLengthArray<string, typeof AVM_V2_PROOF_LENGTH_IN_FIELDS> {
-  if (proof.length != AVM_V2_PROOF_LENGTH_IN_FIELDS) {
-    throw new Error('Invalid number of AVM proof fields');
-  }
-  return proof.map(field => field.toString()) as FixedLengthArray<string, typeof AVM_V2_PROOF_LENGTH_IN_FIELDS>;
-}
-
 export function mapVerificationKeyToNoir<N extends number>(
   vk: VerificationKeyAsFields,
   len: N,
@@ -431,14 +418,4 @@ export function mapVerificationKeyToNoir<N extends number>(
     key: vk.key.map(field => field.toString()) as FixedLengthArray<string, N>,
     hash: vk.hash.toString(),
   };
-}
-
-export function mapAvmPublicInputsToNoir(
-  publicInputs: AvmCircuitPublicInputs,
-): FixedLengthArray<string, typeof AVM_CIRCUIT_PUBLIC_INPUTS_LENGTH> {
-  const serialized = publicInputs.toFields();
-  if (serialized.length != AVM_CIRCUIT_PUBLIC_INPUTS_LENGTH) {
-    throw new Error('Invalid number of AVM public inputs');
-  }
-  return serialized.map(x => x.toString()) as FixedLengthArray<string, typeof AVM_CIRCUIT_PUBLIC_INPUTS_LENGTH>;
 }

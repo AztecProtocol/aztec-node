@@ -1,6 +1,5 @@
 import { BBJsFactory, type UltraHonkFlavor, constructRecursiveProofFromBuffers } from '@aztec-labs/bb-prover';
 import {
-  AVM_V2_PROOF_LENGTH_IN_FIELDS,
   CHONK_PROOF_LENGTH,
   HIDING_KERNEL_IO_PUBLIC_INPUTS_SIZE,
   NESTED_RECURSIVE_PROOF_LENGTH,
@@ -8,14 +7,12 @@ import {
 } from '@aztec-labs/constants';
 import { Fr } from '@aztec-labs/foundation/curves/bn254';
 import type { Logger } from '@aztec-labs/foundation/log';
-import type { AvmCircuitInputs, AvmCircuitPublicInputs } from '@aztec-labs/stdlib/avm';
 import { makeProofAndVerificationKey } from '@aztec-labs/stdlib/interfaces/server';
 import type { NoirCompiledCircuit } from '@aztec-labs/stdlib/noir';
 import { Proof, RecursiveProof } from '@aztec-labs/stdlib/proofs';
 import { VerificationKeyAsFields, VerificationKeyData } from '@aztec-labs/stdlib/vks';
 import { Buffer } from 'buffer';
 import { ungzip } from 'pako';
-import * as path from 'path';
 
 export async function proofBytesToRecursiveProof(
   proofAsFields: Uint8Array[],
@@ -126,47 +123,4 @@ export function proveKeccakHonk(
     'ultra_keccak_honk',
     NESTED_RECURSIVE_PROOF_LENGTH,
   );
-}
-
-/** Generate and verify an AVM proof via bb.js. */
-export async function proveAvm(
-  avmCircuitInputs: AvmCircuitInputs,
-  _workingDirectory: string,
-  logger: Logger,
-): Promise<{
-  proof: Fr[];
-  publicInputs: AvmCircuitPublicInputs;
-}> {
-  const bbPath = path.resolve('../../labs-aztec-toolchain/bin/bb-avm');
-  const factory = new BBJsFactory(bbPath, { logger });
-  try {
-    const inputsBuffer = avmCircuitInputs.serializeWithMessagePack();
-    let proofFields: Uint8Array[];
-    {
-      await using instance = await factory.getInstance();
-      ({ proof: proofFields } = await instance.generateAvmProof(inputsBuffer));
-    }
-
-    // Convert Uint8Array field elements → Fr[]
-    const proof: Fr[] = proofFields.map(f => Fr.fromBuffer(Buffer.from(f)));
-
-    if (proof.length !== AVM_V2_PROOF_LENGTH_IN_FIELDS) {
-      throw new Error(`AVM V2 proof has ${proof.length} fields, expected exactly ${AVM_V2_PROOF_LENGTH_IN_FIELDS}.`);
-    }
-
-    // Explicit verify pass against the serialized public inputs (matches the legacy binary flow).
-    const piBuffer = avmCircuitInputs.publicInputs.serializeWithMessagePack();
-    await using verifyInstance = await factory.getInstance();
-    const { verified: reVerified } = await verifyInstance.verifyAvmProof(proofFields, piBuffer);
-    if (!reVerified) {
-      throw new Error('AVM V2 proof verification failed');
-    }
-
-    return {
-      proof,
-      publicInputs: avmCircuitInputs.publicInputs,
-    };
-  } finally {
-    await factory.destroy();
-  }
 }

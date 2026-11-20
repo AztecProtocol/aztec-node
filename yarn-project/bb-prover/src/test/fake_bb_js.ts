@@ -1,5 +1,3 @@
-import type { AvmStat } from '@aztec-foundation/bb.js';
-
 import { type BBJsApi, BBJsFactory, type BBJsProofResult } from '../bb/bb_js_backend.js';
 
 /** How a {@link FakeBBJsInstance} answers one `verifyChonkProof` call. */
@@ -65,18 +63,6 @@ export class FakeBBJsInstance implements BBJsApi {
   }
 
   public generateContract(): Promise<{ solidityCode: string; durationMs: number }> {
-    return notImplemented();
-  }
-
-  public generateAvmProof(): Promise<{ proof: Uint8Array[]; stats: AvmStat[]; durationMs: number }> {
-    return notImplemented();
-  }
-
-  public verifyAvmProof(): Promise<{ verified: boolean; durationMs: number }> {
-    return notImplemented();
-  }
-
-  public checkAvmCircuit(): Promise<{ passed: boolean; stats: AvmStat[]; durationMs: number }> {
     return notImplemented();
   }
 }

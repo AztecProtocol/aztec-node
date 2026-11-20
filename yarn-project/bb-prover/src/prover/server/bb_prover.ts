@@ -1,14 +1,12 @@
 import type { InputMap } from '@aztec-foundation/noir-types';
 
 import {
-  AVM_V2_PROOF_LENGTH_IN_FIELDS,
   NESTED_RECURSIVE_PROOF_LENGTH,
   NESTED_RECURSIVE_ROLLUP_HONK_PROOF_LENGTH,
   PAIRING_POINTS_SIZE,
   RECURSIVE_PROOF_LENGTH,
   ULTRA_KECCAK_PROOF_LENGTH,
 } from '@aztec-labs/constants';
-import { Fr } from '@aztec-labs/foundation/curves/bn254';
 import { isRetryableError, isSystemError } from '@aztec-labs/foundation/error';
 import { runInDirectory } from '@aztec-labs/foundation/fs';
 import { createLogger } from '@aztec-labs/foundation/log';
@@ -40,7 +38,6 @@ import {
 import { ServerCircuitVks } from '@aztec-labs/noir-protocol-circuits-types/server/vks';
 import { mapProtocolArtifactNameToCircuitName } from '@aztec-labs/noir-protocol-circuits-types/types';
 import { NativeACVMSimulator, type ProtocolCircuitResult } from '@aztec-labs/simulator/server';
-import type { AvmCircuitInputs, AvmCircuitPublicInputs } from '@aztec-labs/stdlib/avm';
 import { ProvingError } from '@aztec-labs/stdlib/errors';
 import {
   type PublicInputsAndRecursiveProof,
@@ -139,20 +136,6 @@ export class BBNativeRollupProver implements ServerCircuitProver {
       convertInboxParityPrivateInputsToNoir,
       mapParityPublicInputsFromNoir,
     );
-  }
-
-  /**
-   * Creates an AVM proof and verifies it.
-   * @param inputs - The inputs to the AVM circuit.
-   * @returns The proof.
-   */
-  @trackSpan('BBNativeRollupProver.getAvmProof', inputs => ({
-    [Attributes.APP_CIRCUIT_NAME]: inputs.hints.tx.hash,
-  }))
-  public async getAvmProof(inputs: AvmCircuitInputs): Promise<RecursiveProof<typeof AVM_V2_PROOF_LENGTH_IN_FIELDS>> {
-    const proof = await this.createAvmProof(inputs);
-    await this.verifyAvmProof(proof.binaryProof, inputs.publicInputs);
-    return proof;
   }
 
   public async getPublicChonkVerifierProof(
@@ -465,44 +448,6 @@ export class BBNativeRollupProver implements ServerCircuitProver {
     };
   }
 
-  private async createAvmProof(input: AvmCircuitInputs): Promise<RecursiveProof<typeof AVM_V2_PROOF_LENGTH_IN_FIELDS>> {
-    logger.info(`Proving avm-circuit for TX ${input.hints.tx.hash}...`);
-
-    const inputsBuffer = input.serializeWithMessagePack();
-    await using instance = await this.bbJsFactory.getInstance();
-    const { proof: proofFieldArrays, durationMs } = await instance.generateAvmProof(inputsBuffer);
-
-    // Convert Uint8Array[] (32-byte field elements) to Fr[]
-    const proofFields = proofFieldArrays.map(f => Fr.fromBuffer(Buffer.from(f)));
-
-    if (proofFields.length !== AVM_V2_PROOF_LENGTH_IN_FIELDS) {
-      throw new Error(`Proof has ${proofFields.length} fields, expected exactly ${AVM_V2_PROOF_LENGTH_IN_FIELDS}.`);
-    }
-
-    // Build the binary proof from the raw field data
-    const rawProofBuffer = Buffer.concat(proofFieldArrays.map(f => Buffer.from(f)));
-    const binaryProof = new Proof(rawProofBuffer, /*numPublicInputs=*/ 0);
-    const avmProof = new RecursiveProof(proofFields, binaryProof, true, AVM_V2_PROOF_LENGTH_IN_FIELDS);
-
-    const circuitType = 'avm-circuit' as const;
-    const appCircuitName = 'unknown' as const;
-    this.instrumentation.recordAvmDuration('provingDuration', appCircuitName, durationMs);
-    this.instrumentation.recordAvmSize('proofSize', appCircuitName, avmProof.binaryProof.buffer.length);
-
-    logger.info(`Generated proof for ${circuitType}(${input.hints.tx.hash}) in ${Math.ceil(durationMs)} ms`, {
-      circuitName: circuitType,
-      appCircuitName: input.hints.tx.hash,
-      duration: durationMs,
-      proofSize: avmProof.binaryProof.buffer.length,
-      eventName: 'circuit-proving',
-      inputSize: inputsBuffer.length,
-      circuitSize: 1 << 21,
-      numPublicInputs: 0,
-    } satisfies CircuitProvingStats);
-
-    return avmProof;
-  }
-
   /**
    * Executes a circuit and returns its outputs and corresponding proof with embedded aggregation object
    * @param witnessMap - The input witness
@@ -605,27 +550,6 @@ export class BBNativeRollupProver implements ServerCircuitProver {
     }
 
     logger.info(`Successfully verified proof from key in ${durationMs} ms`);
-  }
-
-  /** Verify an AVM proof via bb.js API. */
-  public async verifyAvmProof(proof: Proof, publicInputs: AvmCircuitPublicInputs) {
-    // For AVM proofs, numPublicInputs is 0, so the full buffer is the proof.
-    const proofBuffer = proof.buffer.subarray(proof.numPublicInputs * 32);
-    // Split the raw proof buffer into 32-byte field element arrays
-    const proofFields: Uint8Array[] = [];
-    for (let i = 0; i < proofBuffer.length; i += Fr.SIZE_IN_BYTES) {
-      proofFields.push(new Uint8Array(proofBuffer.subarray(i, i + Fr.SIZE_IN_BYTES)));
-    }
-    const piBuffer = publicInputs.serializeWithMessagePack();
-
-    await using instance = await this.bbJsFactory.getInstance();
-    const { verified, durationMs } = await instance.verifyAvmProof(proofFields, piBuffer);
-
-    if (!verified) {
-      throw new ProvingError('Failed to verify AVM proof!');
-    }
-
-    logger.info(`Successfully verified AVM proof in ${durationMs} ms`);
   }
 
   /**

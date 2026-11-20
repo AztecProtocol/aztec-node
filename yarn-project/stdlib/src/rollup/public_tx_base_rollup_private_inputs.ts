@@ -4,15 +4,14 @@ import { bufferToHex, hexToBuffer } from '@aztec-labs/foundation/string';
 import type { FieldsOf } from '@aztec-labs/foundation/types';
 
 import { AvmCircuitPublicInputs } from '../avm/avm_circuit_public_inputs.js';
-import { ProofData, ProofDataForFixedVk, type RollupHonkProofData } from '../proofs/proof_data.js';
-import type { AvmProofData } from './avm_proof_data.js';
+import { ProofData, type RollupHonkProofData } from '../proofs/proof_data.js';
 import { PublicBaseRollupHints } from './base_rollup_hints.js';
 import { PublicChonkVerifierPublicInputs } from './public_chonk_verifier_public_inputs.js';
 
 export class PublicTxBaseRollupPrivateInputs {
   constructor(
     public publicChonkVerifierProofData: RollupHonkProofData<PublicChonkVerifierPublicInputs>,
-    public avmProofData: AvmProofData,
+    public avmPublicInputs: AvmCircuitPublicInputs,
     public hints: PublicBaseRollupHints,
   ) {}
 
@@ -21,14 +20,14 @@ export class PublicTxBaseRollupPrivateInputs {
   }
 
   static getFields(fields: FieldsOf<PublicTxBaseRollupPrivateInputs>) {
-    return [fields.publicChonkVerifierProofData, fields.avmProofData, fields.hints] as const;
+    return [fields.publicChonkVerifierProofData, fields.avmPublicInputs, fields.hints] as const;
   }
 
   static fromBuffer(buffer: Buffer | BufferReader): PublicTxBaseRollupPrivateInputs {
     const reader = BufferReader.asReader(buffer);
     return new PublicTxBaseRollupPrivateInputs(
       ProofData.fromBuffer(reader, PublicChonkVerifierPublicInputs),
-      ProofDataForFixedVk.fromBuffer(reader, AvmCircuitPublicInputs),
+      reader.readObject(AvmCircuitPublicInputs),
       reader.readObject(PublicBaseRollupHints),
     );
   }

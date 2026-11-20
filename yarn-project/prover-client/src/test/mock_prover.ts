@@ -1,10 +1,5 @@
-import {
-  AVM_V2_PROOF_LENGTH_IN_FIELDS,
-  NESTED_RECURSIVE_ROLLUP_HONK_PROOF_LENGTH,
-  RECURSIVE_PROOF_LENGTH,
-} from '@aztec-labs/constants';
+import { NESTED_RECURSIVE_ROLLUP_HONK_PROOF_LENGTH, RECURSIVE_PROOF_LENGTH } from '@aztec-labs/constants';
 import { times } from '@aztec-labs/foundation/collection';
-import type { AvmCircuitInputs } from '@aztec-labs/stdlib/avm';
 import {
   type ProvingJob,
   type ProvingJobId,
@@ -15,7 +10,7 @@ import {
   makePublicInputsAndRecursiveProof,
 } from '@aztec-labs/stdlib/interfaces/server';
 import type { InboxParityPrivateInputs } from '@aztec-labs/stdlib/parity';
-import { makeEmptyRecursiveProof, makeRecursiveProof } from '@aztec-labs/stdlib/proofs';
+import { makeRecursiveProof } from '@aztec-labs/stdlib/proofs';
 import type {
   BlockMergeRollupPrivateInputs,
   BlockRollupPublicInputs,
@@ -99,10 +94,6 @@ export class TestBroker implements ProvingJobProducer {
 
 export class MockProver implements ServerCircuitProver {
   constructor() {}
-
-  getAvmProof(_inputs: AvmCircuitInputs, _signal?: AbortSignal, _epochNumber?: number) {
-    return Promise.resolve(makeEmptyRecursiveProof(AVM_V2_PROOF_LENGTH_IN_FIELDS));
-  }
 
   getInboxParityProof(_inputs: InboxParityPrivateInputs, _signal?: AbortSignal, _epochNumber?: number) {
     return Promise.resolve(

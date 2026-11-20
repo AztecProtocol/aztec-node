@@ -1,7 +1,6 @@
 import type { InputMap } from '@aztec-foundation/noir-types';
 
 import {
-  AVM_V2_PROOF_LENGTH_IN_FIELDS,
   NESTED_RECURSIVE_PROOF_LENGTH,
   NESTED_RECURSIVE_ROLLUP_HONK_PROOF_LENGTH,
   RECURSIVE_PROOF_LENGTH,
@@ -40,20 +39,13 @@ import {
   WASMSimulatorWithBlobs,
   emitCircuitSimulationStats,
 } from '@aztec-labs/simulator/server';
-import type { AvmCircuitInputs } from '@aztec-labs/stdlib/avm';
 import {
   type PublicInputsAndRecursiveProof,
   type ServerCircuitProver,
   makePublicInputsAndRecursiveProof,
 } from '@aztec-labs/stdlib/interfaces/server';
 import type { InboxParityPrivateInputs, ParityPublicInputs } from '@aztec-labs/stdlib/parity';
-import {
-  type Proof,
-  ProvingRequestType,
-  RecursiveProof,
-  makeEmptyRecursiveProof,
-  makeRecursiveProof,
-} from '@aztec-labs/stdlib/proofs';
+import { type Proof, ProvingRequestType, makeEmptyRecursiveProof, makeRecursiveProof } from '@aztec-labs/stdlib/proofs';
 import {
   type BlockMergeRollupPrivateInputs,
   type BlockRollupPublicInputs,
@@ -340,13 +332,6 @@ export class TestCircuitProver implements ServerCircuitProver {
         mapRootRollupPublicInputsFromNoir,
       ),
     );
-  }
-
-  public getAvmProof(_inputs: AvmCircuitInputs): Promise<RecursiveProof<typeof AVM_V2_PROOF_LENGTH_IN_FIELDS>> {
-    // We can't simulate the AVM because we don't have enough context to do so (e.g., DBs).
-    // We just return an empty proof.
-    this.logger.debug('Skipping AVM simulation in TestCircuitProver.');
-    return this.applyDelay(ProvingRequestType.PUBLIC_VM, () => makeEmptyRecursiveProof(AVM_V2_PROOF_LENGTH_IN_FIELDS));
   }
 
   private async applyDelay<F extends () => any>(type: ProvingRequestType, fn: F): Promise<Awaited<ReturnType<F>>> {

@@ -1,4 +1,5 @@
 export enum ProvingRequestType {
+  /** Tags the AVM inputs of a public transaction's simulation. No AVM proof is made: no job of this type is proven. */
   PUBLIC_VM,
   PUBLIC_CHONK_VERIFIER,
 

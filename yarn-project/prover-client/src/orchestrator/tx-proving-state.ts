@@ -1,9 +1,8 @@
-import { AVM_V2_PROOF_LENGTH_IN_FIELDS, NESTED_RECURSIVE_ROLLUP_HONK_PROOF_LENGTH } from '@aztec-labs/constants';
+import type { NESTED_RECURSIVE_ROLLUP_HONK_PROOF_LENGTH } from '@aztec-labs/constants';
 import type { Fr } from '@aztec-labs/foundation/curves/bn254';
 import { getVkData } from '@aztec-labs/noir-protocol-circuits-types/server/vks';
-import type { AvmCircuitInputs } from '@aztec-labs/stdlib/avm';
 import type { PublicInputsAndRecursiveProof } from '@aztec-labs/stdlib/interfaces/server';
-import { ProofData, ProofDataForFixedVk, RecursiveProof } from '@aztec-labs/stdlib/proofs';
+import { ProofData } from '@aztec-labs/stdlib/proofs';
 import {
   type BaseRollupHints,
   PrivateBaseRollupHints,
@@ -24,7 +23,7 @@ import {
 
 /**
  * Helper class to manage the proving cycle of a transaction
- * This includes the public VMs and the public kernels
+ * This includes the public chonk verifier of a transaction with public calls
  * Also stores the inputs to the base rollup for this transaction and the tree snapshots
  */
 export class TxProvingState {
@@ -32,7 +31,6 @@ export class TxProvingState {
     PublicChonkVerifierPublicInputs,
     typeof NESTED_RECURSIVE_ROLLUP_HONK_PROOF_LENGTH
   >;
-  private avmProof?: RecursiveProof<typeof AVM_V2_PROOF_LENGTH_IN_FIELDS>;
 
   constructor(
     public readonly processedTx: ProcessedTx,
@@ -41,16 +39,12 @@ export class TxProvingState {
     private readonly proverId: Fr,
   ) {}
 
-  get requireAvmProof() {
+  get isPublic() {
     return !!this.processedTx.avmProvingRequest;
   }
 
   public ready() {
-    return !this.requireAvmProof || (!!this.avmProof && !!this.publicChonkVerifier);
-  }
-
-  public getAvmInputs(): AvmCircuitInputs {
-    return this.processedTx.avmProvingRequest!.inputs;
+    return !this.isPublic || !!this.publicChonkVerifier;
   }
 
   public getPublicChonkVerifierPrivateInputs() {
@@ -58,7 +52,7 @@ export class TxProvingState {
   }
 
   public getBaseRollupTypeAndInputs() {
-    if (this.requireAvmProof) {
+    if (this.isPublic) {
       return {
         rollupType: 'rollup-tx-base-public' satisfies CircuitName,
         inputs: this.#getPublicBaseInputs(),
@@ -80,10 +74,6 @@ export class TxProvingState {
     this.publicChonkVerifier = publicChonkVerifierProofAndVk;
   }
 
-  public setAvmProof(avmProof: RecursiveProof<typeof AVM_V2_PROOF_LENGTH_IN_FIELDS>) {
-    this.avmProof = avmProof;
-  }
-
   #getPrivateBaseInputs() {
     if (!(this.baseRollupHints instanceof PrivateBaseRollupHints)) {
       throw new Error('Mismatched base rollup hints, expected private base rollup hints');
@@ -100,13 +90,10 @@ export class TxProvingState {
 
   #getPublicBaseInputs() {
     if (!this.processedTx.avmProvingRequest) {
-      throw new Error('Should create private base rollup for a tx not requiring avm proof.');
+      throw new Error('Should create private base rollup for a tx without public calls.');
     }
     if (!this.publicChonkVerifier) {
       throw new Error('Tx not ready for proving base rollup: public chonk verifier proof undefined');
-    }
-    if (!this.avmProof) {
-      throw new Error('Tx not ready for proving base rollup: avm proof undefined');
     }
     if (!(this.baseRollupHints instanceof PublicBaseRollupHints)) {
       throw new Error('Mismatched base rollup hints, expected public base rollup hints');
@@ -114,8 +101,10 @@ export class TxProvingState {
 
     const publicChonkVerifierProofData = toProofData(this.publicChonkVerifier);
 
-    const avmProofData = new ProofDataForFixedVk(this.processedTx.avmProvingRequest.inputs.publicInputs, this.avmProof);
-
-    return new PublicTxBaseRollupPrivateInputs(publicChonkVerifierProofData, avmProofData, this.baseRollupHints);
+    return new PublicTxBaseRollupPrivateInputs(
+      publicChonkVerifierProofData,
+      this.processedTx.avmProvingRequest.inputs.publicInputs,
+      this.baseRollupHints,
+    );
   }
 }

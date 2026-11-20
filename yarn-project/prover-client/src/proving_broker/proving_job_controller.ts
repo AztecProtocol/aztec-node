@@ -131,7 +131,7 @@ export class ProvingJobController {
     const signal = this.abortController.signal;
     switch (type) {
       case ProvingRequestType.PUBLIC_VM: {
-        return await this.circuitProver.getAvmProof(inputs, signal, this.epochNumber);
+        throw new Error('No AVM proof is made: a PUBLIC_VM job cannot be proven');
       }
 
       case ProvingRequestType.PUBLIC_CHONK_VERIFIER: {

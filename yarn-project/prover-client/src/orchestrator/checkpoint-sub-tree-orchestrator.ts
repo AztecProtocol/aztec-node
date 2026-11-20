@@ -94,7 +94,7 @@ type TreeSnapshots = Map<MerkleTreeId, AppendOnlyTreeSnapshot>;
  * deliberately carry no recursive proof or verification key. The proof + VK are supplied later, when
  * `TxProvingState.getBaseRollupTypeAndInputs` wraps these hints into the "with proof + VK" types —
  * `PrivateTxBaseRollupPrivateInputs` (a `ChonkProofData`) or `PublicTxBaseRollupPrivateInputs` (a
- * chonk-verifier proof + AVM proof). Those proofs are *required constructor arguments* of the wrapper
+ * chonk-verifier proof + the AVM public inputs). Those proofs are *required constructor arguments* of the wrapper
  * types, so the only way to obtain a provable input is to populate them — they cannot be silently
  * omitted. Naming the proof-less hints type here makes that boundary explicit at `prepareBaseRollupInputs`.
  */
@@ -402,10 +402,8 @@ export class CheckpointSubTreeOrchestrator extends ProvingScheduler {
 
         const txProvingState = new TxProvingState(tx, hints, treeSnapshots, this.proverId.toField());
         const txIndex = provingState.addNewTx(txProvingState);
-        if (txProvingState.requireAvmProof) {
+        if (txProvingState.isPublic) {
           this.getOrEnqueueChonkVerifier(provingState, txIndex);
-          this.logger.debug(`Enqueueing public VM for tx ${txIndex}`);
-          this.enqueueVM(provingState, txIndex);
         } else {
           this.logger.debug(`Enqueueing base rollup for private-only tx ${txIndex}`);
           this.enqueueBaseRollup(provingState, txIndex);
@@ -578,7 +576,7 @@ export class CheckpointSubTreeOrchestrator extends ProvingScheduler {
   ): Promise<[BaseRollupHintsWithoutProofAndVK, TreeSnapshots]> {
     // These hints deliberately carry no recursive proof or verification key — see
     // BaseRollupHintsWithoutProofAndVK. The tx's proof + VK are attached later in
-    // TxProvingState.getBaseRollupTypeAndInputs from the proven chonk-verifier / kernel / AVM
+    // TxProvingState.getBaseRollupTypeAndInputs from the proven chonk-verifier / kernel
     // proofs, which are required there and so cannot be silently omitted.
     const timer = new Timer();
     const hints = await insertSideEffectsAndBuildBaseRollupHints(
@@ -901,43 +899,12 @@ export class CheckpointSubTreeOrchestrator extends ProvingScheduler {
     });
   }
 
-  /**
-   * Executes the VM circuit for a public function. Enqueues the base rollup once the
-   * tx's chonk-verifier + VM proofs are both ready.
-   */
-  private enqueueVM(provingState: BlockProvingState, txIndex: number) {
-    if (!provingState.verifyState()) {
-      this.logger.debug(`Not running VM circuit as state is no longer valid`);
-      return;
-    }
-
-    const txProvingState = provingState.getTxProvingState(txIndex);
-
-    this.deferredProving(
-      provingState,
-      this.wrapCircuitCall(
-        'getAvmProof',
-        async (signal: AbortSignal) => {
-          const inputs = txProvingState.getAvmInputs();
-          return await this.prover.getAvmProof(inputs, signal, provingState.epochNumber);
-        },
-        { [Attributes.TX_HASH]: txProvingState.processedTx.hash.toString() },
-      ),
-      proof => {
-        this.logger.debug(`Proven VM for tx index: ${txIndex}`);
-        txProvingState.setAvmProof(proof);
-        this.checkAndEnqueueBaseRollup(provingState, txIndex);
-      },
-    );
-  }
-
   private checkAndEnqueueBaseRollup(provingState: BlockProvingState, txIndex: number) {
     const txProvingState = provingState.getTxProvingState(txIndex);
     if (!txProvingState.ready()) {
       return;
     }
-    // All upstream proofs (chonk verifier and, if required, vm) are ready — proceed to the base rollup.
-    this.logger.debug(`Public functions completed for tx ${txIndex} enqueueing base rollup`);
+    this.logger.debug(`Public chonk verifier completed for tx ${txIndex} enqueueing base rollup`);
     this.enqueueBaseRollup(provingState, txIndex);
   }
 

@@ -1,5 +1,3 @@
-import type { AvmStat } from '@aztec-foundation/bb.js';
-
 import type { Logger } from '@aztec-labs/foundation/log';
 import { Buffer } from 'buffer';
 import { promises as fs } from 'fs';
@@ -169,53 +167,6 @@ export class DebugBBJsInstance implements BBJsApi {
     }
 
     return this.inner.computeGateCount(circuitName, bytecode, flavor);
-  }
-
-  async generateAvmProof(inputs: Uint8Array): Promise<{ proof: Uint8Array[]; stats: AvmStat[]; durationMs: number }> {
-    const dir = this.nextDir('avm-prove');
-    await fs.mkdir(dir, { recursive: true });
-
-    const inputsPath = path.join(dir, 'avm_inputs.bin');
-    await fs.writeFile(inputsPath, inputs);
-
-    await this.logCommand(dir, `${this.bbPath} avm_prove --avm-inputs ${inputsPath} -o ${dir}`);
-
-    const result = await this.inner.generateAvmProof(inputs);
-
-    const proofBuf = concatFields(result.proof);
-    await fs.writeFile(path.join(dir, 'proof'), proofBuf);
-
-    return result;
-  }
-
-  async verifyAvmProof(
-    proof: Uint8Array[],
-    publicInputs: Uint8Array,
-  ): Promise<{ verified: boolean; durationMs: number }> {
-    const dir = this.nextDir('avm-verify');
-    await fs.mkdir(dir, { recursive: true });
-
-    const proofPath = path.join(dir, 'proof');
-    const publicInputsPath = path.join(dir, 'avm_public_inputs.bin');
-
-    const proofBuf = concatFields(proof);
-    await Promise.all([fs.writeFile(proofPath, proofBuf), fs.writeFile(publicInputsPath, publicInputs)]);
-
-    await this.logCommand(dir, `${this.bbPath} avm_verify -p ${proofPath} --avm-public-inputs ${publicInputsPath}`);
-
-    return this.inner.verifyAvmProof(proof, publicInputs);
-  }
-
-  async checkAvmCircuit(inputs: Uint8Array): Promise<{ passed: boolean; stats: AvmStat[]; durationMs: number }> {
-    const dir = this.nextDir('avm-check-circuit');
-    await fs.mkdir(dir, { recursive: true });
-
-    const inputsPath = path.join(dir, 'avm_inputs.bin');
-    await fs.writeFile(inputsPath, inputs);
-
-    await this.logCommand(dir, `${this.bbPath} avm_check_circuit --avm-inputs ${inputsPath}`);
-
-    return this.inner.checkAvmCircuit(inputs);
   }
 
   generateContract(verificationKey: Uint8Array): Promise<{ solidityCode: string; durationMs: number }> {

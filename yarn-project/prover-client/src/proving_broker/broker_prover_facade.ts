@@ -1,15 +1,10 @@
-import type {
-  AVM_V2_PROOF_LENGTH_IN_FIELDS,
-  NESTED_RECURSIVE_ROLLUP_HONK_PROOF_LENGTH,
-  RECURSIVE_PROOF_LENGTH,
-} from '@aztec-labs/constants';
+import type { NESTED_RECURSIVE_ROLLUP_HONK_PROOF_LENGTH, RECURSIVE_PROOF_LENGTH } from '@aztec-labs/constants';
 import { asyncPool } from '@aztec-labs/foundation/async-pool';
 import { EpochNumber } from '@aztec-labs/foundation/branded-types';
 import { chunk, compactArray } from '@aztec-labs/foundation/collection';
 import { type Logger, type LoggerBindings, createLogger } from '@aztec-labs/foundation/log';
 import { type PromiseWithResolvers, RunningPromise, promiseWithResolvers } from '@aztec-labs/foundation/promise';
 import { truncate } from '@aztec-labs/foundation/string';
-import type { AvmCircuitInputs } from '@aztec-labs/stdlib/avm';
 import {
   type ProofUri,
   type ProvingJobId,
@@ -22,7 +17,7 @@ import {
   makeProvingJobId,
 } from '@aztec-labs/stdlib/interfaces/server';
 import type { InboxParityPrivateInputs, ParityPublicInputs } from '@aztec-labs/stdlib/parity';
-import { ProvingRequestType, RecursiveProof } from '@aztec-labs/stdlib/proofs';
+import { ProvingRequestType } from '@aztec-labs/stdlib/proofs';
 import type {
   BlockMergeRollupPrivateInputs,
   BlockRollupPublicInputs,
@@ -391,20 +386,6 @@ export class BrokerCircuitProverFacade implements ServerCircuitProver {
     // 2. Retrieve the jobs that should be ready.
     // We have a list of jobs that we have been told are ready, so we go ahead and ask for their results
     await this.retrieveJobsThatShouldBeReady();
-  }
-
-  getAvmProof(
-    inputs: AvmCircuitInputs,
-    signal?: AbortSignal,
-    epochNumber?: EpochNumber,
-  ): Promise<RecursiveProof<typeof AVM_V2_PROOF_LENGTH_IN_FIELDS>> {
-    return this.enqueueJob(
-      this.generateId(ProvingRequestType.PUBLIC_VM, inputs, epochNumber),
-      ProvingRequestType.PUBLIC_VM,
-      inputs,
-      epochNumber,
-      signal,
-    );
   }
 
   getInboxParityProof(

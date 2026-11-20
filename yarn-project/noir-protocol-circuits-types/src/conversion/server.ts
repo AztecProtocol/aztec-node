@@ -6,7 +6,6 @@ import {
   SpongeBlob,
 } from '@aztec-labs/blob-lib/types';
 import {
-  AVM_V2_PROOF_LENGTH_IN_FIELDS,
   BLS12_FQ_LIMBS,
   BLS12_FR_LIMBS,
   CONTRACT_CLASS_LOG_SIZE_IN_FIELDS,
@@ -35,7 +34,7 @@ import {
 import type { FlatPublicLogs } from '@aztec-labs/stdlib/logs';
 import { L1ToL2MessageBundle, L1ToL2MessageSponge } from '@aztec-labs/stdlib/messaging';
 import { InboxParityPrivateInputs, ParityPublicInputs } from '@aztec-labs/stdlib/parity';
-import type { ProofData, ProofDataForFixedVk, RecursiveProof } from '@aztec-labs/stdlib/proofs';
+import type { ProofData, RecursiveProof } from '@aztec-labs/stdlib/proofs';
 import {
   BlockConstantData,
   BlockMergeRollupPrivateInputs,
@@ -96,7 +95,6 @@ import type {
   PrivateToAvmAccumulatedData as PrivateToAvmAccumulatedDataNoir,
   PrivateToPublicKernelCircuitPublicInputs as PrivateToPublicKernelCircuitPublicInputsNoir,
   PrivateTxBaseRollupPrivateInputs as PrivateTxBaseRollupPrivateInputsNoir,
-  ProofDataForFixedVk as ProofDataForFixedVkNoir,
   ProofData as ProofDataNoir,
   PublicChonkVerifierPrivateInputs as PublicChonkVerifierPrivateInputsNoir,
   PublicChonkVerifierPublicInputs as PublicChonkVerifierPublicInputsNoir,
@@ -465,16 +463,6 @@ function mapProofDataToNoir<T extends Bufferable, TN, PROOF_LENGTH extends numbe
   };
 }
 
-// Not generic since only one type exists on noir.
-export function mapAvmProofDataToNoir(
-  proofData: ProofDataForFixedVk<AvmCircuitPublicInputs, typeof AVM_V2_PROOF_LENGTH_IN_FIELDS>,
-): ProofDataForFixedVkNoir {
-  return {
-    public_inputs: mapAvmCircuitPublicInputsToNoir(proofData.publicInputs),
-    proof: mapFieldArrayToNoir(proofData.proof.proof),
-  };
-}
-
 function mapParityPublicInputsToNoir(parityPublicInputs: ParityPublicInputs): ParityPublicInputsNoir {
   return {
     start_rolling_hash: mapFieldToNoir(parityPublicInputs.startRollingHash),
@@ -784,7 +772,7 @@ export function mapPublicTxBaseRollupPrivateInputsToNoir(
       inputs.publicChonkVerifierProofData,
       mapPublicChonkVerifierPublicInputsToNoir,
     ),
-    avm_proof_data: mapAvmProofDataToNoir(inputs.avmProofData),
+    avm_public_inputs: mapAvmCircuitPublicInputsToNoir(inputs.avmPublicInputs),
     start_sponge_blob: mapSpongeBlobToNoir(inputs.hints.startSpongeBlob),
     last_archive: mapAppendOnlyTreeSnapshotToNoir(inputs.hints.lastArchive),
     anchor_block_archive_sibling_path: mapFieldArrayToNoir(inputs.hints.anchorBlockArchiveSiblingPath),

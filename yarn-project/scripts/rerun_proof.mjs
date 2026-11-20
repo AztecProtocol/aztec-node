@@ -31,10 +31,8 @@ logger.info(`Got inputs for a job of type ${ProvingRequestType[type]}`);
 const tmp = await mkdtemp('rerun_proof-');
 logger.info(`Using tmp folder: ${tmp}`);
 
-// Use bb-avm for AVM proofs, bb for all other proof types
-const bbBinary = type === ProvingRequestType.PUBLIC_VM ? 'bb-avm' : 'bb';
 const prover = await BBNativeRollupProver.new({
-  bbBinaryPath: process.env.BB_BINARY_PATH ?? join(import.meta.dirname, `../../labs-aztec-toolchain/bin/${bbBinary}`),
+  bbBinaryPath: process.env.BB_BINARY_PATH ?? join(import.meta.dirname, '../../labs-aztec-toolchain/bin/bb'),
   bbWorkingDirectory: join(tmp, 'bb'),
   noirExecuteBinaryPath:
     process.env.NOIR_EXECUTE_BINARY_PATH ?? join(import.meta.dirname, '../../labs-aztec-toolchain/bin/noir-execute'),
@@ -46,10 +44,6 @@ logger.info(`Running proof type: ${ProvingRequestType[type]}`);
 
 let res;
 switch (type) {
-  case ProvingRequestType.PUBLIC_VM:
-    res = await prover.getAvmProof(inputs);
-    break;
-
   case ProvingRequestType.PRIVATE_BASE_ROLLUP:
     res = await prover.getPrivateBaseRollupProof(inputs);
     break;
