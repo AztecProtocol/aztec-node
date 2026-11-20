@@ -15,9 +15,11 @@ pub contract Benchmarking {
         protocol::{
             address::{AztecAddress, EthAddress},
             constants::{
-                CONTRACT_CLASS_LOG_SIZE_IN_FIELDS, MAX_L2_TO_L1_MSGS_PER_CALL, MAX_NOTE_HASHES_PER_CALL,
-                MAX_NULLIFIERS_PER_CALL, MAX_PRIVATE_LOGS_PER_CALL, PRIVATE_LOG_CIPHERTEXT_LEN,
+                CONTRACT_CLASS_LOG_HEADER_LENGTH, CONTRACT_CLASS_LOG_SIZE_IN_FIELDS, MAX_L2_TO_L1_MSGS_PER_CALL,
+                MAX_NOTE_HASHES_PER_CALL, MAX_NULLIFIERS_PER_CALL, MAX_PRIVATE_LOGS_PER_CALL,
+                PRIVATE_LOG_CIPHERTEXT_LEN,
             },
+            hash::compute_contract_class_log_payload_digest,
         },
         state_vars::{Map, Owned, PrivateSet, PublicMutable},
     };
@@ -122,11 +124,17 @@ pub contract Benchmarking {
         // Safety: Benchmarking code
         let random_seed = unsafe { random() };
 
-        let mut log = [0; CONTRACT_CLASS_LOG_SIZE_IN_FIELDS];
-        for i in 0..log.len() {
-            log[i] = random_seed + (i as Field);
+        let mut header = [0; CONTRACT_CLASS_LOG_HEADER_LENGTH];
+        for i in 0..header.len() {
+            header[i] = random_seed + (i as Field);
         }
-        self.context.emit_contract_class_log(log);
+        let mut payload = [0; CONTRACT_CLASS_LOG_SIZE_IN_FIELDS - CONTRACT_CLASS_LOG_HEADER_LENGTH];
+        for i in 0..payload.len() {
+            payload[i] = random_seed + ((CONTRACT_CLASS_LOG_HEADER_LENGTH + i) as Field);
+        }
+        // Safety: Benchmarking code
+        let payload_digest = unsafe { compute_contract_class_log_payload_digest(payload, payload.len()) };
+        self.context.emit_contract_class_log(header, payload, payload.len(), payload_digest);
     }
 
     // Lightest possible private transaction: empty app circuit, no state changes, no public calls.
