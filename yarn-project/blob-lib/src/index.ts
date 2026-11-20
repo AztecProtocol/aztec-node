@@ -4,6 +4,7 @@ export * from './blob_batching.js';
 export * from './blob_utils.js';
 export * from './circuit_types/index.js';
 export * from './encoding/index.js';
+export * from './epoch_blob_opening.js';
 export * from './hash.js';
 export * from './interface.js';
 export * from './sponge_blob.js';
