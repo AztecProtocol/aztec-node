@@ -1,10 +1,10 @@
-import { Buffer } from 'buffer';
 import { BLOBS_PER_CHECKPOINT, FIELDS_PER_BLOB } from '@aztec-labs/constants';
 import { times } from '@aztec-labs/foundation/collection';
 import { BLS12Point } from '@aztec-labs/foundation/curves/bls12';
 import { Fr } from '@aztec-labs/foundation/curves/bn254';
 import { bufferToHex } from '@aztec-labs/foundation/string';
 import { fileURLToPath } from '@aztec-labs/foundation/url';
+import { Buffer } from 'buffer';
 import { readFileSync } from 'fs';
 import { dirname, resolve } from 'path';
 
