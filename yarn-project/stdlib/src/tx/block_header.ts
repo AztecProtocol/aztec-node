@@ -31,10 +31,7 @@ export class BlockHeader {
     public readonly lastArchive: AppendOnlyTreeSnapshot,
     /** State reference. */
     public readonly state: StateReference,
-    /**
-     * Hash of the sponge blob after the tx effects of this block has been applied.
-     * May contain tx effects from the previous blocks in the same checkpoint.
-     */
+    /** Unused: always zero. The field stays so that the header's layout does not change. */
     public readonly spongeBlobHash: Fr,
     /** Root of this block's tx effects tree, with one leaf per tx. Zero for an empty block. */
     public readonly txEffectsTreeRoot: Fr,

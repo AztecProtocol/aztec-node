@@ -292,12 +292,10 @@ export const buildHeaderFromCircuitOutputs = runInSpan(
       gasFees: constants.gasFees,
     });
 
-    const spongeBlobHash = await blockRootRollupOutput.endSpongeBlob.clone().squeeze();
-
     return new BlockHeader(
       blockRootRollupOutput.previousArchive,
       blockRootRollupOutput.endState,
-      spongeBlobHash,
+      Fr.ZERO,
       txEffectsTreeRoot,
       globalVariables,
       blockRootRollupOutput.accumulatedFees,
@@ -315,7 +313,6 @@ export const buildHeaderAndBodyFromTxs = runInSpan(
     lastArchive: AppendOnlyTreeSnapshot,
     endState: StateReference,
     globalVariables: GlobalVariables,
-    startSpongeBlob: SpongeBlob,
   ) => {
     span.setAttribute(Attributes.BLOCK_NUMBER, globalVariables.blockNumber);
 
@@ -349,14 +346,10 @@ export const buildHeaderAndBodyFromTxs = runInSpan(
       txs: body.toTxBlobData(),
     });
 
-    const endSpongeBlob = startSpongeBlob.clone();
-    await endSpongeBlob.absorb(blockBlobFields);
-    const spongeBlobHash = await endSpongeBlob.squeeze();
-
     const header = BlockHeader.from({
       lastArchive,
       state: endState,
-      spongeBlobHash,
+      spongeBlobHash: Fr.ZERO,
       txEffectsTreeRoot: await body.computeTxEffectsTreeRoot(),
       globalVariables,
       totalFees,

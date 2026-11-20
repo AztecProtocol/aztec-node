@@ -13,8 +13,10 @@ import {
 } from '@aztec-labs/constants';
 import { times } from '@aztec-labs/foundation/collection';
 import { poseidon2HashWithSeparator } from '@aztec-labs/foundation/crypto/poseidon';
+import { sha256ToField } from '@aztec-labs/foundation/crypto/sha256';
 import { Fr } from '@aztec-labs/foundation/curves/bn254';
 import { jsonStringify } from '@aztec-labs/foundation/json-rpc';
+import { numToUInt32BE } from '@aztec-labs/foundation/serialize';
 import { updateInlineFndTestData } from '@aztec-labs/foundation/testing/files';
 
 import { PublicDataWrite } from '../avm/public_data_write.js';
@@ -72,7 +74,7 @@ function maximumFixture(): TxEffect {
 }
 
 const categoryHash = (blobFields: Fr[]) =>
-  poseidon2HashWithSeparator(blobFields, DomainSeparator.TX_EFFECT_CATEGORY_HASH);
+  sha256ToField([numToUInt32BE(DomainSeparator.TX_EFFECT_CATEGORY_HASH), ...blobFields]);
 
 describe('TxEffect', () => {
   it('converts to and from buffer', async () => {
@@ -155,18 +157,33 @@ describe('TxEffect', () => {
         [
           encodeTxStartMarker(txEffect.getTxStartMarker()),
           new Fr(42), // transactionFee
-          await categoryHash([new Fr(11), new Fr(12)]),
-          await categoryHash([new Fr(21)]),
-          await categoryHash([new Fr(31)]),
-          await categoryHash([new Fr(41), new Fr(42)]),
-          await categoryHash([new Fr(3), new Fr(101), new Fr(102), new Fr(103)]),
-          await categoryHash([new Fr(2), new Fr(PUBLIC_LOG_ADDRESS), new Fr(201), new Fr(202)]),
-          await categoryHash([new Fr(CONTRACT_CLASS_LOG_ADDRESS), await txEffect.contractClassLogs[0].hash()]),
+          categoryHash([new Fr(11), new Fr(12)]),
+          categoryHash([new Fr(21)]),
+          categoryHash([new Fr(31)]),
+          categoryHash([new Fr(41), new Fr(42)]),
+          categoryHash([new Fr(3), new Fr(101), new Fr(102), new Fr(103)]),
+          categoryHash([new Fr(2), new Fr(PUBLIC_LOG_ADDRESS), new Fr(201), new Fr(202)]),
+          categoryHash([new Fr(CONTRACT_CLASS_LOG_ADDRESS), await txEffect.contractClassLogs[0].hash()]),
         ],
         DomainSeparator.TX_EFFECT_CATEGORIES_HASH,
       );
 
       expect(await txEffect.computeTxEffectCategoriesHash()).toEqual(expectedCategoriesHash);
+    });
+
+    it('hashes the seven categories of a tx, zero for each empty one', async () => {
+      const txEffect = smallFixture();
+
+      expect(await txEffect.computeTxEffectCategoryHashes()).toEqual([
+        categoryHash([new Fr(11), new Fr(12)]),
+        categoryHash([new Fr(21)]),
+        categoryHash([new Fr(31)]),
+        categoryHash([new Fr(41), new Fr(42)]),
+        categoryHash([new Fr(3), new Fr(101), new Fr(102), new Fr(103)]),
+        categoryHash([new Fr(2), new Fr(PUBLIC_LOG_ADDRESS), new Fr(201), new Fr(202)]),
+        categoryHash([new Fr(CONTRACT_CLASS_LOG_ADDRESS), await txEffect.contractClassLogs[0].hash()]),
+      ]);
+      expect(await TxEffect.empty().computeTxEffectCategoryHashes()).toEqual(Array(7).fill(Fr.ZERO));
     });
 
     it('hashes empty categories to zero', async () => {
@@ -194,7 +211,7 @@ describe('TxEffect', () => {
     it('computes the leaf of the fixture', async () => {
       const leaf = await smallFixture().computeTxEffectsTreeLeaf();
       expect(leaf.toString()).toMatchInlineSnapshot(
-        `"0x2071a53043c57e3ee54b311db07125d0c7f1f8f8d724ccd09fd4c60d544b94a9"`,
+        `"0x06dfd15b72f9f1dbd75f4a1810b03bbd15d9bc1acde19dc6f8958abdcd51ca2a"`,
       );
 
       // Run with AZTEC_GENERATE_TEST_DATA=1 to update noir test data
@@ -216,10 +233,10 @@ describe('TxEffect', () => {
         `"0x036639112ad40a8f951bfcc348b9906cee3f554dd05d0903c6e32a42d3f15d5a"`,
       );
       expect(maximumLeaf.toString()).toMatchInlineSnapshot(
-        `"0x111a42d2604d54f6ce69dc09b4504c614934c0cc54ba4d56bdfb0de1038c0d69"`,
+        `"0x02ea1cd063a8fdd7fc09978120b7a92240157f0859a1330474ffaaf11c5c8d00"`,
       );
       expect(threeTxRoot.toString()).toMatchInlineSnapshot(
-        `"0x1547394bf07e26c401e12f495d318a492cf6ce80b014939236fb4c92f5e21c0f"`,
+        `"0x1157b4f3f4634af7faa833d453d84688b28b276c2e91d0ad9407d236a518769b"`,
       );
 
       updateInlineFndTestData(

@@ -1,9 +1,5 @@
-import {
-  SpongeBlob,
-  computeBlobsHashFromBlobs,
-  encodeCheckpointEndMarker,
-  getBlobsPerL1Block,
-} from '@aztec-labs/blob-lib';
+import { computeBlobsHashFromBlobs, encodeCheckpointEndMarker, getBlobsPerL1Block } from '@aztec-labs/blob-lib';
+import { BLOBS_PER_CHECKPOINT, FIELDS_PER_BLOB } from '@aztec-labs/constants';
 import { type CheckpointNumber, IndexWithinCheckpoint } from '@aztec-labs/foundation/branded-types';
 import { Fr } from '@aztec-labs/foundation/curves/bn254';
 import { type Logger, type LoggerBindings, createLogger } from '@aztec-labs/foundation/log';
@@ -42,7 +38,6 @@ export class LightweightCheckpointBuilder {
   private readonly logger: Logger;
 
   private lastArchives: AppendOnlyTreeSnapshot[] = [];
-  private spongeBlob: SpongeBlob;
   private blocks: L2Block[] = [];
   private blobFields: Fr[] = [];
   /**
@@ -64,7 +59,6 @@ export class LightweightCheckpointBuilder {
       ...bindings,
       instanceId: `checkpoint-${checkpointNumber}`,
     });
-    this.spongeBlob = SpongeBlob.init();
     this.inboxRollingHash = inboxRollingHash;
     this.logger.debug('Starting new checkpoint', { constants, inboxRollingHash, feeAssetPriceModifier });
   }
@@ -154,9 +148,7 @@ export class LightweightCheckpointBuilder {
 
       builder.lastArchives.push(block.archive);
 
-      const blockBlobFields = block.toBlobFields();
-      await builder.spongeBlob.absorb(blockBlobFields);
-      builder.blobFields.push(...blockBlobFields);
+      builder.blobFields.push(...block.toBlobFields());
 
       builder.blocks.push(block);
     }
@@ -255,9 +247,16 @@ export class LightweightCheckpointBuilder {
     }
 
     const [msBuildHeaderAndBody, { header, body, blockBlobFields }] = await elapsed(() =>
-      buildHeaderAndBodyFromTxs(txs, lastArchive, endState, globalVariables, this.spongeBlob),
+      buildHeaderAndBodyFromTxs(txs, lastArchive, endState, globalVariables),
     );
     timings.buildHeaderAndBody = msBuildHeaderAndBody;
+
+    if (this.blobFields.length + blockBlobFields.length > BLOBS_PER_CHECKPOINT * FIELDS_PER_BLOB) {
+      throw new Error(
+        `Block ${globalVariables.blockNumber} does not fit in the checkpoint's blobs: ` +
+          `${this.blobFields.length + blockBlobFields.length} fields, max ${BLOBS_PER_CHECKPOINT * FIELDS_PER_BLOB}`,
+      );
+    }
 
     header.state.validate();
 
@@ -280,8 +279,6 @@ export class LightweightCheckpointBuilder {
     // Extend the rolling hash now that the block is fully built.
     this.inboxRollingHash = accumulateInboxRollingHash(this.inboxRollingHash, l1ToL2Messages);
 
-    const [msSpongeAbsorb] = await elapsed(() => this.spongeBlob.absorb(blockBlobFields));
-    timings.spongeAbsorb = msSpongeAbsorb;
     this.blobFields.push(...blockBlobFields);
 
     this.logger.debug(`Built block ${header.getBlockNumber()}`, {
@@ -361,7 +358,6 @@ export class LightweightCheckpointBuilder {
       this.logger.getBindings(),
     );
     clone.lastArchives = [...this.lastArchives];
-    clone.spongeBlob = this.spongeBlob.clone();
     clone.blocks = [...this.blocks];
     clone.blobFields = [...this.blobFields];
     return clone;

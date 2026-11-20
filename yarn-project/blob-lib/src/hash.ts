@@ -31,14 +31,12 @@ export function computeBlobsHash(evmVersionedBlobHashes: Buffer[]): Fr {
 /**
  * Computes a non-standard Poseidon2 hash over the provided fields.
  *
- * This function is used to compute:
- * - `blobFieldsHash` of a checkpoint:
- *   Verified in the circuit against all fields absorbed into the blob sponge over the entire checkpoint.
- *   The exact number of fields is encoded in the checkpoint end marker (the last field).
- *   This hash is used when generating the challenge `z` for all blobs in the checkpoint.
- * - `spongeBlobHash` of a block:
- *   Computed from the block's tx effects, its end-state, and the blob fields of all prior blocks in the same checkpoint.
- *   This hash is included in the block header.
+ * This function is used to compute `blobFieldsHash` of a checkpoint:
+ * Verified in the circuit against all fields absorbed into the blob sponge over the entire checkpoint.
+ * The exact number of fields is encoded in the checkpoint end marker (the last field).
+ * This hash is used when generating the challenge `z` for all blobs in the checkpoint.
+ *
+ * It is not the block header's `spongeBlobHash`, which is unused and always zero.
  */
 export async function computeBlobFieldsHash(fields: Fr[]): Promise<Fr> {
   const sponge = SpongeBlob.init();

@@ -33,6 +33,15 @@ describe('BlockProvingState.buildHeaderFromProvingOutputs', () => {
     expect(header.txEffectsTreeRoot).toEqual(Fr.ZERO);
   });
 
+  it('uses zero for the sponge blob hash', async () => {
+    const state = makeState(1);
+    state.setBaseRollupProof(0, makeTxProof(new Fr(123)));
+
+    const header = await state.buildHeaderFromProvingOutputs();
+
+    expect(header.spongeBlobHash).toEqual(Fr.ZERO);
+  });
+
   it('uses the single base proof root without requiring local transaction effects', async () => {
     const state = makeState(1);
     state.setBaseRollupProof(0, makeTxProof(new Fr(123)));

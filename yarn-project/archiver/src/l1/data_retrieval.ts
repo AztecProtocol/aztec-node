@@ -4,9 +4,7 @@ import type { BlobClientInterface } from '@aztec-labs/blob-client/client';
 import {
   BlobDeserializationError,
   type CheckpointBlobData,
-  SpongeBlob,
   decodeCheckpointBlobDataFromBlobs,
-  encodeBlockBlobData,
 } from '@aztec-labs/blob-lib';
 import {
   type CheckpointProposedLog,
@@ -92,7 +90,6 @@ export async function retrievedToPublishedCheckpoint({
     .slice(1)
     .concat([archiveRoot]);
 
-  const spongeBlob = SpongeBlob.init();
   const l2Blocks: L2Block[] = [];
   for (let i = 0; i < blocksBlobData.length; i++) {
     const blockBlobData = blocksBlobData[i];
@@ -137,16 +134,10 @@ export async function retrievedToPublishedCheckpoint({
     const body = Body.fromTxBlobData(blockBlobData.txs);
     const txEffectsTreeRoot = await body.computeTxEffectsTreeRoot();
 
-    const blobFields = encodeBlockBlobData(blockBlobData);
-    await spongeBlob.absorb(blobFields);
-
-    const clonedSpongeBlob = spongeBlob.clone();
-    const spongeBlobHash = await clonedSpongeBlob.squeeze();
-
     const header = BlockHeader.from({
       lastArchive: new AppendOnlyTreeSnapshot(lastArchiveRoot, TreeLeafIndex(l2BlockNumber)),
       state,
-      spongeBlobHash,
+      spongeBlobHash: Fr.ZERO,
       txEffectsTreeRoot,
       globalVariables,
       totalFees: body.txEffects.reduce((accum, txEffect) => accum.add(txEffect.transactionFee), Fr.ZERO),

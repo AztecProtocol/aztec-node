@@ -96,6 +96,7 @@ describe('data_retrieval', () => {
           await computeTxEffectsTreeData([body1, body2, body3][i].txEffects),
         );
         expect(block.header.txEffectsTreeRoot).not.toEqual(Fr.ZERO);
+        expect(block.header.spongeBlobHash).toEqual(Fr.ZERO);
       }
 
       // Also verify blocks are distinct from each other

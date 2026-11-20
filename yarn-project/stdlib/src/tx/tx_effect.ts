@@ -21,10 +21,16 @@ import { type FieldsOf, makeTuple, makeTupleAsync } from '@aztec-labs/foundation
 import { times } from '@aztec-labs/foundation/collection';
 import { poseidon2HashWithSeparator } from '@aztec-labs/foundation/crypto/poseidon';
 import { randomInt } from '@aztec-labs/foundation/crypto/random';
+import { sha256ToField } from '@aztec-labs/foundation/crypto/sha256';
 import { Fr } from '@aztec-labs/foundation/curves/bn254';
 import { inspect } from '@aztec-labs/foundation/inspect';
 import { type ZodFor, schemas } from '@aztec-labs/foundation/schemas';
-import { BufferReader, serializeArrayOfBufferableToVector, serializeToBuffer } from '@aztec-labs/foundation/serialize';
+import {
+  BufferReader,
+  numToUInt32BE,
+  serializeArrayOfBufferableToVector,
+  serializeToBuffer,
+} from '@aztec-labs/foundation/serialize';
 import { bufferToHex, hexToBuffer } from '@aztec-labs/foundation/string';
 import { z } from 'zod';
 
@@ -299,16 +305,27 @@ export class TxEffect {
    * Must match `compute_tx_effect_categories_hash` in noir-protocol-circuits/crates/types/src/blob_data/tx_effect.nr.
    */
   async computeTxEffectCategoriesHash(): Promise<Fr> {
-    const txBlobData = this.toTxBlobData();
+    return poseidon2HashWithSeparator(
+      [
+        encodeTxStartMarker(this.getTxStartMarker()),
+        this.transactionFee,
+        ...(await this.computeTxEffectCategoryHashes()),
+      ],
+      DomainSeparator.TX_EFFECT_CATEGORIES_HASH,
+    );
+  }
+
+  /**
+   * The hashes of this tx's seven effect categories, in their order within the categories hash: note hashes,
+   * nullifiers, L2-to-L1 messages, public data writes, private logs, public logs and contract class logs. A category
+   * without items hashes to zero.
+   */
+  async computeTxEffectCategoryHashes(): Promise<Fr[]> {
     const contractClassLogHashFields = (
       await Promise.all(this.contractClassLogs.map(async log => [log.contractAddress.toField(), await log.hash()]))
     ).flat();
-    const categoryHashes = await Promise.all(
-      getTxEffectCategoryHashPreimages(txBlobData, contractClassLogHashFields).map(computeTxEffectCategoryHash),
-    );
-    return poseidon2HashWithSeparator(
-      [encodeTxStartMarker(txBlobData.txStartMarker), this.transactionFee, ...categoryHashes],
-      DomainSeparator.TX_EFFECT_CATEGORIES_HASH,
+    return getTxEffectCategoryHashPreimages(this.toTxBlobData(), contractClassLogHashFields).map(
+      computeTxEffectCategoryHash,
     );
   }
 
@@ -440,13 +457,16 @@ function getTxEffectCategoryHashPreimages(txBlobData: TxBlobData, contractClassL
 }
 
 /**
- * Hashes all fields of one tx-effect category over that category's commitment preimage.
+ * Hashes all fields of one tx-effect category over that category's commitment preimage: the SHA-256 of the 4-byte
+ * big-endian domain separator followed by each field as 32 big-endian bytes, truncated to a field.
  *
  * An empty category hashes to 0 rather than to a hash of nothing. This is unambiguous because every category count is
  * bound by the tx start marker, which is hashed alongside the category hashes.
+ *
+ * Must match `compute_tx_effect_category_hash` in noir-protocol-circuits/crates/types/src/blob_data/tx_effect.nr.
  */
-function computeTxEffectCategoryHash(blobFields: Fr[]): Promise<Fr> {
+function computeTxEffectCategoryHash(blobFields: Fr[]): Fr {
   return blobFields.length === 0
-    ? Promise.resolve(Fr.ZERO)
-    : poseidon2HashWithSeparator(blobFields, DomainSeparator.TX_EFFECT_CATEGORY_HASH);
+    ? Fr.ZERO
+    : sha256ToField([numToUInt32BE(DomainSeparator.TX_EFFECT_CATEGORY_HASH), ...blobFields]);
 }

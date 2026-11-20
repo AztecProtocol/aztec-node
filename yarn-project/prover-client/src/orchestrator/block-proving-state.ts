@@ -192,17 +192,11 @@ export class BlockProvingState {
     if (!this.endState) {
       throw new Error('Call `setEndState` first.');
     }
-    if (!this.endSpongeBlob) {
-      throw new Error('Call `setEndSpongeBlob` first.');
-    }
-
-    const endSpongeBlob = this.endSpongeBlob.clone();
-    const endSpongeBlobHash = await endSpongeBlob.squeeze();
 
     this.builtBlockHeader = new BlockHeader(
       this.lastArchiveTreeSnapshot,
       this.endState,
-      endSpongeBlobHash,
+      Fr.ZERO,
       await this.#computeTxEffectsTreeRoot(),
       this.#getGlobalVariables(),
       this.#getTotalFees(),
