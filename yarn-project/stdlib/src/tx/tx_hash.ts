@@ -10,11 +10,11 @@ import { schemas } from '../schemas/index.js';
 
 /**
  * A class representing hash of Aztec transaction.
- * @dev Computed by hashing the public inputs of the private kernel tail circuit (see Tx::getTxHash function).
+ * @dev The SHA-256 of a domain separator and the private kernel tail circuit's public inputs (see Tx.computeTxHash).
  */
 export class TxHash {
   constructor(
-    /** A field representing the tx hash (tx hash is an output of poseidon hash hence it's a field). */
+    /** A field representing the tx hash: the first 31 bytes of the SHA-256 digest, as a big-endian integer. */
     public readonly hash: Fr,
   ) {}
 

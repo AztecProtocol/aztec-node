@@ -1,8 +1,14 @@
 import { DomainSeparator, PRIVATE_TO_ROLLUP_KERNEL_CIRCUIT_PUBLIC_INPUTS_LENGTH } from '@aztec-labs/constants';
-import { poseidon2HashWithSeparator } from '@aztec-labs/foundation/crypto/poseidon';
+import { sha256ToField } from '@aztec-labs/foundation/crypto/sha256';
 import type { Fr } from '@aztec-labs/foundation/curves/bn254';
 import { bufferSchemaFor } from '@aztec-labs/foundation/schemas';
-import { BufferReader, BufferSink, serializeToFields, serializeToSink } from '@aztec-labs/foundation/serialize';
+import {
+  BufferReader,
+  BufferSink,
+  numToUInt32BE,
+  serializeToFields,
+  serializeToSink,
+} from '@aztec-labs/foundation/serialize';
 import { bufferToHex, hexToBuffer } from '@aztec-labs/foundation/string';
 import type { FieldsOf } from '@aztec-labs/foundation/types';
 
@@ -112,7 +118,11 @@ export class PrivateToRollupKernelCircuitPublicInputs {
     return fields;
   }
 
-  hash() {
-    return poseidon2HashWithSeparator(this.toFields(), DomainSeparator.PRIVATE_TX_HASH);
+  /**
+   * The tx hash of a private-only tx: the SHA-256 of `DomainSeparator.PRIVATE_TX_HASH` as 4 big-endian bytes, then
+   * the fields, as a field.
+   */
+  hash(): Promise<Fr> {
+    return Promise.resolve(sha256ToField([numToUInt32BE(DomainSeparator.PRIVATE_TX_HASH), ...this.toFields()]));
   }
 }

@@ -1,4 +1,5 @@
 import {
+  DomainSeparator,
   MAX_CONTRACT_CLASS_LOGS_PER_TX,
   MAX_FR_CALLDATA_TO_ALL_ENQUEUED_CALLS,
   PRIVATE_LOG_SIZE_IN_FIELDS,
@@ -6,9 +7,11 @@ import {
 import { makeTuple } from '@aztec-labs/foundation/array';
 import { times } from '@aztec-labs/foundation/collection';
 import { randomBytes } from '@aztec-labs/foundation/crypto/random';
+import { sha256 } from '@aztec-labs/foundation/crypto/sha256';
 import { Fr } from '@aztec-labs/foundation/curves/bn254';
 import { EthAddress } from '@aztec-labs/foundation/eth-address';
 import { jsonStringify } from '@aztec-labs/foundation/json-rpc';
+import { numToUInt32BE } from '@aztec-labs/foundation/serialize';
 import { countZodIssues } from '@aztec-labs/foundation/testing';
 import { Buffer } from 'buffer';
 
@@ -18,7 +21,7 @@ import { PrivateKernelTailCircuitPublicInputs } from '../kernel/private_kernel_t
 import { ContractClassLogFields } from '../logs/contract_class_log.js';
 import { PrivateLog } from '../logs/private_log.js';
 import { L2ToL1Message, ScopedL2ToL1Message } from '../messaging/l2_to_l1_message.js';
-import { mockTx } from '../tests/mocks.js';
+import { mockTx, mockTxForRollup } from '../tests/mocks.js';
 import { MAX_PUBLIC_FUNCTION_CALLDATA_PER_TX, Tx, TxArray } from './tx.js';
 
 describe('Tx', () => {
@@ -39,6 +42,30 @@ describe('Tx', () => {
     const tx = await mockTx();
     const json = jsonStringify(tx);
     expect(await Tx.schema.parseAsync(JSON.parse(json))).toEqual(tx);
+  });
+
+  describe('tx hash', () => {
+    // The first 31 bytes of the SHA-256 of the separator as 4 big-endian bytes, then each field as 32.
+    const expectedTxHash = (separator: number, fields: Fr[]) => {
+      const digest = sha256(Buffer.concat([numToUInt32BE(separator), ...fields.map(f => f.toBuffer())]));
+      return Fr.fromBuffer(Buffer.concat([Buffer.alloc(1), digest.subarray(0, 31)]));
+    };
+
+    it('hashes a private-only tx with the private tx hash separator', async () => {
+      const tx = await mockTxForRollup();
+      const fields = tx.data.toPrivateToRollupKernelCircuitPublicInputs().toFields();
+      const { hash } = await Tx.computeTxHash(tx);
+      expect(hash).toEqual(expectedTxHash(DomainSeparator.PRIVATE_TX_HASH, fields));
+      expect(tx.getTxHash().hash).toEqual(hash);
+    });
+
+    it('hashes a tx with public calls with the public tx hash separator', async () => {
+      const tx = await mockTx();
+      const fields = tx.data.toPrivateToPublicKernelCircuitPublicInputs().toFields();
+      const { hash } = await Tx.computeTxHash(tx);
+      expect(hash).toEqual(expectedTxHash(DomainSeparator.PUBLIC_TX_HASH, fields));
+      expect(tx.getTxHash().hash).toEqual(hash);
+    });
   });
 
   describe('schema array limits', () => {
