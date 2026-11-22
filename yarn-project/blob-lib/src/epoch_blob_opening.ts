@@ -1,6 +1,6 @@
 import { BLOBS_PER_CHECKPOINT, FIELDS_PER_BLOB } from '@aztec-labs/constants';
 import { sum } from '@aztec-labs/foundation/collection';
-import { keccak256 } from '@aztec-labs/foundation/crypto/keccak';
+import { sha256 } from '@aztec-labs/foundation/crypto/sha256';
 import { BLS12Fr, BLS12Point } from '@aztec-labs/foundation/curves/bls12';
 import type { Fr } from '@aztec-labs/foundation/curves/bn254';
 import { bufferToHex } from '@aztec-labs/foundation/string';
@@ -14,19 +14,19 @@ import { getKzg } from './kzg_context.js';
  * The opening of the blobs of a range of checkpoints that L1 checks with one call of the point evaluation precompile,
  * on `(D, 0, 0, E)`: it verifies `e(D, [1]_2) = e(E, [s]_2)`.
  *
- * Each checkpoint's blob data is hashed with Keccak-256 (`K`) in a chain over its blocks, from `h_0` = 32 zero bytes:
+ * Each checkpoint's blob data is hashed with SHA-256 (`S`) in a chain over its blocks, from `h_0` = 32 zero bytes:
  *
  * ```text
- * h_b   = K(BLOCK || h_{b-1} || block b's fields)       F = K(CHECKPOINT || h_B || end marker)
- * z     = K31(Z || F || C_0 .. C_{n-1})                 y_l = p_l(z)
- * gamma = K31(GAMMA || z || y_0 .. y_{n-1})
+ * h_b   = S(BLOCK || h_{b-1} || block b's fields)       F = S(CHECKPOINT || h_B || end marker)
+ * z     = S31(Z || F || C_0 .. C_{n-1})                 y_l = p_l(z)
+ * gamma = S31(GAMMA || z || y_0 .. y_{n-1})
  * Q     = Σ_l gamma^l π_l                               π_l: blob l's KZG proof at z
- * alpha = K31(ALPHA || previous alpha || gamma || Q)
+ * alpha = S31(ALPHA || previous alpha || gamma || Q)
  * D    += alpha (Σ_l gamma^l C_l - (Σ_l gamma^l y_l) G + z Q)
  * E    += alpha Q
  * ```
  *
- * `K31` is the first 31 bytes of `K` as a big-endian integer; a point is hashed in its 48-byte compressed form, a
+ * `S31` is the first 31 bytes of `S` as a big-endian integer; a point is hashed in its 48-byte compressed form, a
  * scalar as 32 big-endian bytes. `alpha` starts at zero, and `D` and `E` at the point at infinity, at the range's
  * first checkpoint. These definitions are the epoch program's, which proves the same `D` and `E` from the data it
  * builds; `fixtures/epoch_blob_opening.json` holds its values.
@@ -45,7 +45,7 @@ export enum EpochBlobOpeningTag {
   ALPHA = 0x05,
 }
 
-/** A checkpoint's blob data, with the Keccak chain over its blocks. */
+/** A checkpoint's blob data, with the SHA-256 chain over its blocks. */
 export type CheckpointBlobDataHash = {
   /** The checkpoint's blob fields: its blocks' fields, then the end marker. */
   fields: Fr[];
@@ -73,8 +73,8 @@ function tag(value: EpochBlobOpeningTag): Buffer {
   return Buffer.from([value]);
 }
 
-function k31(...parts: Buffer[]): BLS12Fr {
-  return new BLS12Fr(keccak256(Buffer.concat(parts)).subarray(0, 31));
+function s31(...parts: Buffer[]): BLS12Fr {
+  return new BLS12Fr(sha256(Buffer.concat(parts)).subarray(0, 31));
 }
 
 function fieldsToBuffer(fields: Fr[]): Buffer {
@@ -99,11 +99,11 @@ export function hashCheckpointBlobData(blocks: Fr[][]): CheckpointBlobDataHash {
   const blockHashes: Buffer[] = [];
   let previous: Buffer = Buffer.alloc(32);
   for (const block of blocks) {
-    previous = keccak256(Buffer.concat([tag(EpochBlobOpeningTag.BLOCK), previous, fieldsToBuffer(block)]));
+    previous = sha256(Buffer.concat([tag(EpochBlobOpeningTag.BLOCK), previous, fieldsToBuffer(block)]));
     blockHashes.push(previous);
   }
   const endMarker = encodeCheckpointEndMarker({ numBlobFields });
-  const dataHash = keccak256(Buffer.concat([tag(EpochBlobOpeningTag.CHECKPOINT), previous, endMarker.toBuffer()]));
+  const dataHash = sha256(Buffer.concat([tag(EpochBlobOpeningTag.CHECKPOINT), previous, endMarker.toBuffer()]));
   return { fields: [...blocks.flat(), endMarker], blockHashes, endMarker, dataHash };
 }
 
@@ -111,10 +111,10 @@ async function openCheckpoint(blocks: Fr[][], previousAlpha: BLS12Fr): Promise<C
   const data = hashCheckpointBlobData(blocks);
   const blobs = await getBlobsPerL1Block(data.fields);
 
-  const z = k31(tag(EpochBlobOpeningTag.Z), data.dataHash, ...blobs.map(blob => blob.commitment));
+  const z = s31(tag(EpochBlobOpeningTag.Z), data.dataHash, ...blobs.map(blob => blob.commitment));
   const evaluations = await Promise.all(blobs.map(blob => blob.evaluate(z)));
   const ys = evaluations.map(({ y }) => y);
-  const gamma = k31(tag(EpochBlobOpeningTag.GAMMA), z.toBuffer(), ...ys.map(y => y.toBuffer()));
+  const gamma = s31(tag(EpochBlobOpeningTag.GAMMA), z.toBuffer(), ...ys.map(y => y.toBuffer()));
 
   let q = BLS12Point.ZERO;
   let power = BLS12Fr.ONE;
@@ -122,7 +122,7 @@ async function openCheckpoint(blocks: Fr[][], previousAlpha: BLS12Fr): Promise<C
     q = q.add(BLS12Point.decompress(proof).mul(power));
     power = power.mul(gamma);
   }
-  const alpha = k31(tag(EpochBlobOpeningTag.ALPHA), previousAlpha.toBuffer(), gamma.toBuffer(), q.compress());
+  const alpha = s31(tag(EpochBlobOpeningTag.ALPHA), previousAlpha.toBuffer(), gamma.toBuffer(), q.compress());
 
   return {
     ...data,
