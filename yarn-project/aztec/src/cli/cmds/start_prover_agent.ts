@@ -3,7 +3,7 @@ import { getConfigFromMappings } from '@aztec-labs/foundation/config';
 import type { NamespacedApiHandlers } from '@aztec-labs/foundation/json-rpc/server';
 import { Agent, makeUndiciFetch } from '@aztec-labs/foundation/json-rpc/undici';
 import type { LogFn } from '@aztec-labs/foundation/log';
-import { buildServerCircuitProver, ziskExecuteConfigMappings } from '@aztec-labs/prover-client';
+import { buildServerCircuitProver, epochProveConfigMappings } from '@aztec-labs/prover-client';
 import {
   type ProverAgentConfig,
   ProvingAgent,
@@ -32,7 +32,7 @@ export async function startProverAgent(
 
   const config = {
     ...getProverNodeAgentConfigFromEnv(), // get default config from env
-    ...getConfigFromMappings(ziskExecuteConfigMappings),
+    ...getConfigFromMappings(epochProveConfigMappings),
     ...extractRelevantOptions<ProverAgentConfig>(options, proverAgentConfigMappings, 'proverAgent'), // override with command line options
   };
 

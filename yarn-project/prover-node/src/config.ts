@@ -39,12 +39,12 @@ export type ProverNodeConfig = ProverClientUserConfig &
   Pick<SharedNodeConfig, 'web3SignerUrl'>;
 
 /**
- * How the prover node produces an epoch proof: `mock` submits a placeholder proof, `zisk-execute` feeds each epoch to
- * the epoch input builder and runs the epoch program in ZisK's emulator.
+ * How the prover node produces an epoch proof: `mock` submits a placeholder proof, `zkvm` feeds each epoch to
+ * the epoch input builder and has a prover agent prove the input with the epoch prover.
  */
-export type ProverNodeEpochProofMode = 'mock' | 'zisk-execute';
+export type ProverNodeEpochProofMode = 'mock' | 'zkvm';
 
-export const proverNodeEpochProofModes: readonly ProverNodeEpochProofMode[] = ['mock', 'zisk-execute'];
+export const proverNodeEpochProofModes: readonly ProverNodeEpochProofMode[] = ['mock', 'zkvm'];
 
 export type SpecificProverNodeConfig = {
   proverNodeMaxPendingJobs: number;
@@ -132,8 +132,8 @@ export const specificProverNodeConfigMappings: ConfigMappingsType<SpecificProver
   proverNodeEpochProof: {
     env: 'PROVER_NODE_EPOCH_PROOF',
     description:
-      "How epoch proofs are produced: 'mock' submits a placeholder proof; 'zisk-execute' feeds each epoch to the " +
-      "epoch input builder and runs the epoch program in ZisK's emulator, without proving.",
+      "How epoch proofs are produced: 'mock' submits a placeholder proof; 'zkvm' feeds each epoch to the " +
+      'epoch input builder and has a prover agent prove the input with the epoch prover (EPOCH_PROVE_BIN_PATH).',
     parseEnv: (val: string) => {
       if (!(proverNodeEpochProofModes as readonly string[]).includes(val)) {
         throw new RangeError(
@@ -146,7 +146,7 @@ export const specificProverNodeConfigMappings: ConfigMappingsType<SpecificProver
   },
   proverNodeEpochBuilderBin: {
     env: 'PROVER_NODE_EPOCH_BUILDER_BIN',
-    description: "Path of the aztec-epoch-builder binary. Required when PROVER_NODE_EPOCH_PROOF is 'zisk-execute'.",
+    description: "Path of the aztec-epoch-builder binary. Required when PROVER_NODE_EPOCH_PROOF is 'zkvm'.",
     defaultValue: undefined,
   },
 };

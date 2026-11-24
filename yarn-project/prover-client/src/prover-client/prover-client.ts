@@ -20,7 +20,7 @@ import { type EpochInputSource, EpochZkvmProver } from '../orchestrator/epoch-zk
 import { BrokerCircuitProverFacade } from '../proving_broker/broker_prover_facade.js';
 import { InlineProofStore, type ProofStore, createProofStore } from '../proving_broker/proof_store/index.js';
 import { ProvingAgent } from '../proving_broker/proving_agent.js';
-import { type ZiskExecuteConfig, createZkvmProver } from '../zkvm/index.js';
+import { type EpochProveConfig, createZkvmProver } from '../zkvm/index.js';
 
 /**
  * The factory surface that the prover-node's epoch sessions depend on. Implemented by `ProverClient`.
@@ -202,7 +202,7 @@ export class ProverClient implements EpochProverManager, EpochProverFactory {
 }
 
 export function buildServerCircuitProver(
-  config: Omit<ActualProverConfig, 'enqueueConcurrency'> & ACVMConfig & BBConfig & ZiskExecuteConfig,
+  config: Omit<ActualProverConfig, 'enqueueConcurrency'> & ACVMConfig & BBConfig & EpochProveConfig,
   _telemetry: TelemetryClient,
 ): Promise<ServerCircuitProver> {
   return Promise.resolve(createZkvmProver(config));

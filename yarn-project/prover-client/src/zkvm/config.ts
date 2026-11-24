@@ -1,20 +1,14 @@
 import type { ConfigMappingsType } from '@aztec-labs/foundation/config';
 
-export type ZiskExecuteConfig = {
-  /** The path of the ZisK ELF of the epoch program. */
-  ziskEpochElf?: string;
-  /** The path of the ziskemu executable. Defaults to `ziskemu` on the PATH. */
-  ziskemuPath?: string;
+export type EpochProveConfig = {
+  /** The path of the epoch prover executable. */
+  epochProveBinPath?: string;
 };
 
-export const ziskExecuteConfigMappings: ConfigMappingsType<ZiskExecuteConfig> = {
-  ziskEpochElf: {
-    env: 'ZISK_EPOCH_ELF',
+export const epochProveConfigMappings: ConfigMappingsType<EpochProveConfig> = {
+  epochProveBinPath: {
+    env: 'EPOCH_PROVE_BIN_PATH',
     description:
-      'The ZisK ELF of the epoch program. When set, epoch proving jobs run it in the ZisK emulator and return a fake proof.',
-  },
-  ziskemuPath: {
-    env: 'ZISKEMU',
-    description: 'The path of the ziskemu executable. Defaults to ziskemu on the PATH.',
+      'The epoch prover executable. It is called as `<bin> prove <input file> <out dir>` and writes `proof` and `digest` to the out dir and a `steps=<n>` line to stdout.',
   },
 };

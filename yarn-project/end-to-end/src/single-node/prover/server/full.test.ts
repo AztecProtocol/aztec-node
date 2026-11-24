@@ -30,8 +30,8 @@ import { ProvenTx, proveInteraction } from '../../../test-wallet/utils.js';
 
 const REAL_PROOFS = !parseBooleanEnv(process.env.FAKE_PROOFS);
 
-// Client-side proofs are real in both modes (the epoch builder and the epoch program verify them), and the
-// epoch program runs in ZisK's emulator.
+// Client-side proofs are real in both modes (the epoch builder and the epoch program verify them). The epoch prover
+// script runs with EPOCH_REAL_PROOFS=0, which executes the epoch program and returns a fake proof.
 const TIMEOUT = 45 * 60 * 1000;
 
 // Apply the same budget to module-level hooks (beforeAll/afterAll/afterEach) so the
@@ -39,12 +39,12 @@ const TIMEOUT = 45 * 60 * 1000;
 // prover-node startup) doesn't time out.
 jest.setTimeout(TIMEOUT);
 
-// End-to-end proof pipeline: client proves transactions, submits to node, sequencer builds blocks,
-// prover node runs the epoch program in ZisK's emulator over the epoch builder's input, and L1's mock verifier
-// accepts the fake proof once the program's digest equals the one L1 rebuilds. Client proofs are real in both modes;
-// FAKE_PROOFS only decides whether the node verifies them. Setup: PIPELINING_SETUP_OPTS (ethSlot=4s, aztecSlot=12s).
-// Time-warp: cheatCodes.rollup.advanceToNextEpoch. Needs PROVER_NODE_EPOCH_BUILDER_BIN, ZISK_EPOCH_ELF and ZISKEMU
-// (aztec-rs/scripts/zisk_e2e.sh sets them).
+// End-to-end proof pipeline: client proves transactions, submits to node, sequencer builds blocks, prover agent runs
+// the epoch prover (EPOCH_PROVE_BIN_PATH, with EPOCH_REAL_PROOFS=0) over the epoch builder's input, and L1's mock
+// verifier accepts the fake proof once the program's digest equals the one L1 rebuilds. Client proofs are real in both
+// modes; FAKE_PROOFS only decides whether the node verifies them. Setup: PIPELINING_SETUP_OPTS (ethSlot=4s,
+// aztecSlot=12s). Time-warp: cheatCodes.rollup.advanceToNextEpoch. Needs PROVER_NODE_EPOCH_BUILDER_BIN and
+// EPOCH_PROVE_BIN_PATH (the aztec-rs e2e script sets them).
 describe('single-node/prover/full', () => {
   const COINBASE_ADDRESS = EthAddress.random();
   const t = new FullProverTest('full_prover', 1, COINBASE_ADDRESS, REAL_PROOFS);

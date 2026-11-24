@@ -48,13 +48,11 @@ type ProvenSetup = {
 async function getEpochProgramPaths() {
   const paths = {
     builderBin: process.env.PROVER_NODE_EPOCH_BUILDER_BIN,
-    elf: process.env.ZISK_EPOCH_ELF,
-    ziskemu: process.env.ZISKEMU,
+    epochProveBin: process.env.EPOCH_PROVE_BIN_PATH,
   };
   const names = {
     builderBin: 'PROVER_NODE_EPOCH_BUILDER_BIN (the aztec-epoch-builder binary)',
-    elf: 'ZISK_EPOCH_ELF (the chonk-epoch ELF)',
-    ziskemu: 'ZISKEMU (the ziskemu executable)',
+    epochProveBin: 'EPOCH_PROVE_BIN_PATH (the epoch prover script)',
   };
   for (const key of Object.keys(paths) as (keyof typeof paths)[]) {
     const path = paths[key];
@@ -285,10 +283,9 @@ export class FullProverTest extends SingleNodeTestContext {
       proverId: this.proverAddress,
       realProofs: this.realProofs,
       proverAgentCount: 2,
-      proverNodeEpochProof: 'zisk-execute',
+      proverNodeEpochProof: 'zkvm',
       proverNodeEpochBuilderBin: epochProgram.builderBin,
-      ziskEpochElf: epochProgram.elf,
-      ziskemuPath: epochProgram.ziskemu,
+      epochProveBinPath: epochProgram.epochProveBin,
       proverPublisherPrivateKeys: [new SecretValue(proverNodePrivateKeyHex)],
       proverNodeMaxPendingJobs: 100,
       proverNodeMaxParallelBlocksPerEpoch: 32,

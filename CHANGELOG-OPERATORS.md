@@ -40,17 +40,17 @@ A prover node that enqueues jobs into its own broker passes them by function cal
 
 **Migration**: none. Nodes that run the broker as a separate process keep working.
 
-### Prover nodes can run the epoch program in ZisK's emulator: `PROVER_NODE_EPOCH_PROOF`, `PROVER_NODE_EPOCH_BUILDER_BIN`
+### Prover nodes can prove epochs with the epoch builder and an epoch prover: `PROVER_NODE_EPOCH_PROOF`, `PROVER_NODE_EPOCH_BUILDER_BIN`
 
-`PROVER_NODE_EPOCH_PROOF` selects how a prover node produces an epoch proof: `mock` (the default) or `zisk-execute`. In `zisk-execute` mode the node feeds every checkpoint it gathers to the `aztec-epoch-builder` service, whose binary is set with `PROVER_NODE_EPOCH_BUILDER_BIN` (required in this mode), and the node fails to start without it. The default behaves as before.
+`PROVER_NODE_EPOCH_PROOF` selects how a prover node produces an epoch proof: `mock` (the default) or `zkvm`. In `zkvm` mode the node feeds every checkpoint it gathers to the `aztec-epoch-builder` service, whose binary is set with `PROVER_NODE_EPOCH_BUILDER_BIN` (required in this mode), and the node fails to start without it. The default behaves as before.
 
-Prover nodes no longer re-execute each checkpoint's public calls. A checkpoint now counts as executed once its transactions are gathered (`mock`) or once the builder accepted it (`zisk-execute`), so a node no longer spends time and a world-state fork on that re-execution, and `Txs failed processing` failures from it no longer occur.
+Prover nodes no longer re-execute each checkpoint's public calls. A checkpoint now counts as executed once its transactions are gathered (`mock`) or once the builder accepted it (`zkvm`), so a node no longer spends time and a world-state fork on that re-execution, and `Txs failed processing` failures from it no longer occur.
 
-### Prover agents run the zkVM epoch program in ZisK's emulator when `ZISK_EPOCH_ELF` is set
+### Prover agents prove epochs through the executable `EPOCH_PROVE_BIN_PATH` names
 
-Epoch proving now goes through a broker job of type `EPOCH_ZKVM_PROOF`, whose input is the epoch program's input and the digest L1 expects. A prover agent with `ZISK_EPOCH_ELF` set to the ZisK ELF of the epoch program runs it in `ziskemu` and fails the job if the execution fails or the program commits to another digest. It does not prove: it returns a fake proof of 6,752 zero bytes, which only L1's mock verifier accepts. `ZISKEMU` sets the path of the `ziskemu` executable and defaults to `ziskemu` on the `PATH`.
+Epoch proving now goes through a broker job of type `EPOCH_ZKVM_PROOF`, whose input is the epoch program's input and the digest L1 expects. A prover agent with `EPOCH_PROVE_BIN_PATH` set runs `<EPOCH_PROVE_BIN_PATH> prove <input file> <out dir>` in its own process group. The executable writes the proof L1's verifier takes to `<out dir>/proof` and the digest the program committed to `<out dir>/digest`, and prints a `steps=<n>` line. The agent fails the job if the executable fails or the digest differs from the one L1 expects, and aborts a job by sending SIGINT to the process group.
 
-An agent without `ZISK_EPOCH_ELF` rejects every epoch job and says to set it. The job's input is 23 MB for a recorded epoch, so a broker that agents reach over RPC needs a shared proof store (`PROVER_PROOF_STORE`) rather than the inline default, whose URI exceeds the RPC server's default body limit.
+An agent without `EPOCH_PROVE_BIN_PATH` rejects every epoch job and says to set it. The job's input is 23 MB for a recorded epoch, so a broker that agents reach over RPC needs a shared proof store (`PROVER_PROOF_STORE`) rather than the inline default, whose URI exceeds the RPC server's default body limit.
 
 **Migration**: none.
 

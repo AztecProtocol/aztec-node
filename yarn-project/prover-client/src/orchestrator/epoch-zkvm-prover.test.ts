@@ -75,8 +75,8 @@ describe('EpochZkvmProver', () => {
     };
   });
 
-  const makeProver = (mode: 'mock' | 'zisk-execute') =>
-    new EpochZkvmProver({ proverId, ...(mode === 'zisk-execute' ? { facade, inputSource } : {}) });
+  const makeProver = (mode: 'mock' | 'zkvm') =>
+    new EpochZkvmProver({ proverId, ...(mode === 'zkvm' ? { facade, inputSource } : {}) });
 
   it('derives the public inputs L1 checks from the checkpoints', async () => {
     const [first, second] = checkpoints;
@@ -100,7 +100,7 @@ describe('EpochZkvmProver', () => {
 
   it('runs the epoch program on the builder input and returns its digest with the same public inputs', async () => {
     const mock = await makeProver('mock').prove(epoch, checkpoints);
-    const proof = await makeProver('zisk-execute').prove(epoch, checkpoints);
+    const proof = await makeProver('zkvm').prove(epoch, checkpoints);
     expect(proof.digest).toEqual(digest);
     expect(proof.publicInputs).toEqual(mock.publicInputs);
     expect(proof.proof.withoutPublicInputs().length).toBe(64);
@@ -115,26 +115,26 @@ describe('EpochZkvmProver', () => {
   });
 
   it('releases the builder epoch once the proof is done', async () => {
-    await makeProver('zisk-execute').prove(epoch, checkpoints);
+    await makeProver('zkvm').prove(epoch, checkpoints);
     expect(released).toEqual([epoch]);
   });
 
   it('passes on the feeder error of a stale session without running a job', async () => {
     finishError = Object.assign(new Error('Epoch 7 is not open in the builder'), { retryable: true });
-    await expect(makeProver('zisk-execute').prove(epoch, checkpoints)).rejects.toBe(finishError);
+    await expect(makeProver('zkvm').prove(epoch, checkpoints)).rejects.toBe(finishError);
     expect(jobInput).toBeUndefined();
     expect(released).toEqual([]);
   });
 
   it('does not release the builder epoch when the job fails', async () => {
     jobResult = () => Promise.reject(new Error('the program committed another digest'));
-    await expect(makeProver('zisk-execute').prove(epoch, checkpoints)).rejects.toThrow(/another digest/);
+    await expect(makeProver('zkvm').prove(epoch, checkpoints)).rejects.toThrow(/another digest/);
     expect(released).toEqual([]);
   });
 
   it('aborts the job when cancelled, and leaves the builder epoch open', async () => {
     jobResult = () => new Promise(() => {});
-    const prover = makeProver('zisk-execute');
+    const prover = makeProver('zkvm');
     const proving = prover.prove(epoch, checkpoints);
     proving.catch(() => {});
     while (!jobSignal) {
@@ -148,7 +148,7 @@ describe('EpochZkvmProver', () => {
 
   it('keeps the job when cancelled without aborting jobs', async () => {
     jobResult = () => new Promise(() => {});
-    const prover = makeProver('zisk-execute');
+    const prover = makeProver('zkvm');
     const proving = prover.prove(epoch, checkpoints);
     proving.catch(() => {});
     while (!jobSignal) {
@@ -159,7 +159,7 @@ describe('EpochZkvmProver', () => {
   });
 
   it('rejects a proof requested after a cancel', async () => {
-    const prover = makeProver('zisk-execute');
+    const prover = makeProver('zkvm');
     prover.cancel();
     await expect(prover.prove(epoch, checkpoints)).rejects.toBeInstanceOf(TopTreeCancelledError);
   });

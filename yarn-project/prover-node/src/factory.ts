@@ -200,11 +200,11 @@ async function createEpochInputFeeder(
   worldState: Pick<WorldStateSynchronizer, 'getCommitted' | 'syncImmediate'>,
   log: Logger,
 ): Promise<EpochInputFeeder | undefined> {
-  if (config.proverNodeEpochProof !== 'zisk-execute') {
+  if (config.proverNodeEpochProof !== 'zkvm') {
     return undefined;
   }
   if (!config.proverNodeEpochBuilderBin) {
-    throw new Error("PROVER_NODE_EPOCH_BUILDER_BIN must be set when PROVER_NODE_EPOCH_PROOF is 'zisk-execute'");
+    throw new Error("PROVER_NODE_EPOCH_BUILDER_BIN must be set when PROVER_NODE_EPOCH_PROOF is 'zkvm'");
   }
   const feeder = new EpochInputFeeder(
     { binary: config.proverNodeEpochBuilderBin, proverId },

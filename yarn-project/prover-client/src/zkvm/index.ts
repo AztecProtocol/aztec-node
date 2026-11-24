@@ -1,2 +1,2 @@
 export * from './config.js';
-export * from './zisk_execute_prover.js';
+export * from './epoch_prove_bin_prover.js';

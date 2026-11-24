@@ -177,7 +177,7 @@ export class ProverNode implements L2BlockStreamEventHandler, ProverNodeApi, Tra
     return this.prover.getProverId();
   }
 
-  /** The epoch input feeder, when the node runs with `proverNodeEpochProof` set to `zisk-execute`. */
+  /** The epoch input feeder, when the node runs with `proverNodeEpochProof` set to `zkvm`. */
   public getEpochInputFeeder(): EpochInputFeeder | undefined {
     return this.epochInputFeeder;
   }

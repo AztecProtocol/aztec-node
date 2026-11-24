@@ -45,8 +45,8 @@ export type EpochZkvmProof = {
   digest?: Buffer32;
 };
 
-/** How the epoch proof is made: `mock` returns a zero proof, `zisk-execute` runs the epoch program in ZisK's emulator. */
-export type EpochProofMode = 'mock' | 'zisk-execute';
+/** How the epoch proof is made: `mock` returns a zero proof, `zkvm` has an agent prove the epoch's input with the epoch prover. */
+export type EpochProofMode = 'mock' | 'zkvm';
 
 /** What `EpochZkvmProver` needs from the epoch input feeder of the prover node. */
 export interface EpochInputSource {
@@ -86,9 +86,9 @@ export function computeEpochProofPublicInputs(
 }
 
 /**
- * The single place the epoch proof comes from. In `zisk-execute` mode it takes the epoch's input from the builder
- * and has an agent run the epoch program on it in ZisK's emulator, which returns a fake proof together with the digest
- * the program committed. In `mock` mode it returns a zero proof without running anything.
+ * The single place the epoch proof comes from. In `zkvm` mode it takes the epoch's input from the builder
+ * and has an agent prove it with the epoch prover, which returns the proof together with the digest the program
+ * committed. In `mock` mode it returns a zero proof without running anything.
  */
 export class EpochZkvmProver {
   private readonly log: Logger;
@@ -105,7 +105,7 @@ export class EpochZkvmProver {
   }
 
   public get mode(): EpochProofMode {
-    return this.deps.inputSource ? 'zisk-execute' : 'mock';
+    return this.deps.inputSource ? 'zkvm' : 'mock';
   }
 
   /** Proves the epoch made of the given contiguous checkpoints. */
@@ -123,7 +123,7 @@ export class EpochZkvmProver {
       return { publicInputs, proof: Proof.empty() };
     }
     if (!facade) {
-      throw new Error('The epoch prover in zisk-execute mode needs the broker facade');
+      throw new Error('The epoch prover in zkvm mode needs the broker facade');
     }
 
     const timer = new Timer();
