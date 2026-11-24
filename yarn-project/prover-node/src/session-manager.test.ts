@@ -334,8 +334,8 @@ describe('SessionManager', () => {
   });
 
   it('skips opening a full session while a checkpoint prover in the set has failed', async () => {
-    // A checkpoint prover fault (a sub-tree fault or a prune-induced fork fault) marks the checkpoint prover failed.
-    // A session over it can never produce its block proofs, so openFullSessionIfReady skips it — on both
+    // A checkpoint prover fault (an execution fault or a prune-induced fork fault) marks the checkpoint prover failed.
+    // A session over it can never complete its execution, so openFullSessionIfReady skips it — on both
     // the tick and checkpoint triggers, cheaply and with no bookkeeping. It stays skipped until a
     // prune/re-add replaces the failed checkpoint (see the recovery tests below) or the epoch expires.
     mockNextUnprovenSlot(0, 6);
@@ -1561,7 +1561,7 @@ function proverForCheckpoint(number: number, slot: number, failed = false): Chec
   } as unknown as CheckpointProver;
 }
 
-/** A checkpoint prover whose block proofs have failed (a sub-tree/fork fault). Same content id as the healthy one. */
+/** A checkpoint prover whose execution has failed (an execution/fork fault). Same content id as the healthy one. */
 function failedProverForCheckpoint(number: number, slot: number): CheckpointProver {
   return proverForCheckpoint(number, slot, true);
 }

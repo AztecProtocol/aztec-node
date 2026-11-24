@@ -27,7 +27,7 @@ export type CheckpointProverFactory = (args: CheckpointProverArgs, deps: Checkpo
  *  - its epoch's proof-submission window has closed (`reapExpired`), so the proof could no
  *    longer be accepted on L1 even if produced.
  *
- * A prover's sub-tree work forks world-state per block and does not survive a prune of a base
+ * A prover's execution forks world-state per block and does not survive a prune of a base
  * block, so there is nothing to preserve across a reorg: a pruned prover is cancelled and
  * dropped, and a re-add (even of identical content) constructs a fresh prover.
  */
@@ -117,7 +117,7 @@ export class CheckpointStore {
 
   /**
    * Installs test-only hooks applied to every prover constructed from now on. Used by the e2e harness to
-   * force a checkpoint sub-tree failure without monkey-patching the prover factory.
+   * force a checkpoint execution failure without monkey-patching the prover factory.
    */
   public setTestHooks(hooks: CheckpointProverTestHooks): void {
     this.testHooks = hooks;
@@ -131,7 +131,7 @@ export class CheckpointStore {
    * re-checkpointed past the divergence: the prune event reports the highest surviving block, which by construction
    * survives on the source, whereas the source's current checkpointed tip can sit above the prune target.
    *
-   * The prover's in-flight sub-tree work forks world-state per block and faults once its base block is pruned, so it
+   * The prover's in-flight execution forks world-state per block and faults once its base block is pruned, so it
    * cannot be reused; it is cancelled (aborting the fork reads) and dropped. A subsequent re-add constructs a fresh
    * prover. Returns the removed provers.
    */

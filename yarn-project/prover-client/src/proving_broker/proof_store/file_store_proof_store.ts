@@ -51,7 +51,7 @@ export class FileStoreProofStore implements ProofStore {
       const buffer = await this.fileStore.read(uri);
       const type = this.extractTypeFromUri(uri);
       const inputs = getProvingJobInputClassFor(type).fromBuffer(buffer);
-      return { inputs, type } as ProvingJobInputs;
+      return { inputs, type } as unknown as ProvingJobInputs;
     } catch (err) {
       throw new Error(`Error getting proof input at ${uri}: ${err}`);
     }
@@ -70,8 +70,8 @@ export class FileStoreProofStore implements ProofStore {
     const url = new URL(uri);
     const pathParts = url.pathname.split('/').filter(Boolean);
     const typeString = pathParts.at(-2);
-    const type = typeString ? ProvingRequestType[typeString as keyof typeof ProvingRequestType] : undefined;
-    if (type === undefined) {
+    const type = typeString ? (ProvingRequestType as Record<string, string | number>)[typeString] : undefined;
+    if (typeof type !== 'number') {
       throw new Error(`Unrecognized proof type ${typeString} in URI ${uri}`);
     }
     return type;

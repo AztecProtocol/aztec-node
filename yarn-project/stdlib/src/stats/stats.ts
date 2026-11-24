@@ -100,29 +100,8 @@ export type ClientCircuitName =
   | 'hiding-kernel-to-public'
   | 'app-circuit';
 
-export type ServerCircuitName =
-  | 'inbox-parity-4'
-  | 'inbox-parity-16'
-  | 'inbox-parity-64'
-  | 'inbox-parity-256'
-  | 'inbox-parity-1024'
-  | 'chonk-verifier-public'
-  | 'rollup-tx-base-private'
-  | 'rollup-tx-base-public'
-  | 'rollup-tx-merge'
-  | 'rollup-block-root'
-  | 'rollup-block-root-single-tx'
-  | 'rollup-block-root-no-txs'
-  | 'rollup-block-merge'
-  | 'rollup-checkpoint-root'
-  | 'rollup-checkpoint-root-single-block'
-  | 'rollup-checkpoint-padding'
-  | 'rollup-checkpoint-merge'
-  | 'rollup-root'
-  | 'avm-circuit';
-
 // Circuit names should match the corresponding names in noir-protocol-circuits.
-export type CircuitName = ClientCircuitName | ServerCircuitName;
+export type CircuitName = ClientCircuitName;
 
 /** Stats for circuit simulation. */
 export type CircuitSimulationStats = {

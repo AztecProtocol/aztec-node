@@ -5,11 +5,9 @@ import { ProtocolCircuitVks } from '@aztec-labs/noir-protocol-circuits-types/ser
 import {
   type ClientProtocolArtifact,
   type ProtocolArtifact,
-  type ServerProtocolArtifact,
   mapProtocolArtifactNameToCircuitName,
 } from '@aztec-labs/noir-protocol-circuits-types/types';
 import type { ClientProtocolCircuitVerifier, IVCProofVerificationResult } from '@aztec-labs/stdlib/interfaces/server';
-import type { Proof } from '@aztec-labs/stdlib/proofs';
 import type { CircuitVerificationStats } from '@aztec-labs/stdlib/stats';
 import { Tx } from '@aztec-labs/stdlib/tx';
 import type { VerificationKeyData } from '@aztec-labs/stdlib/vks';
@@ -17,7 +15,6 @@ import { promises as fs } from 'fs';
 
 import { type BBJsApi, BBJsFactory } from '../bb/bb_js_backend.js';
 import type { BBConfig } from '../config.js';
-import { getUltraHonkFlavorForCircuit } from '../honk.js';
 
 /** Thrown when no live bb process could check a proof, so the proof was neither accepted nor rejected. */
 export class ProofVerifierUnavailableError extends Error {
@@ -72,37 +69,6 @@ export class BBCircuitVerifier implements ClientProtocolCircuitVerifier {
       throw new Error(`Could not find VK for artifact ${circuit}`);
     }
     return vk;
-  }
-
-  /** Verify an UltraHonk proof via bb.js API (no temp files). */
-  public async verifyProofForCircuit(circuit: ServerProtocolArtifact, proof: Proof) {
-    const verificationKey = this.getVerificationKeyData(circuit);
-    const flavor = getUltraHonkFlavorForCircuit(circuit);
-
-    this.logger.debug(`${circuit} Verifying with key: ${verificationKey.keyAsFields.hash.toString()}`);
-
-    // Split proof buffer into public input fields and proof fields (32-byte each)
-    const publicInputFields = splitBufferToFieldArrays(proof.buffer.subarray(0, proof.numPublicInputs * 32));
-    const proofFields = splitBufferToFieldArrays(proof.buffer.subarray(proof.numPublicInputs * 32));
-
-    await using instance = await this.bbJsFactory.getInstance();
-    const { verified, durationMs } = await instance.verifyProof(
-      proofFields,
-      verificationKey.keyAsBytes,
-      publicInputFields,
-      flavor,
-    );
-
-    if (!verified) {
-      throw new Error(`Failed to verify ${circuit} proof!`);
-    }
-
-    this.logger.debug(`${circuit} verification successful`, {
-      circuitName: mapProtocolArtifactNameToCircuitName(circuit),
-      duration: durationMs,
-      eventName: 'circuit-verification',
-      proofType: 'ultra-honk',
-    } satisfies CircuitVerificationStats);
   }
 
   /**
@@ -194,13 +160,4 @@ export class BBCircuitVerifier implements ClientProtocolCircuitVerifier {
       }
     }
   }
-}
-
-/** Split a buffer into 32-byte Uint8Array field elements. */
-function splitBufferToFieldArrays(buffer: Buffer): Uint8Array[] {
-  const fields: Uint8Array[] = [];
-  for (let i = 0; i < buffer.length; i += 32) {
-    fields.push(new Uint8Array(buffer.subarray(i, i + 32)));
-  }
-  return fields;
 }

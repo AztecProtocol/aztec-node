@@ -8,7 +8,7 @@ import { SerialQueue } from '@aztec-labs/foundation/queue';
 import type { DateProvider } from '@aztec-labs/foundation/timer';
 import type { L2BlockSource } from '@aztec-labs/stdlib/block';
 import type { Proof } from '@aztec-labs/stdlib/proofs';
-import type { CheckpointHeader, RootRollupPublicInputs } from '@aztec-labs/stdlib/rollup';
+import type { CheckpointHeader, EpochProofPublicInputs } from '@aztec-labs/stdlib/rollup';
 
 import type { ProverNodeJobMetrics } from './metrics.js';
 import type { ProverNodePublisher } from './prover-node-publisher.js';
@@ -43,7 +43,7 @@ export type PublishCandidate = {
   /** Everything `ProverNodePublisher.submitEpochProof` needs. */
   fromCheckpoint: CheckpointNumber;
   toCheckpoint: CheckpointNumber;
-  publicInputs: RootRollupPublicInputs;
+  publicInputs: EpochProofPublicInputs;
   proof: Proof;
   blobOpening: EpochBlobOpening;
   attestations: ViemCommitteeAttestations;

@@ -65,8 +65,7 @@ export async function startNode(
       );
     }
     if (nodeConfig.proverBrokerUrl) {
-      // at 1TPS we'd enqueue ~1k chonk verifier proofs and ~1k AVM proofs immediately
-      // set a lower connection limit such that we don't overload the server
+      // set a lower connection limit such that a burst of proving jobs doesn't overload the server
       // Retry indefinitely until the epoch proving times out and the chain reorgs
       const fetch = makeTracedFetch(proverBrokerBackoff, false, makeUndiciFetch(new Agent({ connections: 100 })));
       broker = createProvingJobBrokerClient(nodeConfig.proverBrokerUrl, getVersions(nodeConfig), fetch);

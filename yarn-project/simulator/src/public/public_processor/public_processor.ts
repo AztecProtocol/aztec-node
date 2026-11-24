@@ -10,14 +10,7 @@ import {
   computeFeePayerBalanceLeafSlot,
   computeFeePayerBalanceStorageSlot,
 } from '@aztec-labs/protocol-contracts/fee-juice';
-import {
-  AvmCircuitInputs,
-  AvmCircuitPublicInputs,
-  AvmExecutionHints,
-  type AvmProvingRequest,
-  PublicDataWrite,
-  PublicSimulatorConfig,
-} from '@aztec-labs/stdlib/avm';
+import { PublicDataWrite, PublicSimulatorConfig } from '@aztec-labs/stdlib/avm';
 import type { AztecAddress } from '@aztec-labs/stdlib/aztec-address';
 import type { ContractDataSource } from '@aztec-labs/stdlib/contract';
 import { computeTransactionFee } from '@aztec-labs/stdlib/fees';
@@ -29,7 +22,6 @@ import type {
   SequencerConfig,
 } from '@aztec-labs/stdlib/interfaces/server';
 import { type DebugLog, type DebugLogStore, NullDebugLogStore } from '@aztec-labs/stdlib/logs';
-import { ProvingRequestType } from '@aztec-labs/stdlib/proofs';
 import { MerkleTreeId } from '@aztec-labs/stdlib/trees';
 import {
   type FailedTx,
@@ -622,7 +614,7 @@ export class PublicProcessor implements Traceable {
 
     const result = await this.publicTxSimulator.simulate(tx);
     // TODO: use the callStackMetadata here to extract more data about public execution
-    const { hints, publicInputs, publicTxEffect, gasUsed, revertCode /*callStackMetadata*/ } = result;
+    const { publicTxEffect, gasUsed, revertCode /*callStackMetadata*/ } = result;
 
     const contractClassLogs = revertCode.isOK()
       ? tx.getContractClassLogs()
@@ -641,14 +633,9 @@ export class PublicProcessor implements Traceable {
     const appLogicReturnValues: NestedProcessReturnValues[] = result.getAppLogicReturnValues();
     // Extract the revert reason from the call stack metadata.
     const revertReason = result.findRevertReason();
-    // Create proving request if we have hints and public inputs.
-    const avmProvingRequest =
-      hints && publicInputs ? PublicProcessor.generateProvingRequest(publicInputs, hints) : undefined;
-
     const processedTx = makeProcessedTxFromTxWithPublicCalls(
       tx,
       this.globalVariables,
-      avmProvingRequest,
       publicTxEffect,
       gasUsed,
       revertCode,
@@ -656,18 +643,5 @@ export class PublicProcessor implements Traceable {
     );
 
     return [processedTx, appLogicReturnValues, result.logs ?? []];
-  }
-
-  /**
-   * Generate the proving request for the AVM circuit.
-   */
-  private static generateProvingRequest(
-    publicInputs: AvmCircuitPublicInputs,
-    hints: AvmExecutionHints = AvmExecutionHints.empty(),
-  ): AvmProvingRequest {
-    return {
-      type: ProvingRequestType.PUBLIC_VM,
-      inputs: new AvmCircuitInputs(hints, publicInputs),
-    };
   }
 }

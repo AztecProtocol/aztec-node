@@ -19,7 +19,7 @@ import * as crypto from 'node:crypto';
 import type { ProverNodeJobMetrics } from '../metrics.js';
 import type { ProofPublishingService } from '../proof-publishing-service.js';
 import { CheckpointProver } from './checkpoint-prover.js';
-import { type RootRollupProof, TopTreeJob, type TopTreeJobHooks, type TopTreeProof } from './top-tree-job.js';
+import { type EpochProof, TopTreeJob, type TopTreeJobHooks, type TopTreeProof } from './top-tree-job.js';
 
 export type { EpochProvingJobState };
 
@@ -53,7 +53,7 @@ export function specKey(spec: SessionSpec): string {
 export type EpochSessionHooks = {
   beforeTopTreeProve?: () => Promise<void> | void;
   afterTopTreeProve?: () => Promise<void> | void;
-  topTreeProveOverride?: (defaultProve: () => Promise<RootRollupProof>) => Promise<RootRollupProof>;
+  topTreeProveOverride?: (defaultProve: () => Promise<EpochProof>) => Promise<EpochProof>;
 };
 
 export type EpochSessionOptions = {
@@ -232,7 +232,7 @@ export class EpochSession implements Traceable {
         ...this.spec,
       });
       // Distinguish the two ways an attempt can fault:
-      //  - a checkpoint prover in the set has failed OR was cancelled (a sub-tree fault, a prune-induced
+      //  - a checkpoint prover in the set has failed OR was cancelled (an execution fault, a prune-induced
       //    fork fault, or a control-plane cancel that reached this catch before the reconcile marked the
       //    session 'cancelled'): end in the non-declaring terminal 'stopped'. This is not the session's own
       //    failure and may be a prune, so the reconciler does not upload it; a re-add installs a fresh prover.
@@ -464,8 +464,8 @@ export class EpochSession implements Traceable {
   private toTopTreeHooks(): TopTreeJobHooks {
     const hooks = this.deps.hooks;
     return {
-      // `beforeProve` fires once the sub-tree (checkpoint block) proofs are ready and the root prove is
-      // about to start — the boundary between `awaiting-checkpoints` and proving the top tree. Don't
+      // `beforeProve` fires once every checkpoint is executed and the epoch prove is
+      // about to start — the boundary between `awaiting-checkpoints` and `awaiting-root`. Don't
       // clobber a terminal state set concurrently by cancel().
       beforeProve: async () => {
         if (!this.isTerminal()) {

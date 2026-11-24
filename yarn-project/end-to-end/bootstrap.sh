@@ -5,7 +5,6 @@ source $root/yarn-project/scripts/echo_test_cmd.sh
 
 hash=$(../bootstrap.sh hash)
 bench_fixtures_dir=chonk-pinned-flows
-ultrahonk_bench_dir=ultrahonk-bench-inputs
 
 # Per-test cache keys from yarn-project's dependency framework (../bootstrap.sh
 # compute_dep_hashes, run as part of the yarn-project build). load_dep_hashes loads
@@ -251,13 +250,6 @@ function build_bench_capture {
 # Chonk benchmark inputs are pinned and downloaded via labs-aztec-toolchain.
 function build_bench {
   rm -rf bench-out && mkdir -p bench-out
-
-  rm -rf "$ultrahonk_bench_dir" && mkdir -p "$ultrahonk_bench_dir"
-  if ! cache_download "bb-ultrahonk-bench-inputs-$hash.tar.gz"; then
-    export BASE_PARITY_BENCH_DIR="$(pwd)/$ultrahonk_bench_dir"
-    yarn workspace @aztec-labs/ivc-integration test src/base_parity_inputs.test.ts
-    cache_upload "bb-ultrahonk-bench-inputs-$hash.tar.gz" "$ultrahonk_bench_dir"
-  fi
 }
 
 function bench {

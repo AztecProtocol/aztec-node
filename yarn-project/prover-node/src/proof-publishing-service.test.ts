@@ -5,7 +5,7 @@ import { promiseWithResolvers } from '@aztec-labs/foundation/promise';
 import { DateProvider } from '@aztec-labs/foundation/timer';
 import { CommitteeAttestationsAndSigners, type L2BlockSource } from '@aztec-labs/stdlib/block';
 import { Proof } from '@aztec-labs/stdlib/proofs';
-import { RootRollupPublicInputs } from '@aztec-labs/stdlib/rollup';
+import { makeEpochProofPublicInputs } from '@aztec-labs/stdlib/testing';
 import { jest } from '@jest/globals';
 import { type MockProxy, mock } from 'jest-mock-extended';
 
@@ -96,7 +96,7 @@ describe('ProofPublishingService', () => {
       deadline: overrides.deadline,
       fromCheckpoint: overrides.fromCheckpoint ?? CheckpointNumber(1),
       toCheckpoint: overrides.toCheckpoint ?? CheckpointNumber(1),
-      publicInputs: overrides.publicInputs ?? RootRollupPublicInputs.random(),
+      publicInputs: overrides.publicInputs ?? makeEpochProofPublicInputs(),
       proof: overrides.proof ?? Proof.empty(),
       blobOpening: overrides.blobOpening ?? { d: BLS12Point.random(), e: BLS12Point.random() },
       attestations: overrides.attestations ?? CommitteeAttestationsAndSigners.packAttestations([]),

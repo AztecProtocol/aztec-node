@@ -1,7 +1,6 @@
 import { Fr } from '@aztec-labs/foundation/curves/bn254';
 
 import type { PublicTxEffect } from '../avm/avm.js';
-import type { AvmProvingRequest } from '../avm/avm_proving_request.js';
 import type { PublicDataWrite } from '../avm/public_data_write.js';
 import { RevertCode } from '../avm/revert_code.js';
 import { SimulationError } from '../errors/simulation_error.js';
@@ -38,10 +37,6 @@ export type ProcessedTx = {
    * Proof for the private execution.
    */
   chonkProof: ChonkProof;
-  /**
-   * The request for AVM proving.
-   */
-  avmProvingRequest: AvmProvingRequest | undefined;
   /**
    * `GlobalVariables` injected by the sequencer. It's the same for all the txs in a block.
    */
@@ -120,7 +115,6 @@ export function makeProcessedTxFromPrivateOnlyTx(
     hash: txEffect.txHash,
     data: tx.data,
     chonkProof: tx.chonkProof,
-    avmProvingRequest: undefined,
     globalVariables,
     txEffect,
     gasUsed,
@@ -132,7 +126,6 @@ export function makeProcessedTxFromPrivateOnlyTx(
 export function makeProcessedTxFromTxWithPublicCalls(
   tx: Tx,
   globalVariables: GlobalVariables,
-  avmProvingRequest: AvmProvingRequest | undefined,
   publicTxEffect: PublicTxEffect,
   gasUsed: GasUsed,
   revertCode: RevertCode,
@@ -180,7 +173,6 @@ export function makeProcessedTxFromTxWithPublicCalls(
     hash: txEffect.txHash,
     data: tx.data,
     chonkProof: tx.chonkProof,
-    avmProvingRequest,
     globalVariables,
     txEffect,
     gasUsed,

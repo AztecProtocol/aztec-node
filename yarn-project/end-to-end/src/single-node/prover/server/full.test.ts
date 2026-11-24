@@ -324,10 +324,7 @@ describe('single-node/prover/full', () => {
       }),
     );
 
-    // Regenerates the private-kernel Prover.toml sample inputs plus the transaction-base rollup
-    // samples, which all need real client-proved transactions. The block-root, block-merge,
-    // checkpoint, tx-merge, and root rollup Prover.tomls are regenerated instead by the prover-client
-    // suite `regenerate_rollup_sample_inputs.test.ts`, so they are intentionally not written here.
+    // Regenerates the private-kernel Prover.toml sample inputs, which need real client-proved transactions.
     (
       [
         'private-kernel-init',
@@ -343,8 +340,6 @@ describe('single-node/prover/full', () => {
         // 'private-kernel-reset' (the inner reset) is maintained by hand and not regenerated here; see the note above.
         'private-kernel-reset-tail',
         'private-kernel-reset-tail-to-public',
-        'rollup-tx-base-private',
-        'rollup-tx-base-public',
       ] satisfies CircuitName[]
     ).forEach(circuitName => {
       const data = getTestData(circuitName);

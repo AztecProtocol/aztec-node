@@ -388,7 +388,7 @@ export class SessionManager {
     const [fromSlot, toSlot] = getSlotRangeForEpoch(epoch, l1Constants);
     const canonical = this.deps.checkpointStore.listInSlotRange(fromSlot, toSlot);
     if (this.hasFailedProver(canonical)) {
-      // A checkpoint prover in the set has failed (a sub-tree fault or a prune-induced fork fault), so a
+      // A checkpoint prover in the set has failed (an execution fault or a prune-induced fork fault), so a
       // session over it would fail immediately. Don't re-create it every tick — it recovers when a
       // prune/re-add replaces the failed prover with a fresh one, or fails for good at expiry.
       this.log.debug(`Skipping full-session open for epoch ${epoch}: a checkpoint prover has failed`, { epoch });
@@ -527,7 +527,7 @@ export class SessionManager {
 
   /**
    * Builds the EpochProvingJobData snapshot for a post-mortem failure upload from a set of
-   * checkpoint provers. Includes every checkpoint regardless of whether sub-tree proving
+   * checkpoint provers. Includes every checkpoint regardless of whether its execution
    * completed — partial state is still useful for post-mortem analysis.
    */
   public static async buildProvingData(checkpoints: readonly CheckpointProver[]): Promise<EpochProvingJobData> {
@@ -647,7 +647,7 @@ export class SessionManager {
 
   /**
    * True if any prover in the set has failed. The epoch cannot be proven over a failed prover (it can
-   * never produce its block proofs), so a session must not be built or rebuilt over it until a prune/re-add
+   * never complete its execution), so a session must not be built or rebuilt over it until a prune/re-add
    * has replaced it with a fresh prover.
    */
   private hasFailedProver(checkpoints: readonly CheckpointProver[]): boolean {

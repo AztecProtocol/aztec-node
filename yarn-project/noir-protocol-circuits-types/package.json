@@ -3,7 +3,6 @@
   "version": "0.1.0",
   "type": "module",
   "exports": {
-    "./server": "./dest/entrypoint/server/artifacts.js",
     "./server/vks": "./dest/entrypoint/server/vks.js",
     "./client": "./dest/entrypoint/client/common.js",
     "./client/bundle": "./dest/entrypoint/client/bundle.js",

@@ -520,22 +520,19 @@ export function mapPublicCallRequestArrayLengthsToNoir(
   };
 }
 
-export function mapVerificationKeyToNoir<N extends number>(
-  key: VerificationKeyAsFields,
-  length: N,
-): VerificationKeyNoir<N> {
+export function mapVerificationKeyToNoir(key: VerificationKeyAsFields, length: number): VerificationKeyNoir {
   if (key.key.length !== length) {
     throw new Error(`Expected ${length} fields, got ${key.key.length}`);
   }
   return {
-    key: key.key.map(mapFieldToNoir) as FixedLengthArray<NoirField, N>,
+    key: key.key.map(mapFieldToNoir) as VerificationKeyNoir['key'],
     hash: mapFieldToNoir(key.hash),
   };
 }
 
-export function mapVkDataToNoir<N extends number>(vkData: VkData, length: N): VkDataNoir<N> {
+export function mapVkDataToNoir(vkData: VkData, length: number): VkDataNoir {
   return {
-    vk: mapVerificationKeyToNoir<N>(vkData.vk.keyAsFields, length),
+    vk: mapVerificationKeyToNoir(vkData.vk.keyAsFields, length),
     leaf_index: mapFieldToNoir(new Fr(vkData.leafIndex)),
     sibling_path: mapTuple(vkData.siblingPath, mapFieldToNoir),
   };

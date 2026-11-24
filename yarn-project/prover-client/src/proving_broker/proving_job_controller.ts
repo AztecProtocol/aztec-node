@@ -127,71 +127,9 @@ export class ProvingJobController {
   };
 
   private async generateProof(): Promise<ProvingJobResultsMap[ProvingRequestType]> {
-    const { type, inputs } = this.inputs;
-    const signal = this.abortController.signal;
+    const { type } = this.inputs;
     switch (type) {
-      case ProvingRequestType.PUBLIC_VM: {
-        throw new Error('No AVM proof is made: a PUBLIC_VM job cannot be proven');
-      }
-
-      case ProvingRequestType.PUBLIC_CHONK_VERIFIER: {
-        return await this.circuitProver.getPublicChonkVerifierProof(inputs, signal, this.epochNumber);
-      }
-
-      case ProvingRequestType.PRIVATE_TX_BASE_ROLLUP: {
-        return await this.circuitProver.getPrivateTxBaseRollupProof(inputs, signal, this.epochNumber);
-      }
-
-      case ProvingRequestType.PUBLIC_TX_BASE_ROLLUP: {
-        return await this.circuitProver.getPublicTxBaseRollupProof(inputs, signal, this.epochNumber);
-      }
-
-      case ProvingRequestType.TX_MERGE_ROLLUP: {
-        return await this.circuitProver.getTxMergeRollupProof(inputs, signal, this.epochNumber);
-      }
-
-      case ProvingRequestType.BLOCK_ROOT_NO_TXS_ROLLUP: {
-        return await this.circuitProver.getBlockRootNoTxsRollupProof(inputs, signal, this.epochNumber);
-      }
-
-      case ProvingRequestType.BLOCK_ROOT_ROLLUP: {
-        return await this.circuitProver.getBlockRootRollupProof(inputs, signal, this.epochNumber);
-      }
-
-      case ProvingRequestType.BLOCK_ROOT_SINGLE_TX_ROLLUP: {
-        return await this.circuitProver.getBlockRootSingleTxRollupProof(inputs, signal, this.epochNumber);
-      }
-
-      case ProvingRequestType.BLOCK_MERGE_ROLLUP: {
-        return await this.circuitProver.getBlockMergeRollupProof(inputs, signal, this.epochNumber);
-      }
-
-      case ProvingRequestType.CHECKPOINT_ROOT_ROLLUP: {
-        return await this.circuitProver.getCheckpointRootRollupProof(inputs, signal, this.epochNumber);
-      }
-
-      case ProvingRequestType.CHECKPOINT_ROOT_SINGLE_BLOCK_ROLLUP: {
-        return await this.circuitProver.getCheckpointRootSingleBlockRollupProof(inputs, signal, this.epochNumber);
-      }
-
-      case ProvingRequestType.CHECKPOINT_PADDING_ROLLUP: {
-        return await this.circuitProver.getCheckpointPaddingRollupProof(inputs, signal, this.epochNumber);
-      }
-
-      case ProvingRequestType.CHECKPOINT_MERGE_ROLLUP: {
-        return await this.circuitProver.getCheckpointMergeRollupProof(inputs, signal, this.epochNumber);
-      }
-
-      case ProvingRequestType.ROOT_ROLLUP: {
-        return await this.circuitProver.getRootRollupProof(inputs, signal, this.epochNumber);
-      }
-
-      case ProvingRequestType.INBOX_PARITY: {
-        return await this.circuitProver.getInboxParityProof(inputs, signal, this.epochNumber);
-      }
-
       default: {
-        const _exhaustive: never = type;
         return Promise.reject(new Error(`Invalid proof request type: ${type}`));
       }
     }

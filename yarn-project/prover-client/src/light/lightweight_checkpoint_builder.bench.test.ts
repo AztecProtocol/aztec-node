@@ -99,9 +99,6 @@ describe('LightweightCheckpointBuilder benchmarks', () => {
     const feePayerSlot = await computeFeePayerBalanceLeafSlot(feePayer);
     const feePaymentPublicDataWrite = new PublicDataWrite(feePayerSlot, feePayerBalance);
     tx.txEffect.publicDataWrites[0] = feePaymentPublicDataWrite;
-    if (tx.avmProvingRequest) {
-      tx.avmProvingRequest.inputs.publicInputs.accumulatedData.publicDataWrites[0] = feePaymentPublicDataWrite;
-    }
 
     return tx;
   };

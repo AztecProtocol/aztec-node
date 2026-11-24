@@ -54,29 +54,11 @@ function toSettledRecord(result: ProvingJobSettledResult): SettledRecord {
  * It takes a backend that is responsible for storing and retrieving proof requests and results.
  */
 export class ProvingBroker implements ProvingJobProducer, ProvingJobConsumer, ProvingJobBrokerDebug, Traceable {
-  private queues: ProvingQueues = {
-    [ProvingRequestType.PUBLIC_VM]: new PriorityMemoryQueue<EnqueuedProvingJob>(provingJobComparator),
-    [ProvingRequestType.PUBLIC_CHONK_VERIFIER]: new PriorityMemoryQueue<EnqueuedProvingJob>(provingJobComparator),
+  private queues: ProvingQueues = {};
 
-    [ProvingRequestType.PRIVATE_TX_BASE_ROLLUP]: new PriorityMemoryQueue<EnqueuedProvingJob>(provingJobComparator),
-    [ProvingRequestType.PUBLIC_TX_BASE_ROLLUP]: new PriorityMemoryQueue<EnqueuedProvingJob>(provingJobComparator),
-    [ProvingRequestType.TX_MERGE_ROLLUP]: new PriorityMemoryQueue<EnqueuedProvingJob>(provingJobComparator),
-    [ProvingRequestType.ROOT_ROLLUP]: new PriorityMemoryQueue<EnqueuedProvingJob>(provingJobComparator),
-
-    [ProvingRequestType.BLOCK_MERGE_ROLLUP]: new PriorityMemoryQueue<EnqueuedProvingJob>(provingJobComparator),
-    [ProvingRequestType.BLOCK_ROOT_NO_TXS_ROLLUP]: new PriorityMemoryQueue<EnqueuedProvingJob>(provingJobComparator),
-    [ProvingRequestType.BLOCK_ROOT_ROLLUP]: new PriorityMemoryQueue<EnqueuedProvingJob>(provingJobComparator),
-    [ProvingRequestType.BLOCK_ROOT_SINGLE_TX_ROLLUP]: new PriorityMemoryQueue<EnqueuedProvingJob>(provingJobComparator),
-
-    [ProvingRequestType.CHECKPOINT_ROOT_ROLLUP]: new PriorityMemoryQueue<EnqueuedProvingJob>(provingJobComparator),
-    [ProvingRequestType.CHECKPOINT_ROOT_SINGLE_BLOCK_ROLLUP]: new PriorityMemoryQueue<EnqueuedProvingJob>(
-      provingJobComparator,
-    ),
-    [ProvingRequestType.CHECKPOINT_MERGE_ROLLUP]: new PriorityMemoryQueue<EnqueuedProvingJob>(provingJobComparator),
-    [ProvingRequestType.CHECKPOINT_PADDING_ROLLUP]: new PriorityMemoryQueue<EnqueuedProvingJob>(provingJobComparator),
-
-    [ProvingRequestType.INBOX_PARITY]: new PriorityMemoryQueue<EnqueuedProvingJob>(provingJobComparator),
-  };
+  private getQueue(type: ProvingRequestType): PriorityMemoryQueue<EnqueuedProvingJob> {
+    return (this.queues[type] ??= new PriorityMemoryQueue<EnqueuedProvingJob>(provingJobComparator));
+  }
 
   // Scheduling metadata for every known job (id, type, epochNumber). The large `inputsUri` is NOT held
   // here — it lives in the database and is read on demand when a job is dispatched to an agent.
@@ -164,7 +146,7 @@ export class ProvingBroker implements ProvingJobProducer, ProvingJobConsumer, Pr
   }
 
   private measureQueueDepth: MonitorCallback = (type: ProvingRequestType) => {
-    return this.queues[type].length();
+    return this.getQueue(type).length();
   };
 
   private countActiveJobs: MonitorCallback = (type: ProvingRequestType) => {
@@ -453,7 +435,9 @@ export class ProvingBroker implements ProvingJobProducer, ProvingJobConsumer, Pr
     const allowedProofs: ProvingRequestType[] =
       Array.isArray(filter.allowList) && filter.allowList.length > 0
         ? [...filter.allowList]
-        : Object.values(ProvingRequestType).filter((x): x is ProvingRequestType => typeof x === 'number');
+        : (Object.values(ProvingRequestType) as (string | ProvingRequestType)[]).filter(
+            (x): x is ProvingRequestType => typeof x === 'number',
+          );
     allowedProofs.sort(proofTypeComparator);
 
     // Select the oldest-epoch job across the allowed queues, tie-breaking by proof-type priority: an epoch's
@@ -469,7 +453,7 @@ export class ProvingBroker implements ProvingJobProducer, ProvingJobConsumer, Pr
         | { proofType: ProvingRequestType; enqueuedJob: EnqueuedProvingJob; meta: ProvingJobMetadata }
         | undefined;
       for (const proofType of allowedProofs) {
-        const queue = this.queues[proofType];
+        const queue = this.getQueue(proofType);
         let enqueuedJob: EnqueuedProvingJob | undefined;
         let candidate: { enqueuedJob: EnqueuedProvingJob; meta: ProvingJobMetadata } | undefined;
         // exhaust the queue and make sure we're not sending a job that's already in progress
@@ -488,7 +472,7 @@ export class ProvingBroker implements ProvingJobProducer, ProvingJobConsumer, Pr
         }
         if (selected === undefined || candidate.enqueuedJob.epochNumber < selected.enqueuedJob.epochNumber) {
           if (selected) {
-            this.queues[selected.proofType].put(selected.enqueuedJob);
+            this.getQueue(selected.proofType).put(selected.enqueuedJob);
           }
           selected = { proofType, ...candidate };
         } else {
@@ -804,7 +788,7 @@ export class ProvingBroker implements ProvingJobProducer, ProvingJobConsumer, Pr
     if (!this.promises.has(job.id)) {
       this.promises.set(job.id, promiseWithResolvers());
     }
-    this.queues[job.type].put({
+    this.getQueue(job.type).put({
       epochNumber: job.epochNumber,
       id: job.id,
     });
@@ -822,7 +806,7 @@ export class ProvingBroker implements ProvingJobProducer, ProvingJobConsumer, Pr
 }
 
 type ProvingQueues = {
-  [K in ProvingRequestType]: PriorityMemoryQueue<EnqueuedProvingJob>;
+  [K in ProvingRequestType]?: PriorityMemoryQueue<EnqueuedProvingJob>;
 };
 
 /**
@@ -871,24 +855,5 @@ function proofTypeComparator(a: ProvingRequestType, b: ProvingRequestType): -1 |
 /**
  * Relative priority of each proof type. Proofs higher up on the list are more important and should be prioritized
  * over proofs lower on the list.
- *
- * The aim is that this will speed up block proving as the closer we get to a block's root proof the more likely it
- * is to get picked up by agents
  */
-export const PROOF_TYPES_IN_PRIORITY_ORDER: ProvingRequestType[] = [
-  ProvingRequestType.ROOT_ROLLUP,
-  ProvingRequestType.BLOCK_ROOT_ROLLUP,
-  ProvingRequestType.BLOCK_ROOT_SINGLE_TX_ROLLUP,
-  ProvingRequestType.BLOCK_ROOT_NO_TXS_ROLLUP,
-  ProvingRequestType.BLOCK_MERGE_ROLLUP,
-  ProvingRequestType.CHECKPOINT_ROOT_ROLLUP,
-  ProvingRequestType.CHECKPOINT_ROOT_SINGLE_BLOCK_ROLLUP,
-  ProvingRequestType.CHECKPOINT_MERGE_ROLLUP,
-  ProvingRequestType.CHECKPOINT_PADDING_ROLLUP,
-  ProvingRequestType.TX_MERGE_ROLLUP,
-  ProvingRequestType.PUBLIC_TX_BASE_ROLLUP,
-  ProvingRequestType.PRIVATE_TX_BASE_ROLLUP,
-  ProvingRequestType.PUBLIC_VM,
-  ProvingRequestType.PUBLIC_CHONK_VERIFIER,
-  ProvingRequestType.INBOX_PARITY,
-];
+export const PROOF_TYPES_IN_PRIORITY_ORDER: ProvingRequestType[] = [];

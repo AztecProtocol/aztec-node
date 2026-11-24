@@ -231,26 +231,16 @@ describe('ProverNode', () => {
     expect(publishingService.onChainProven).toHaveBeenCalledWith(BlockNumber(7));
   });
 
-  it('the expiry sweep releases the chonk cache and reaps the store for elapsed epochs', async () => {
+  it('the expiry sweep reaps the store for elapsed epochs', async () => {
     // The sweep is driven solely by the periodic ticker (callCheckEpochExpiry mimics one tick).
     // Latest synced L2 slot = 4 ⇒ latestEpoch = 4 ⇒ epochs 0..2 are past their submission
     // window (deadline = E+2 with proofSubmissionEpochs=1).
     l2BlockSource.getSyncedL2SlotNumber.mockResolvedValue(SlotNumber(4));
 
-    const expiredBlock = await L2Block.random(BlockNumber(1), { txsPerBlock: 1 });
-    l2BlockSource.getCheckpointsData.mockResolvedValue([{ startBlock: BlockNumber(1), blockCount: 1 } as any]);
-    l2BlockSource.getBlocks.mockResolvedValue([expiredBlock]);
-
-    const txHash = expiredBlock.body.txEffects[0].txHash.toString();
-    const cache = proverNode.getChonkCache();
-    void cache.getOrCompute(txHash, () => Promise.resolve({} as any));
-    expect(cache.get(txHash)).toBeDefined();
-
     const reapSpy = jest.spyOn(proverNode.getCheckpointStore(), 'reapExpired');
 
     await proverNode.callCheckEpochExpiry();
 
-    expect(cache.get(txHash)).toBeUndefined();
     // Three expired epochs ⇒ reapExpired called once per epoch.
     expect(reapSpy.mock.calls.map(([e]) => Number(e))).toEqual([0, 1, 2]);
   });
@@ -614,7 +604,7 @@ describe('ProverNode', () => {
   });
 
   it('tryUploadCheckpointFailure skips the upload for a checkpoint pruned out of the canonical chain', async () => {
-    // A prune-induced fork fault reaches onFailed just like a genuine sub-tree failure, but the pruned
+    // A prune-induced fork fault reaches onFailed just like a genuine execution failure, but the pruned
     // checkpoint no longer exists on-chain — the expensive full snapshot must not be produced for it.
     (proverNode as any).config.proverNodeFailedEpochStore = 'file:///tmp/does-not-matter';
     const checkpoint = makeCheckpoint(3, 3, 3);
@@ -687,21 +677,6 @@ describe('ProverNode', () => {
     expect(reapSpy).not.toHaveBeenCalled();
     // High-water mark stays untouched.
     expect(proverNode.getLastExpiredEpoch()).toBeUndefined();
-  });
-
-  // ---------------- expireEpoch swallows getBlocks errors ----------------
-
-  it('expireEpoch still reaps the store when the chonk-release block fetch throws', async () => {
-    // Three epochs would expire (latestSlot=4 ⇒ epochs 0..2). getBlocks throws for every call,
-    // but reapExpired must still be invoked for each epoch and the high-water mark must still advance.
-    l2BlockSource.getSyncedL2SlotNumber.mockResolvedValue(SlotNumber(4));
-    l2BlockSource.getBlocks.mockRejectedValue(new Error('archiver unavailable'));
-    const reapSpy = jest.spyOn(proverNode.getCheckpointStore(), 'reapExpired');
-
-    await proverNode.callCheckEpochExpiry();
-
-    expect(reapSpy.mock.calls.map(([e]) => Number(e))).toEqual([0, 1, 2]);
-    expect(proverNode.getLastExpiredEpoch()).toEqual(EpochNumber(2));
   });
 
   // ---------------- handlePruneEvent dedupes affected epochs ----------------

@@ -15,7 +15,7 @@ jest.setTimeout(1000 * 60 * 10);
 // Suite: checks that multiple prover nodes can each submit their own valid proof for the same epoch.
 // SingleNodeTestContext with startProverNode=false (test creates 3 prover nodes manually). Single
 // sequencer node. Timing: ethSlot=4s, aztecSlot=12s (3 L1 slots), epoch=6, proofSubmissionEpochs=1,
-// fake prover. Staggered top-tree-prove delays (patching createTopTreeOrchestrator's prove() per node)
+// fake prover. Staggered epoch-prove delays (patching createEpochZkvmProver's prove() per node)
 // ensure provers don't all land at the same L1 block.
 describe('single-node/proving/multi_proof', () => {
   let context: EndToEndContext;
@@ -42,8 +42,8 @@ describe('single-node/proving/multi_proof', () => {
     await test.teardown();
   });
 
-  // Creates 3 prover nodes (deferred start), patches each top tree's prove() to stagger by index *
-  // ethereumSlotDuration (via createTopTreeOrchestrator; pre-v5 this patched finalizeEpoch), then starts
+  // Creates 3 prover nodes (deferred start), patches each epoch prover's prove() to stagger by index *
+  // ethereumSlotDuration (via createEpochZkvmProver), then starts
   // them all. Anchors on a freshly-started epoch (rather than epoch 0, which under CI load can be empty if
   // the node's sequencer comes up after the chain has already advanced past it), waits for that epoch to
   // elapse, then polls until all 3 provers have submitted proofs for it via rollup.getHasSubmittedProof.
@@ -59,18 +59,18 @@ describe('single-node/proving/multi_proof', () => {
     // This prevents the race condition where multiple provers submit to L1 at the same time
     test.proverNodes.forEach((proverAztecNode, index) => {
       const proverManager = proverAztecNode.getProverNode()!.getProver();
-      const origCreateTopTree = proverManager.createTopTreeOrchestrator.bind(proverManager);
-      proverManager.createTopTreeOrchestrator = () => {
-        const topTree = origCreateTopTree();
-        const origProve = topTree.prove.bind(topTree);
-        topTree.prove = async (...args: Parameters<typeof origProve>) => {
+      const origCreateZkvmProver = proverManager.createEpochZkvmProver.bind(proverManager);
+      proverManager.createEpochZkvmProver = () => {
+        const zkvmProver = origCreateZkvmProver();
+        const origProve = zkvmProver.prove.bind(zkvmProver);
+        zkvmProver.prove = async (...args: Parameters<typeof origProve>) => {
           const result = await origProve(...args);
           const sleepTime = index * 1000 * test.constants.ethereumSlotDuration;
-          logger.warn(`Delaying top-tree prove for prover node ${index} by ${sleepTime}ms`);
+          logger.warn(`Delaying epoch prove for prover node ${index} by ${sleepTime}ms`);
           await sleep(sleepTime);
           return result;
         };
-        return topTree;
+        return zkvmProver;
       };
     });
 

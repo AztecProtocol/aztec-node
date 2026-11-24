@@ -4,26 +4,21 @@ import type { Logger } from '@aztec-labs/foundation/log';
 import { type PromiseWithResolvers, promiseWithResolvers } from '@aztec-labs/foundation/promise';
 import { Timer } from '@aztec-labs/foundation/timer';
 import type { EpochProverFactory } from '@aztec-labs/prover-client';
-import { buildFinalBlobChallenges } from '@aztec-labs/prover-client/helpers';
 import {
-  type CheckpointTopTreeData,
+  type CheckpointZkvmInputs,
+  type EpochZkvmProof,
+  type EpochZkvmProver,
   TopTreeCancelledError,
-  type TopTreeOrchestrator,
 } from '@aztec-labs/prover-client/orchestrator';
-import type { Proof } from '@aztec-labs/stdlib/proofs';
-import type { RootRollupPublicInputs } from '@aztec-labs/stdlib/rollup';
 
 import type { ProverNodeJobMetrics } from '../metrics.js';
 import type { CheckpointProver } from './checkpoint-prover.js';
 
-/** The root rollup proof of a top-tree run. */
-export type RootRollupProof = {
-  publicInputs: RootRollupPublicInputs;
-  proof: Proof;
-};
+/** The proof of an epoch, as the zkVM prover returns it. */
+export type EpochProof = EpochZkvmProof;
 
-/** Result of a successful top-tree run: the root rollup proof, and the opening of the range's blobs that L1 checks. */
-export type TopTreeProof = RootRollupProof & {
+/** Result of a successful top-tree run: the epoch proof, and the opening of the range's blobs that L1 checks. */
+export type TopTreeProof = EpochProof & {
   blobOpening: EpochBlobOpening;
 };
 
@@ -41,12 +36,12 @@ export type TopTreeJobHooks = {
    * runs the real call. Lets tests substitute a synthetic proof or delay/throw without
    * re-implementing the rest of the finalize flow.
    */
-  proveOverride?: (defaultProve: () => Promise<RootRollupProof>) => Promise<RootRollupProof>;
+  proveOverride?: (defaultProve: () => Promise<EpochProof>) => Promise<EpochProof>;
 };
 
 /**
  * Self-contained top-tree job. Constructed from a snapshot of `CheckpointProver`s; runs
- * `topTree.prove(...)` against their pending `subTreeProofs` promises and exposes the
+ * `EpochZkvmProver.prove(...)` once each of their `whenExecuted()` promises resolves and exposes the
  * final epoch proof via `result`.
  *
  */
@@ -57,7 +52,7 @@ export class TopTreeJob {
   /** Snapshot of checkpoint jobs the top tree is built from, in checkpoint-number order. */
   readonly snapshot: readonly CheckpointProver[];
 
-  private readonly topTree: TopTreeOrchestrator;
+  private readonly zkvmProver: EpochZkvmProver;
   private readonly fromCheckpoint: CheckpointNumber;
   private readonly toCheckpoint: CheckpointNumber;
   private cancelled = false;
@@ -90,7 +85,7 @@ export class TopTreeJob {
     this.snapshot = snapshot;
     this.fromCheckpoint = snapshot[0].checkpoint.number;
     this.toCheckpoint = snapshot[snapshot.length - 1].checkpoint.number;
-    this.topTree = deps.proverFactory.createTopTreeOrchestrator();
+    this.zkvmProver = deps.proverFactory.createEpochZkvmProver();
     deps.log.info(
       `Created TopTreeJob for epoch ${epochNumber} covering checkpoints ${this.fromCheckpoint}..${this.toCheckpoint}`,
       {
@@ -162,52 +157,41 @@ export class TopTreeJob {
 
   private async runCancel(abortJobs: boolean): Promise<void> {
     try {
-      this.topTree.cancel({ abortJobs });
+      this.zkvmProver.cancel({ abortJobs });
     } catch (err) {
-      this.deps.log.error('Error cancelling top tree', err);
+      this.deps.log.error('Error cancelling epoch prover', err);
     }
     try {
-      await this.topTree.stop();
+      await this.zkvmProver.stop();
     } catch (err) {
-      this.deps.log.error('Error stopping top tree', err);
+      this.deps.log.error('Error stopping epoch prover', err);
     }
   }
 
   private async run() {
     try {
       const blobTimer = new Timer();
-      const blobFieldsPerCheckpoint = this.snapshot.map(j => j.checkpoint.toBlobFields());
-      const [finalBlobBatchingChallenges, blobOpening] = await Promise.all([
-        buildFinalBlobChallenges(blobFieldsPerCheckpoint),
-        computeEpochBlobOpening(this.snapshot.map(j => j.checkpoint.blocks.map(block => block.toBlobFields()))),
-      ]);
-      this.deps.metrics.recordBlobProcessing(blobTimer.ms());
-      this.deps.log.verbose(
-        `Built final blob batching challenges and blob opening for epoch ${this.epochNumber} in ${blobTimer.ms()}ms`,
-        {
-          epochNumber: this.epochNumber,
-          checkpointCount: this.snapshot.length,
-          durationMs: blobTimer.ms(),
-        },
+      const blobOpening = await computeEpochBlobOpening(
+        this.snapshot.map(j => j.checkpoint.blocks.map(block => block.toBlobFields())),
       );
+      this.deps.metrics.recordBlobProcessing(blobTimer.ms());
+      this.deps.log.verbose(`Built blob opening for epoch ${this.epochNumber} in ${blobTimer.ms()}ms`, {
+        epochNumber: this.epochNumber,
+        checkpointCount: this.snapshot.length,
+        durationMs: blobTimer.ms(),
+      });
 
-      const checkpointData: CheckpointTopTreeData[] = this.snapshot.map(j => ({
-        subTreeProofs: j.whenSubTreeProofsReady(),
+      await Promise.all(this.snapshot.map(j => j.whenExecuted()));
+
+      const checkpointInputs: CheckpointZkvmInputs[] = this.snapshot.map(j => ({
         l2ToL1MsgsPerBlock: j.checkpoint.blocks.map(b => b.body.txEffects.map(tx => tx.l2ToL1Msgs)),
         blobFields: j.checkpoint.toBlobFields(),
         previousBlockHeader: j.previousBlockHeader,
         previousArchiveSiblingPath: j.previousArchiveSiblingPath,
       }));
 
-      const defaultProve = async (): Promise<RootRollupProof> => {
-        const { publicInputs, proof } = await this.topTree.prove(
-          this.epochNumber,
-          this.snapshot.length,
-          finalBlobBatchingChallenges,
-          checkpointData,
-        );
-        return { publicInputs, proof };
-      };
+      const defaultProve = (): Promise<EpochProof> =>
+        this.zkvmProver.prove(this.epochNumber, checkpointInputs, undefined);
 
       await this.deps.hooks?.beforeProve?.();
       const proveTimer = new Timer();

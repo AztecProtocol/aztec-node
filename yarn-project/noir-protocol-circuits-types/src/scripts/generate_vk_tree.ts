@@ -8,9 +8,7 @@ import { promises as fs } from 'fs';
 
 import type { ProtocolArtifact } from '../artifacts/types.js';
 import { ClientCircuitVks } from '../artifacts/vks/client.js';
-import { ProtocolCircuitVkIndexes, ServerCircuitVks } from '../artifacts/vks/server.js';
-
-const allVks = { ...ServerCircuitVks, ...ClientCircuitVks };
+import { ProtocolCircuitVkIndexes } from '../artifacts/vks/server.js';
 
 const log = createConsoleLogger('autogenerate');
 
@@ -27,7 +25,7 @@ async function buildVKTree() {
 
   const vkHashes = new Array(2 ** VK_TREE_HEIGHT).fill(Buffer.alloc(32));
   const seen = new Set<number>();
-  for (const [key, value] of Object.entries(allVks)) {
+  for (const [key, value] of Object.entries(ClientCircuitVks)) {
     const index = ProtocolCircuitVkIndexes[key as ProtocolArtifact];
     if (index >= vkHashes.length) {
       throw new Error(`VK index ${index} for ${key} is out of bounds (VK tree size: ${vkHashes.length})`);

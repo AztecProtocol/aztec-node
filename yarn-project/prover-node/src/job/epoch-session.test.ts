@@ -8,11 +8,11 @@ import { EthAddress } from '@aztec-labs/foundation/eth-address';
 import { promiseWithResolvers } from '@aztec-labs/foundation/promise';
 import { DateProvider } from '@aztec-labs/foundation/timer';
 import type { EpochProverFactory } from '@aztec-labs/prover-client';
-import type { TopTreeOrchestrator } from '@aztec-labs/prover-client/orchestrator';
+import type { EpochZkvmProver } from '@aztec-labs/prover-client/orchestrator';
 import { CommitteeAttestation, CommitteeAttestationsAndSigners, type L2BlockSource } from '@aztec-labs/stdlib/block';
 import { Checkpoint, L1PublishedData, PublishedCheckpoint } from '@aztec-labs/stdlib/checkpoint';
 import { Proof } from '@aztec-labs/stdlib/proofs';
-import { RootRollupPublicInputs } from '@aztec-labs/stdlib/rollup';
+import { makeEpochProofPublicInputs } from '@aztec-labs/stdlib/testing';
 import { BlockHeader } from '@aztec-labs/stdlib/tx';
 import { getTelemetryClient } from '@aztec-labs/telemetry-client';
 import { mock } from 'jest-mock-extended';
@@ -27,34 +27,34 @@ import {
   type EpochSessionHooks,
   type SessionSpec,
 } from './epoch-session.js';
-import type { RootRollupProof } from './top-tree-job.js';
+import type { EpochProof } from './top-tree-job.js';
 
 describe('EpochSession', () => {
   let proverFactory: ReturnType<typeof mock<EpochProverFactory>>;
   let publishingService: ReturnType<typeof mock<Pick<ProofPublishingService, 'submit' | 'withdraw'>>>;
   let l2BlockSource: ReturnType<typeof mock<Pick<L2BlockSource, 'getCheckpoint'>>>;
-  let topTree: ReturnType<typeof mock<TopTreeOrchestrator>>;
+  let zkvmProver: ReturnType<typeof mock<EpochZkvmProver>>;
   let metrics: ProverNodeJobMetrics;
   let dateProvider: DateProvider;
   let cp: Checkpoint;
   let stubProver: CheckpointProver;
-  let synthProof: RootRollupProof;
-  /** Resolves on the next createTopTreeOrchestrator call — used to await TopTreeJob construction. */
+  let synthProof: EpochProof;
+  /** Resolves on the next createEpochZkvmProver call — used to await TopTreeJob construction. */
   let topTreeConstructed: ReturnType<typeof promiseWithResolvers<void>>;
 
   beforeEach(async () => {
     cp = await Checkpoint.random(CheckpointNumber(1), { numBlocks: 2 });
     stubProver = makeStubProver(cp);
 
-    topTree = mock<TopTreeOrchestrator>();
+    zkvmProver = mock<EpochZkvmProver>();
     proverFactory = mock<EpochProverFactory>();
     topTreeConstructed = promiseWithResolvers<void>();
-    // Signal as soon as the TopTreeJob constructor reaches createTopTreeOrchestrator — by
+    // Signal as soon as the TopTreeJob constructor reaches createEpochZkvmProver — by
     // the time the awaiter resumes, EpochSession.run has already assigned `this.topTreeJob`
     // (the assignment is the next sync statement after `new TopTreeJob(...)`).
-    proverFactory.createTopTreeOrchestrator.mockImplementation(() => {
+    proverFactory.createEpochZkvmProver.mockImplementation(() => {
       topTreeConstructed.resolve();
-      return topTree;
+      return zkvmProver;
     });
     publishingService = mock<Pick<ProofPublishingService, 'submit' | 'withdraw'>>();
     l2BlockSource = mock<Pick<L2BlockSource, 'getCheckpoint'>>();
@@ -64,7 +64,7 @@ describe('EpochSession', () => {
     dateProvider = new DateProvider();
 
     synthProof = {
-      publicInputs: RootRollupPublicInputs.random(),
+      publicInputs: makeEpochProofPublicInputs(),
       proof: Proof.empty(),
     };
   });
@@ -252,7 +252,7 @@ describe('EpochSession', () => {
       // is left pending past assertion: it has a single handler (TopTreeJob.run's await),
       // so it never surfaces as an unhandled rejection. Resolving/rejecting it after the
       // cancel risks leaking an unhandled rejection into the next test.
-      const proveGate = promiseWithResolvers<RootRollupProof>();
+      const proveGate = promiseWithResolvers<EpochProof>();
       const session = makeSession({ hooks: { topTreeProveOverride: () => proveGate.promise } });
       const startResult = session.start();
       // Explicit trigger: wait until the TopTreeJob has been constructed (and thus assigned
@@ -261,27 +261,27 @@ describe('EpochSession', () => {
       await session.cancel();
       await expect(startResult).resolves.toBe('cancelled');
       // cancel() drops the top-tree job and cleanup awaits its teardown.
-      expect(topTree.stop).toHaveBeenCalled();
+      expect(zkvmProver.stop).toHaveBeenCalled();
     });
 
     it('aborts the in-flight broker jobs on a normal cancel (abortJobs defaults to true)', async () => {
-      const proveGate = promiseWithResolvers<RootRollupProof>();
+      const proveGate = promiseWithResolvers<EpochProof>();
       const session = makeSession({ hooks: { topTreeProveOverride: () => proveGate.promise } });
       const startResult = session.start();
       await topTreeConstructed.promise;
       await session.cancel('canonical content changed');
       await expect(startResult).resolves.toBe('cancelled');
-      expect(topTree.cancel).toHaveBeenCalledWith({ abortJobs: true });
+      expect(zkvmProver.cancel).toHaveBeenCalledWith({ abortJobs: true });
     });
 
     it('preserves the in-flight broker jobs when cancelled with abortJobs=false (clean shutdown)', async () => {
-      const proveGate = promiseWithResolvers<RootRollupProof>();
+      const proveGate = promiseWithResolvers<EpochProof>();
       const session = makeSession({ hooks: { topTreeProveOverride: () => proveGate.promise } });
       const startResult = session.start();
       await topTreeConstructed.promise;
       await session.cancel('prover-node stopping', { abortJobs: false });
       await expect(startResult).resolves.toBe('cancelled');
-      expect(topTree.cancel).toHaveBeenCalledWith({ abortJobs: false });
+      expect(zkvmProver.cancel).toHaveBeenCalledWith({ abortJobs: false });
     });
 
     it('cancel after start has settled leaves the existing terminal state in place', async () => {
@@ -309,7 +309,7 @@ describe('EpochSession', () => {
 
   describe('deadline', () => {
     it('fires while prove is in flight → state transitions to "timed-out"', async () => {
-      const proveGate = promiseWithResolvers<RootRollupProof>();
+      const proveGate = promiseWithResolvers<EpochProof>();
       // Deadline far in the future — the test drives handleDeadline manually via
       // triggerDeadline(), so the real setTimeout never fires within the test window.
       const deadline = new Date(dateProvider.now() + 60_000);
@@ -344,20 +344,20 @@ describe('EpochSession', () => {
   // ---------------- checkpoint failure ----------------
 
   describe('checkpoint that fails to prove', () => {
-    it('ends the session in "stopped" (not "failed") when a checkpoint\'s subTreeProofs reject', async () => {
-      // Build a prover whose block-rollup proofs are guaranteed to reject — this mirrors
+    it('ends the session in "stopped" (not "failed") when a checkpoint\'s execution rejects', async () => {
+      // Build a prover whose execution is guaranteed to reject — this mirrors
       // the production path where CheckpointProver.executeCheckpoint catches an internal
-      // error (e.g. a data-plane reorg fork fault) and rejects its subTreeProofs promise.
+      // error (e.g. a data-plane reorg fork fault) and rejects its execution promise.
       // The session must NOT declare the epoch failed: it ends in the non-declaring terminal
       // 'stopped', leaving the reconciler free to rebuild it over current canonical content.
-      const failingProver = makeStubProver(cp, { subTreeProofsError: new Error('block 7 proving failed') });
+      const failingProver = makeStubProver(cp, { executionError: new Error('block 7 proving failed') });
       const session = new EpochSession(
         makeSpec(),
         [failingProver],
         makeDeps({
-          // Override mirrors what the real topTree.prove(...) does: awaits each prover's
-          // subTreeProofs and propagates the rejection up.
-          hooks: { topTreeProveOverride: () => failingProver.whenSubTreeProofsReady().then(() => synthProof) },
+          // Override mirrors what the real TopTreeJob does: awaits each prover's
+          // execution and propagates the rejection up.
+          hooks: { topTreeProveOverride: () => failingProver.whenExecuted().then(() => synthProof) },
         }),
       );
       const state = await session.start();
@@ -370,12 +370,12 @@ describe('EpochSession', () => {
     });
 
     it('whenDone resolves to "stopped" so callers observing the lifecycle agree with the return value', async () => {
-      const failingProver = makeStubProver(cp, { subTreeProofsError: new Error('boom') });
+      const failingProver = makeStubProver(cp, { executionError: new Error('boom') });
       const session = new EpochSession(
         makeSpec(),
         [failingProver],
         makeDeps({
-          hooks: { topTreeProveOverride: () => failingProver.whenSubTreeProofsReady().then(() => synthProof) },
+          hooks: { topTreeProveOverride: () => failingProver.whenExecuted().then(() => synthProof) },
         }),
       );
       const startResult = session.start();
@@ -384,12 +384,12 @@ describe('EpochSession', () => {
     });
 
     it('ends the session in "stopped" (not "failed") when a prover was cancelled by a prune (isCancelled, not isFailed)', async () => {
-      // A control-plane prune cancels the prover: its subTreeProofs reject with "cancelled" and it reports
+      // A control-plane prune cancels the prover: its execution rejects with "cancelled" and it reports
       // isCancelled()===true / isFailed()===false. If that rejection reaches start()'s catch before the
       // reconcile marks the session 'cancelled', it must NOT be classified 'failed' (which would trigger a
       // spurious full-snapshot upload) — a cancelled prover is prune-ambiguous, so classify 'stopped'.
       const cancelledProver = makeStubProver(cp, {
-        subTreeProofsError: new Error('Checkpoint cancelled'),
+        executionError: new Error('Checkpoint cancelled'),
         isFailed: false,
         isCancelled: true,
       });
@@ -397,7 +397,7 @@ describe('EpochSession', () => {
         makeSpec(),
         [cancelledProver],
         makeDeps({
-          hooks: { topTreeProveOverride: () => cancelledProver.whenSubTreeProofsReady().then(() => synthProof) },
+          hooks: { topTreeProveOverride: () => cancelledProver.whenExecuted().then(() => synthProof) },
         }),
       );
       const state = await session.start();
@@ -486,7 +486,7 @@ describe('EpochSession', () => {
 
   /**
    * Default deps. Tests inject a `topTreeProveOverride` whenever they don't want the real
-   * (and missing) orchestrator to be called — by default the hook returns `synthProof`
+   * zkVM prover to be called — by default the hook returns `synthProof`
    * immediately so submit can be exercised.
    */
   function makeDeps(opts: { hooks?: EpochSessionHooks; deadline?: Date } = {}): EpochSessionDeps {
@@ -526,26 +526,24 @@ class TestEpochSession extends EpochSession {
 
 /**
  * Minimal CheckpointProver-shaped stub: provides everything the TopTreeJob and EpochSession
- * read off a prover, without standing up the actual eager gather/sub-tree pipeline.
+ * read off a prover, without standing up the actual eager gather/execution pipeline.
  *
- * Pass `subTreeProofsError` to simulate a checkpoint that fails to prove — its
- * `whenSubTreeProofsReady()` will reject with the supplied error, mirroring the production
+ * Pass `executionError` to simulate a checkpoint that fails to prove — its
+ * `whenExecuted()` will reject with the supplied error, mirroring the production
  * path where CheckpointProver.executeCheckpoint catches an internal failure and rejects
- * its subTreeProofs promise.
+ * its execution promise.
  */
 function makeStubProver(
   checkpoint: Checkpoint,
-  opts: { subTreeProofsError?: Error; isFailed?: boolean; isCancelled?: boolean } = {},
+  opts: { executionError?: Error; isFailed?: boolean; isCancelled?: boolean } = {},
 ): CheckpointProver {
   const id = CheckpointProver.idFor(checkpoint);
-  // By default whenSubTreeProofsReady never resolves in these tests; the prove override
+  // By default whenExecuted never resolves in these tests; the prove override
   // bypasses any path that would actually await it.
-  const subTreeProofs: Promise<never> = opts.subTreeProofsError
-    ? Promise.reject(opts.subTreeProofsError)
-    : new Promise(() => {});
+  const executed: Promise<never> = opts.executionError ? Promise.reject(opts.executionError) : new Promise(() => {});
   // Suppress unhandled-rejection noise — tests that need the rejection observe it
   // explicitly via the proveOverride hook.
-  subTreeProofs.catch(() => {});
+  executed.catch(() => {});
   return {
     id,
     checkpoint,
@@ -555,11 +553,11 @@ function makeStubProver(
     l1ToL2Messages: [],
     previousArchiveSiblingPath: makeTuple(ARCHIVE_HEIGHT, () => Fr.ZERO),
     txs: new Map(),
-    whenSubTreeProofsReady: () => subTreeProofs,
+    whenExecuted: () => executed,
     isCancelled: () => opts.isCancelled ?? false,
-    // A prover configured with a subTreeProofsError is one whose sub-tree proofs rejected — i.e. failed,
+    // A prover configured with an executionError is one whose execution rejected — i.e. failed,
     // unless the caller decouples the two (e.g. to model a cancelled-but-not-failed prune).
-    isFailed: () => opts.isFailed ?? opts.subTreeProofsError !== undefined,
+    isFailed: () => opts.isFailed ?? opts.executionError !== undefined,
     cancel: () => {},
     whenDone: () => Promise.resolve(),
     getAbortSignal: () => new AbortController().signal,

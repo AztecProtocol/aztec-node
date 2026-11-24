@@ -17,8 +17,6 @@ import {
   GovernanceBytecode,
   GovernanceProposerAbi,
   GovernanceProposerBytecode,
-  HonkVerifierAbi,
-  HonkVerifierBytecode,
   InboxAbi,
   InboxBytecode,
   MockVerifierAbi,
@@ -231,12 +229,6 @@ export const GSEArtifact = {
 };
 
 // Verifier artifacts
-export const HonkVerifierArtifact = {
-  name: 'HonkVerifier',
-  contractAbi: HonkVerifierAbi,
-  contractBytecode: HonkVerifierBytecode as Hex,
-};
-
 export const MockVerifierArtifact = {
   name: 'MockVerifier',
   contractAbi: MockVerifierAbi,
@@ -247,11 +239,6 @@ export const MockZkPassportVerifierArtifact = {
   name: 'MockZkPassportVerifier',
   contractAbi: MockZKPassportVerifierAbi,
   contractBytecode: MockZKPassportVerifierBytecode as Hex,
-};
-
-// Re-export the verifier artifacts for backwards compatibility
-export const l1ArtifactsVerifiers = {
-  honkVerifier: HonkVerifierArtifact,
 };
 
 // Re-export the mock verifiers for backwards compatibility

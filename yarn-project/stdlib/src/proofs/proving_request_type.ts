@@ -1,20 +1,10 @@
-export enum ProvingRequestType {
-  /** Tags the AVM inputs of a public transaction's simulation. No AVM proof is made: no job of this type is proven. */
-  PUBLIC_VM,
-  PUBLIC_CHONK_VERIFIER,
+import type { ZodFor } from '@aztec-labs/foundation/schemas';
+import { z } from 'zod';
 
-  PRIVATE_TX_BASE_ROLLUP,
-  PUBLIC_TX_BASE_ROLLUP,
-  TX_MERGE_ROLLUP,
-  BLOCK_ROOT_ROLLUP,
-  BLOCK_ROOT_SINGLE_TX_ROLLUP,
-  BLOCK_ROOT_NO_TXS_ROLLUP,
-  BLOCK_MERGE_ROLLUP,
-  CHECKPOINT_ROOT_ROLLUP,
-  CHECKPOINT_ROOT_SINGLE_BLOCK_ROLLUP,
-  CHECKPOINT_PADDING_ROLLUP,
-  CHECKPOINT_MERGE_ROLLUP,
-  ROOT_ROLLUP,
+/**
+ * The kinds of proving job the broker queues. A job type is added here together with its input and result schemas
+ * in `interfaces/proving-job.ts` and its handler in the proving agent.
+ */
+export enum ProvingRequestType {}
 
-  INBOX_PARITY,
-}
+export const ProvingRequestTypeSchema = z.nativeEnum(ProvingRequestType) as unknown as ZodFor<ProvingRequestType>;

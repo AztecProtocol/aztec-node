@@ -427,9 +427,9 @@ function test_cmds {
     fi
 
     # Boost some tests resources.
-    if [[ "$test" =~ (port_change|proving_broker_testbench)\.test\.ts$ ]]; then
+    if [[ "$test" =~ (port_change)\.test\.ts$ ]]; then
       prefix+=":CPUS=10:MEM=16g"
-    elif [[ "$test" =~ avm_proving_tests || "$test" =~ rollup_ivc_integration ]]; then
+    elif [[ "$test" =~ avm_proving_tests ]]; then
       prefix+=":CPUS=16:MEM=16g"
     elif [[ "$test" =~ ^ivc-integration/ ]]; then
       prefix+=":CPUS=8"
@@ -438,8 +438,6 @@ function test_cmds {
     # Add debug logging for tests that require a bit more info
     if [[ "$test" == p2p/src/client/p2p_client.test.ts || "$test" == p2p/src/services/discv5/discv5_service.test.ts || "$test" == p2p/src/client/p2p_client.integration.test.ts ]]; then
       cmd_env+=" LOG_LEVEL=\"debug; info: json-rpc, simulator\""
-    elif [[ "$test" =~ rollup_ivc_integration ]]; then
-      cmd_env+=" LOG_LEVEL=\"debug; info: json-rpc, simulator\" BB_VERBOSE=1 "
     elif [[ "$test" =~ e2e_p2p ]]; then
       cmd_env+=" LOG_LEVEL='verbose; debug:p2p'"
     fi
@@ -489,7 +487,6 @@ function bench_cmds {
   echo "$hash BENCH_OUTPUT=bench-out/tx_validator.bench.json yarn-project/scripts/run_test.sh p2p/src/msg_validators/tx_validator/tx_validator_bench.test.ts"
   echo "$hash:ISOLATE=1:CPUS=16:MEM=32g:TIMEOUT=1800 BENCH_OUTPUT=bench-out/p2p_client_batch_tx_requester.bench.json yarn-project/scripts/run_test.sh p2p/src/client/test/p2p_client.batch_tx_requester.bench.test.ts"
   echo "$hash BENCH_OUTPUT=bench-out/tx.bench.json yarn-project/scripts/run_test.sh stdlib/src/tx/tx_bench.test.ts"
-  echo "$hash:ISOLATE=1:CPUS=10:MEM=16g:LOG_LEVEL=silent BENCH_OUTPUT=bench-out/proving_broker.bench.json yarn-project/scripts/run_test.sh prover-client/src/test/proving_broker_testbench.test.ts"
   echo "$hash:ISOLATE=1:CPUS=16:MEM=16g BENCH_OUTPUT=bench-out/avm_bulk_test.bench.json yarn-project/scripts/run_test.sh bb-prover/src/avm_proving_tests/avm_bulk.test.ts"
   echo "$hash BENCH_OUTPUT=bench-out/lightweight_checkpoint_builder.bench.json yarn-project/scripts/run_test.sh prover-client/src/light/lightweight_checkpoint_builder.bench.test.ts"
   echo "$hash:ISOLATE=1:CPUS=8:MEM=32g:TIMEOUT=1200 BENCH_OUTPUT=bench-out/batch_verifier.bench.json yarn-project/scripts/run_test.sh ivc-integration/src/batch_verifier.bench.test.ts"
@@ -535,7 +532,7 @@ case "$cmd" in
     # Preserve gitignored fixture dirs that are populated by sibling builds and
     # consumed concurrently by parallel test commands. Wiping them mid-test
     # yanks files out from under readers (e.g. the pinned Chonk inputs download).
-    files=$(git ls-files --ignored --others --exclude-standard | grep -vE '(node_modules/|^\.yarn/|^tmp/|^end-to-end/example-app-ivc-inputs-out/|^end-to-end/ultrahonk-bench-inputs/|^end-to-end/dumped-avm-circuit-inputs/)' || true)
+    files=$(git ls-files --ignored --others --exclude-standard | grep -vE '(node_modules/|^\.yarn/|^tmp/|^end-to-end/example-app-ivc-inputs-out/|^end-to-end/dumped-avm-circuit-inputs/)' || true)
     if [ -n "$files" ]; then
       echo "$files" | xargs rm -rf
     fi

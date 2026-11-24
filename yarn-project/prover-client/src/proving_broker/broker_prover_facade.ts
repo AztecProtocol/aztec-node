@@ -1,4 +1,3 @@
-import type { NESTED_RECURSIVE_ROLLUP_HONK_PROOF_LENGTH, RECURSIVE_PROOF_LENGTH } from '@aztec-labs/constants';
 import { asyncPool } from '@aztec-labs/foundation/async-pool';
 import { EpochNumber } from '@aztec-labs/foundation/branded-types';
 import { chunk, compactArray } from '@aztec-labs/foundation/collection';
@@ -12,32 +11,10 @@ import {
   type ProvingJobProducer,
   type ProvingJobResultsMap,
   type ProvingJobStatus,
-  type PublicInputsAndRecursiveProof,
   type ServerCircuitProver,
   makeProvingJobId,
 } from '@aztec-labs/stdlib/interfaces/server';
-import type { InboxParityPrivateInputs, ParityPublicInputs } from '@aztec-labs/stdlib/parity';
 import { ProvingRequestType } from '@aztec-labs/stdlib/proofs';
-import type {
-  BlockMergeRollupPrivateInputs,
-  BlockRollupPublicInputs,
-  BlockRootNoTxsRollupPrivateInputs,
-  BlockRootRollupPrivateInputs,
-  BlockRootSingleTxRollupPrivateInputs,
-  CheckpointMergeRollupPrivateInputs,
-  CheckpointPaddingRollupPrivateInputs,
-  CheckpointRollupPublicInputs,
-  CheckpointRootRollupPrivateInputs,
-  CheckpointRootSingleBlockRollupPrivateInputs,
-  PrivateTxBaseRollupPrivateInputs,
-  PublicChonkVerifierPrivateInputs,
-  PublicChonkVerifierPublicInputs,
-  PublicTxBaseRollupPrivateInputs,
-  RootRollupPrivateInputs,
-  RootRollupPublicInputs,
-  TxMergeRollupPrivateInputs,
-  TxRollupPublicInputs,
-} from '@aztec-labs/stdlib/rollup';
 import { createHash } from 'node:crypto';
 
 import { InlineProofStore, type ProofStore } from './proof_store/index.js';
@@ -122,7 +99,7 @@ export class BrokerCircuitProverFacade implements ServerCircuitProver {
     return { job, isEnqueued: false };
   }
 
-  private async enqueueJob<T extends ProvingRequestType>(
+  protected async enqueueJob<T extends ProvingRequestType>(
     id: ProvingJobId,
     type: T,
     inputs: ProvingJobInputsMap[T],
@@ -388,213 +365,7 @@ export class BrokerCircuitProverFacade implements ServerCircuitProver {
     await this.retrieveJobsThatShouldBeReady();
   }
 
-  getInboxParityProof(
-    inputs: InboxParityPrivateInputs,
-    signal?: AbortSignal,
-    epochNumber?: EpochNumber,
-  ): Promise<PublicInputsAndRecursiveProof<ParityPublicInputs, typeof RECURSIVE_PROOF_LENGTH>> {
-    return this.enqueueJob(
-      this.generateId(ProvingRequestType.INBOX_PARITY, inputs, epochNumber),
-      ProvingRequestType.INBOX_PARITY,
-      inputs,
-      epochNumber,
-      signal,
-    );
-  }
-
-  getTxMergeRollupProof(
-    input: TxMergeRollupPrivateInputs,
-    signal?: AbortSignal,
-    epochNumber?: EpochNumber,
-  ): Promise<PublicInputsAndRecursiveProof<TxRollupPublicInputs, typeof NESTED_RECURSIVE_ROLLUP_HONK_PROOF_LENGTH>> {
-    return this.enqueueJob(
-      this.generateId(ProvingRequestType.TX_MERGE_ROLLUP, input, epochNumber),
-      ProvingRequestType.TX_MERGE_ROLLUP,
-      input,
-      epochNumber,
-      signal,
-    );
-  }
-
-  getPublicChonkVerifierProof(
-    inputs: PublicChonkVerifierPrivateInputs,
-    signal?: AbortSignal,
-    epochNumber?: EpochNumber,
-  ): Promise<
-    PublicInputsAndRecursiveProof<PublicChonkVerifierPublicInputs, typeof NESTED_RECURSIVE_ROLLUP_HONK_PROOF_LENGTH>
-  > {
-    return this.enqueueJob(
-      this.generateId(ProvingRequestType.PUBLIC_CHONK_VERIFIER, inputs, epochNumber),
-      ProvingRequestType.PUBLIC_CHONK_VERIFIER,
-      inputs,
-      epochNumber,
-      signal,
-    );
-  }
-
-  getPrivateTxBaseRollupProof(
-    baseRollupInput: PrivateTxBaseRollupPrivateInputs,
-    signal?: AbortSignal,
-    epochNumber?: EpochNumber,
-  ): Promise<PublicInputsAndRecursiveProof<TxRollupPublicInputs, typeof NESTED_RECURSIVE_ROLLUP_HONK_PROOF_LENGTH>> {
-    return this.enqueueJob(
-      this.generateId(ProvingRequestType.PRIVATE_TX_BASE_ROLLUP, baseRollupInput, epochNumber),
-      ProvingRequestType.PRIVATE_TX_BASE_ROLLUP,
-      baseRollupInput,
-      epochNumber,
-      signal,
-    );
-  }
-
-  getPublicTxBaseRollupProof(
-    inputs: PublicTxBaseRollupPrivateInputs,
-    signal?: AbortSignal,
-    epochNumber?: EpochNumber,
-  ): Promise<PublicInputsAndRecursiveProof<TxRollupPublicInputs, typeof NESTED_RECURSIVE_ROLLUP_HONK_PROOF_LENGTH>> {
-    return this.enqueueJob(
-      this.generateId(ProvingRequestType.PUBLIC_TX_BASE_ROLLUP, inputs, epochNumber),
-      ProvingRequestType.PUBLIC_TX_BASE_ROLLUP,
-      inputs,
-      epochNumber,
-      signal,
-    );
-  }
-
-  getBlockRootNoTxsRollupProof(
-    input: BlockRootNoTxsRollupPrivateInputs,
-    signal?: AbortSignal,
-    epochNumber?: EpochNumber,
-  ): Promise<PublicInputsAndRecursiveProof<BlockRollupPublicInputs, typeof NESTED_RECURSIVE_ROLLUP_HONK_PROOF_LENGTH>> {
-    return this.enqueueJob(
-      this.generateId(ProvingRequestType.BLOCK_ROOT_NO_TXS_ROLLUP, input, epochNumber),
-      ProvingRequestType.BLOCK_ROOT_NO_TXS_ROLLUP,
-      input,
-      epochNumber,
-      signal,
-    );
-  }
-
-  getBlockRootRollupProof(
-    input: BlockRootRollupPrivateInputs,
-    signal?: AbortSignal,
-    epochNumber?: EpochNumber,
-  ): Promise<PublicInputsAndRecursiveProof<BlockRollupPublicInputs, typeof NESTED_RECURSIVE_ROLLUP_HONK_PROOF_LENGTH>> {
-    return this.enqueueJob(
-      this.generateId(ProvingRequestType.BLOCK_ROOT_ROLLUP, input, epochNumber),
-      ProvingRequestType.BLOCK_ROOT_ROLLUP,
-      input,
-      epochNumber,
-      signal,
-    );
-  }
-
-  getBlockRootSingleTxRollupProof(
-    input: BlockRootSingleTxRollupPrivateInputs,
-    signal?: AbortSignal,
-    epochNumber?: EpochNumber,
-  ): Promise<PublicInputsAndRecursiveProof<BlockRollupPublicInputs, typeof NESTED_RECURSIVE_ROLLUP_HONK_PROOF_LENGTH>> {
-    return this.enqueueJob(
-      this.generateId(ProvingRequestType.BLOCK_ROOT_SINGLE_TX_ROLLUP, input, epochNumber),
-      ProvingRequestType.BLOCK_ROOT_SINGLE_TX_ROLLUP,
-      input,
-      epochNumber,
-      signal,
-    );
-  }
-
-  getBlockMergeRollupProof(
-    input: BlockMergeRollupPrivateInputs,
-    signal?: AbortSignal,
-    epochNumber?: EpochNumber,
-  ): Promise<PublicInputsAndRecursiveProof<BlockRollupPublicInputs, typeof NESTED_RECURSIVE_ROLLUP_HONK_PROOF_LENGTH>> {
-    return this.enqueueJob(
-      this.generateId(ProvingRequestType.BLOCK_MERGE_ROLLUP, input, epochNumber),
-      ProvingRequestType.BLOCK_MERGE_ROLLUP,
-      input,
-      epochNumber,
-      signal,
-    );
-  }
-
-  getCheckpointRootRollupProof(
-    input: CheckpointRootRollupPrivateInputs,
-    signal?: AbortSignal,
-    epochNumber?: EpochNumber,
-  ): Promise<
-    PublicInputsAndRecursiveProof<CheckpointRollupPublicInputs, typeof NESTED_RECURSIVE_ROLLUP_HONK_PROOF_LENGTH>
-  > {
-    return this.enqueueJob(
-      this.generateId(ProvingRequestType.CHECKPOINT_ROOT_ROLLUP, input, epochNumber),
-      ProvingRequestType.CHECKPOINT_ROOT_ROLLUP,
-      input,
-      epochNumber,
-      signal,
-    );
-  }
-
-  getCheckpointRootSingleBlockRollupProof(
-    input: CheckpointRootSingleBlockRollupPrivateInputs,
-    signal?: AbortSignal,
-    epochNumber?: EpochNumber,
-  ): Promise<
-    PublicInputsAndRecursiveProof<CheckpointRollupPublicInputs, typeof NESTED_RECURSIVE_ROLLUP_HONK_PROOF_LENGTH>
-  > {
-    return this.enqueueJob(
-      this.generateId(ProvingRequestType.CHECKPOINT_ROOT_SINGLE_BLOCK_ROLLUP, input, epochNumber),
-      ProvingRequestType.CHECKPOINT_ROOT_SINGLE_BLOCK_ROLLUP,
-      input,
-      epochNumber,
-      signal,
-    );
-  }
-
-  getCheckpointPaddingRollupProof(
-    input: CheckpointPaddingRollupPrivateInputs,
-    signal?: AbortSignal,
-    epochNumber?: EpochNumber,
-  ): Promise<
-    PublicInputsAndRecursiveProof<CheckpointRollupPublicInputs, typeof NESTED_RECURSIVE_ROLLUP_HONK_PROOF_LENGTH>
-  > {
-    return this.enqueueJob(
-      this.generateId(ProvingRequestType.CHECKPOINT_PADDING_ROLLUP, input, epochNumber),
-      ProvingRequestType.CHECKPOINT_PADDING_ROLLUP,
-      input,
-      epochNumber,
-      signal,
-    );
-  }
-
-  getCheckpointMergeRollupProof(
-    input: CheckpointMergeRollupPrivateInputs,
-    signal?: AbortSignal,
-    epochNumber?: EpochNumber,
-  ): Promise<
-    PublicInputsAndRecursiveProof<CheckpointRollupPublicInputs, typeof NESTED_RECURSIVE_ROLLUP_HONK_PROOF_LENGTH>
-  > {
-    return this.enqueueJob(
-      this.generateId(ProvingRequestType.CHECKPOINT_MERGE_ROLLUP, input, epochNumber),
-      ProvingRequestType.CHECKPOINT_MERGE_ROLLUP,
-      input,
-      epochNumber,
-      signal,
-    );
-  }
-
-  getRootRollupProof(
-    input: RootRollupPrivateInputs,
-    signal?: AbortSignal,
-    epochNumber?: EpochNumber,
-  ): Promise<PublicInputsAndRecursiveProof<RootRollupPublicInputs, typeof RECURSIVE_PROOF_LENGTH>> {
-    return this.enqueueJob(
-      this.generateId(ProvingRequestType.ROOT_ROLLUP, input, epochNumber),
-      ProvingRequestType.ROOT_ROLLUP,
-      input,
-      epochNumber,
-      signal,
-    );
-  }
-
-  private generateId(
+  protected generateId(
     type: ProvingRequestType,
     inputs: { toBuffer(): Buffer },
     epochNumber = EpochNumber.ZERO,

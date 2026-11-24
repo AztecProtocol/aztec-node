@@ -17,10 +17,6 @@ import MockPrivateKernelInitCircuit from '../artifacts/mock_private_kernel_init.
 import MockPrivateKernelInnerCircuit from '../artifacts/mock_private_kernel_inner.json' with { type: 'json' };
 import MockPrivateKernelResetCircuit from '../artifacts/mock_private_kernel_reset.json' with { type: 'json' };
 import MockPrivateKernelTailCircuit from '../artifacts/mock_private_kernel_tail.json' with { type: 'json' };
-import MockRollupRootCircuit from '../artifacts/mock_rollup_root.json' with { type: 'json' };
-import MockRollupTxBasePrivateCircuit from '../artifacts/mock_rollup_tx_base_private.json' with { type: 'json' };
-import MockRollupTxBasePublicCircuit from '../artifacts/mock_rollup_tx_base_public.json' with { type: 'json' };
-import MockRollupTxMergeCircuit from '../artifacts/mock_rollup_tx_merge.json' with { type: 'json' };
 import type {
   AppCreatorInputType,
   AppPublicInputs,
@@ -32,12 +28,7 @@ import type {
   MockPrivateKernelInnerInputType,
   MockPrivateKernelResetInputType,
   MockPrivateKernelTailInputType,
-  MockRollupRootInputType,
-  MockRollupTxBasePrivateInputType,
-  MockRollupTxBasePublicInputType,
-  MockRollupTxMergeInputType,
   PrivateKernelPublicInputs,
-  RollupPublicInputs,
   VerificationKey,
 } from './types/index.js';
 
@@ -57,10 +48,6 @@ const MockPrivateKernelInnerVk = extractVkFromCircuit(MockPrivateKernelInnerCirc
 const MockPrivateKernelResetVk = extractVkFromCircuit(MockPrivateKernelResetCircuit);
 const MockPrivateKernelTailVk = extractVkFromCircuit(MockPrivateKernelTailCircuit);
 const MockHidingVk = extractVkFromCircuit(MockHidingCircuit);
-const MockRollupTxBasePrivateVk = extractVkFromCircuit(MockRollupTxBasePrivateCircuit);
-const MockRollupTxBasePublicVk = extractVkFromCircuit(MockRollupTxBasePublicCircuit);
-const MockRollupTxMergeVk = extractVkFromCircuit(MockRollupTxMergeCircuit);
-const MockRollupRootVk = extractVkFromCircuit(MockRollupRootCircuit);
 
 // Re export the circuit jsons
 export {
@@ -77,24 +64,16 @@ export {
   MockPrivateKernelTailCircuit,
   MockHidingCircuit,
   MockPrivateKernelTailVk,
-  MockRollupTxBasePrivateCircuit,
-  MockRollupTxBasePrivateVk,
-  MockRollupTxBasePublicCircuit,
-  MockRollupTxBasePublicVk,
-  MockRollupTxMergeCircuit,
-  MockRollupTxMergeVk,
-  MockRollupRootCircuit,
-  MockRollupRootVk,
 };
 
 /* eslint-disable camelcase */
 
 const log = createLogger('aztec:ivc-test');
 
-export async function getVkAsFields<N extends number>(
+export async function getVkAsFields(
   { keyAsFields }: { keyAsFields: string[] },
-  length: N,
-): Promise<VerificationKey<N>> {
+  length: number,
+): Promise<VerificationKey> {
   const key = keyAsFields.map(f => Fr.fromString(f));
   const vk = await VerificationKeyAsFields.fromKey(key);
   return mapVerificationKeyToNoir(vk, length);
@@ -194,50 +173,6 @@ export async function witnessGenMockHidingCircuit(
   return {
     witness,
     publicInputs: returnValue as KernelPublicInputs,
-  };
-}
-
-export async function witnessGenMockPublicBaseCircuit(
-  args: MockRollupTxBasePublicInputType,
-): Promise<WitnessGenResult<RollupPublicInputs>> {
-  const program = new Noir(MockRollupTxBasePublicCircuit);
-  const { witness, returnValue } = await program.execute(args, foreignCallHandler);
-  return {
-    witness,
-    publicInputs: returnValue as RollupPublicInputs,
-  };
-}
-
-export async function witnessGenMockRollupTxBasePrivateCircuit(
-  args: MockRollupTxBasePrivateInputType,
-): Promise<WitnessGenResult<RollupPublicInputs>> {
-  const program = new Noir(MockRollupTxBasePrivateCircuit);
-  const { witness, returnValue } = await program.execute(args, foreignCallHandler);
-  return {
-    witness,
-    publicInputs: returnValue as RollupPublicInputs,
-  };
-}
-
-export async function witnessGenMockRollupTxMergeCircuit(
-  args: MockRollupTxMergeInputType,
-): Promise<WitnessGenResult<RollupPublicInputs>> {
-  const program = new Noir(MockRollupTxMergeCircuit);
-  const { witness, returnValue } = await program.execute(args, foreignCallHandler);
-  return {
-    witness,
-    publicInputs: returnValue as RollupPublicInputs,
-  };
-}
-
-export async function witnessGenMockRollupRootCircuit(
-  args: MockRollupRootInputType,
-): Promise<WitnessGenResult<RollupPublicInputs>> {
-  const program = new Noir(MockRollupRootCircuit);
-  const { witness, returnValue } = await program.execute(args, foreignCallHandler);
-  return {
-    witness,
-    publicInputs: returnValue as RollupPublicInputs,
   };
 }
 
@@ -404,18 +339,12 @@ export function mapRecursiveProofToNoir<N extends number>(proof: RecursiveProof<
   return proof.proof.map(field => field.toString()) as FixedLengthArray<string, N>;
 }
 
-export function mapVerificationKeyToNoir<N extends number>(
-  vk: VerificationKeyAsFields,
-  len: N,
-): {
-  key: FixedLengthArray<string, N>;
-  hash: string;
-} {
+export function mapVerificationKeyToNoir(vk: VerificationKeyAsFields, len: number): VerificationKey {
   if (len !== vk.key.length) {
     throw new Error(`Verification key length ${len} does not match expected length ${vk.key.length}`);
   }
   return {
-    key: vk.key.map(field => field.toString()) as FixedLengthArray<string, N>,
+    key: vk.key.map(field => field.toString()) as VerificationKey['key'],
     hash: vk.hash.toString(),
   };
 }

@@ -10,7 +10,6 @@ import { RunningPromise } from '@aztec-labs/foundation/running-promise';
 import { DateProvider, executeTimeout } from '@aztec-labs/foundation/timer';
 import type { EpochProverFactory } from '@aztec-labs/prover-client';
 import { getLastSiblingPath } from '@aztec-labs/prover-client/helpers';
-import { ChonkCache } from '@aztec-labs/prover-client/orchestrator';
 import { type AvmSimulator, PublicProcessorFactory } from '@aztec-labs/simulator/server';
 import {
   EventDrivenL2BlockStream,
@@ -76,7 +75,7 @@ const PUBLISHING_SERVICE_STOP_TIMEOUT_MS = 30_000;
  * complete.
  *
  * The class is intentionally thin: it owns the long-lived collections (`CheckpointStore`,
- * `ChonkCache`, `SessionManager`), the L2BlockStream, and a periodic ticker that nudges the
+ * `SessionManager`), the L2BlockStream, and a periodic ticker that nudges the
  * manager to pick up newly-complete epochs. Every session lifecycle decision is delegated to
  * the `SessionManager`. Each chain event is translated here into a single method call on it.
  */
@@ -84,7 +83,6 @@ export class ProverNode implements L2BlockStreamEventHandler, ProverNodeApi, Tra
   private log = createLogger('prover-node');
 
   protected readonly checkpointStore: CheckpointStore;
-  protected readonly chonkCache: ChonkCache;
   protected sessionManager: SessionManager | undefined;
 
   private readonly config: ProverNodeOptions;
@@ -158,12 +156,10 @@ export class ProverNode implements L2BlockStreamEventHandler, ProverNodeApi, Tra
 
     this.tipsStore = new L2TipsMemoryStore(this.l2BlockSource.getGenesisBlockHash());
 
-    this.chonkCache = new ChonkCache(this.log.getBindings());
     this.checkpointStore = new CheckpointStore(
       this.l2BlockSource,
       {
         proverFactory: this.prover,
-        chonkCache: this.chonkCache,
         publicProcessorFactory: new PublicProcessorFactory(
           this.contractDataSource,
           this.avmSimulator,
@@ -178,7 +174,7 @@ export class ProverNode implements L2BlockStreamEventHandler, ProverNodeApi, Tra
         metrics: this.jobMetrics,
         txGatheringTimeoutMs: this.config.txGatheringTimeoutMs,
         deadline: undefined,
-        // A checkpoint prover that fails (a sub-tree fault or a prune-induced fork fault) uploads a
+        // A checkpoint prover that fails (an execution fault or a prune-induced fork fault) uploads a
         // post-mortem for its own checkpoint, independently of any session. Fire-and-forget.
         onFailed: prover => void this.tryUploadCheckpointFailure(prover),
       },
@@ -207,11 +203,6 @@ export class ProverNode implements L2BlockStreamEventHandler, ProverNodeApi, Tra
   /** Tests inspect this when validating reconcile behaviour. */
   public getCheckpointStore(): CheckpointStore {
     return this.checkpointStore;
-  }
-
-  /** Tests inspect this to verify chonk-cache release semantics. */
-  public getChonkCache(): ChonkCache {
-    return this.chonkCache;
   }
 
   /** Tests inspect this when looking up live sessions. */
@@ -394,8 +385,7 @@ export class ProverNode implements L2BlockStreamEventHandler, ProverNodeApi, Tra
 
   /**
    * Sources the inbox rolling hash chain-start for a checkpoint: the previous checkpoint's `inboxRollingHash`, or zero
-   * for the genesis checkpoint. The prover threads this into the base parity circuits so the rebuilt checkpoint header
-   * matches the proposer's.
+   * for the genesis checkpoint. The prover uses it so the rebuilt checkpoint header matches the proposer's.
    */
   private async gatherPreviousInboxRollingHash(checkpointNumber: CheckpointNumber): Promise<Fr> {
     if (checkpointNumber <= 1) {
@@ -552,24 +542,15 @@ export class ProverNode implements L2BlockStreamEventHandler, ProverNodeApi, Tra
       return;
     }
     for (let e = from; e <= newlyExpiredUpTo; e = EpochNumber(e + 1)) {
-      await this.expireEpoch(e);
+      this.expireEpoch(e);
     }
     this.lastExpiredEpoch = newlyExpiredUpTo;
   }
 
   /**
-   * Releases chonk-cache entries for every block in the supplied epoch (best-effort) and reaps every
-   * CheckpointProver in the store whose epoch is at or below it.
+   * Reaps every CheckpointProver in the store whose epoch is at or below the supplied one.
    */
-  private async expireEpoch(epoch: EpochNumber): Promise<void> {
-    try {
-      const blocks = await this.l2BlockSource.getBlocks({ epoch, onlyCheckpointed: true });
-      if (blocks.length > 0) {
-        this.chonkCache.releaseForBlocks(blocks);
-      }
-    } catch (err) {
-      this.log.warn(`Could not release chonk-cache entries for expired epoch ${epoch}`, err);
-    }
+  private expireEpoch(epoch: EpochNumber): void {
     this.checkpointStore.reapExpired(epoch);
   }
 
@@ -654,7 +635,6 @@ export class ProverNode implements L2BlockStreamEventHandler, ProverNodeApi, Tra
       ).catch(err => this.log.warn(`Timed out stopping proof publishing service`, err));
     }
     await this.checkpointStore.stop();
-    this.chonkCache.stop();
     await this.prover.stop();
     await tryStop(this.publisherFactory);
     this.rewardsMetrics.stop();
@@ -705,7 +685,7 @@ export class ProverNode implements L2BlockStreamEventHandler, ProverNodeApi, Tra
   }
 
   /**
-   * Installs checkpoint-prover test hooks (e.g. forcing a sub-tree failure) applied to every
+   * Installs checkpoint-prover test hooks (e.g. forcing an execution failure) applied to every
    * CheckpointProver constructed after this call. For the e2e harness only.
    */
   public setCheckpointHooks(hooks: CheckpointProverTestHooks): void {
@@ -741,7 +721,7 @@ export class ProverNode implements L2BlockStreamEventHandler, ProverNodeApi, Tra
   /**
    * Uploads a post-mortem for a single failed checkpoint prover, built from just that checkpoint's
    * proving data. Fired (fire-and-forget) from the store's `onFailed` callback for any non-cancel
-   * block-proof failure — a genuine sub-tree fault or a prune-induced fork fault alike. No-ops if no
+   * execution failure — a genuine execution fault or a prune-induced fork fault alike. No-ops if no
    * failed-epoch store is configured, or if the checkpoint is no longer canonical (a prune left nothing
    * to diagnose). Swallows its own errors so a fire-and-forget caller can't leak.
    */
@@ -750,7 +730,7 @@ export class ProverNode implements L2BlockStreamEventHandler, ProverNodeApi, Tra
       return undefined;
     }
     try {
-      // A prune-induced fork fault and a genuine sub-tree failure are indistinguishable at the moment the
+      // A prune-induced fork fault and a genuine execution failure are indistinguishable at the moment the
       // prover rejects (no control-plane cancel has landed yet). But the archiver is the authoritative
       // committed chain: if this checkpoint was pruned out, its last block is no longer canonical there.
       // Only upload for a checkpoint that still exists on-chain — a prune leaves nothing to diagnose, and

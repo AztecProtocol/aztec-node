@@ -26,8 +26,6 @@ import { TreeSnapshots } from '../tx/tree_snapshots.js';
 import { AvmAccumulatedData, AvmAccumulatedDataArrayLengths } from './avm_accumulated_data.js';
 import { serializeWithMessagePack } from './message_pack.js';
 
-// Note: the {from,to}{Buffer,Fields,String} methods are needed by PublicTxBaseRollupPrivateInputs.
-// At some point it might be worth writing Zod schemas for all dependent types and get rid of that.
 export class AvmCircuitPublicInputs {
   constructor(
     ///////////////////////////////////

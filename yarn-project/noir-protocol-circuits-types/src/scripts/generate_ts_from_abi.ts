@@ -8,11 +8,6 @@ import { promises as fs } from 'fs';
 const log = createConsoleLogger('autogenerate');
 
 const circuits = [
-  'inbox_parity_4',
-  'inbox_parity_16',
-  'inbox_parity_64',
-  'inbox_parity_256',
-  'inbox_parity_1024',
   'private_kernel_init',
   'private_kernel_init_2',
   'private_kernel_init_3',
@@ -28,18 +23,6 @@ const circuits = [
   'private_kernel_reset_tail_to_public',
   'hiding_kernel_to_rollup',
   'hiding_kernel_to_public',
-  'chonk_verifier_public',
-  'rollup_tx_base_private',
-  'rollup_tx_base_public',
-  'rollup_tx_merge',
-  'rollup_block_root',
-  'rollup_block_root_single_tx',
-  'rollup_block_root_no_txs',
-  'rollup_block_merge',
-  'rollup_checkpoint_root',
-  'rollup_checkpoint_root_single_block',
-  'rollup_checkpoint_merge',
-  'rollup_root',
   'ts_types',
 ];
 

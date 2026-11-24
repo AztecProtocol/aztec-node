@@ -46,8 +46,7 @@ The AVM:
 * Handles fee payment based on accumulated gas costs.
 * Uses field elements (not raw bytes) for calldata and return data.
 
-All public execution for a transaction is performed as a unit and eventually proven in a
-single AVM proof.
+All public execution for a transaction is performed as a unit.
 
 ## Sections
 

@@ -2,8 +2,9 @@
 
 The prover node turns sequenced checkpoints into epoch proofs that get submitted to the L1
 rollup contract.  It runs alongside an Aztec validator/full-node and consumes the
-canonical chain view those nodes emit, proving epochs **optimistically** — sub-tree
-work begins the moment a checkpoint lands on L1, not when the epoch closes.
+canonical chain view those nodes emit, proving epochs **optimistically** — checkpoint
+execution begins the moment a checkpoint lands on L1, not when the epoch closes. The epoch
+proof itself comes from the zkVM (`EpochZkvmProver`).
 
 This document describes the internal architecture: the state held by the prover-node,
 the events that drive it, and the data flow from a fresh `chain-checkpointed` event
@@ -29,7 +30,6 @@ flowchart TB
   L2BlockStream -->|chain-proven| ProverNode
   L2BlockStream -->|any event| ProverNode
   ProverNode --> CheckpointStore
-  ProverNode --> ChonkCache
   ProverNode --> SessionManager
   ProverNode --> ProofPublishingService
   SessionManager --> EpochTicker[(periodic tick)]
@@ -50,13 +50,13 @@ The prover-node splits responsibility between four classes:
   translates each chain event into a single method call on the `SessionManager` or
   `ProofPublishingService`. It also performs side effects that don't belong on an
   `EpochSession`: registering new checkpoints with the store per event, and sweeping expired
-  epochs out of the cache and the store on a periodic ticker (see below). It uploads post-mortem
+  epochs out of the store on a periodic ticker (see below). It uploads post-mortem
   snapshots on failure at two levels: per checkpoint when a `CheckpointProver` fails (its `onFailed`
   callback), and per session when a full session fails on its own account (`onSessionFailed` /
   `EpochSession.hasFailed()`).
 - **`CheckpointStore`** — a registry of `CheckpointProver` instances keyed by
-  `(checkpointNumber, slot, archiveRoot)`. Each `CheckpointProver` runs its own sub-tree pipeline
-  (tx gather → block processing → block-rollup proofs), starting eagerly the moment a
+  `(checkpointNumber, slot, archiveRoot)`. Each `CheckpointProver` runs its own execution pipeline
+  (tx gather → public execution of each block), starting eagerly the moment a
   checkpoint is registered. The store holds the canonical checkpoint content that
   `EpochSession`s query when assembling their subsets; a prune cancels and removes the affected
   provers, so every prover in the store is canonical.
@@ -66,14 +66,13 @@ The prover-node splits responsibility between four classes:
   translated into a `reconcile(trigger)` call, a single idempotent function that walks
   all `EpochSession`s, cancels any whose canonical content has shifted, re-creates them with
   the new content, and opens fresh full `EpochSession`s for any epoch that has become provable.
-  It never builds a session over a **failed** `CheckpointProver` (one whose block proofs rejected —
-  a sub-tree fault or a prune-induced fork fault): a session over it could only fail, so the epoch is
-  cheaply skipped until a prune/re-add installs a fresh prover in its place, at which point a rebuilt
-  session reuses every already-completed sub-proof from the content-addressed broker. Reconcile runs on
+  It never builds a session over a **failed** `CheckpointProver` (one whose execution rejected —
+  an execution fault or a prune-induced fork fault): a session over it could only fail, so the epoch is
+  cheaply skipped until a prune/re-add installs a fresh prover in its place. Reconcile runs on
   a `SerialQueue` (from `@aztec-labs/foundation/queue`), so two concurrent triggers can never interleave on an
   `await` and race on the `EpochSession` maps.
 - **`ProofPublishingService`** — central owner of L1 proof submission. `EpochSession`s hand
-  their top-tree proofs to the service as `PublishCandidate`s; the service serialises
+  their epoch proofs to the service as `PublishCandidate`s; the service serialises
   one publish at a time against a freshly-created `ProverNodePublisher`, gates eligibility
   on the proven block tip, picks the longest candidate per epoch as the winner
   (others resolve `'superseded'`), and enforces a per-candidate `deadline`. It runs its
@@ -88,15 +87,14 @@ where `archiveRoot` is the checkpoint's own archive root (its post-state). Keyin
 post-state makes the identity precise: two checkpoints are "the same" iff they produce
 the same archive — so a reorg branch, or a replacement built on the same predecessor but
 with different content, yields a different archive root and a distinct `CheckpointProver`. A prune
-cancels and removes a prover — its sub-tree work forks world-state per block and cannot survive the
-prune — so a re-add, even of identical content, constructs a fresh `CheckpointProver` (block-rollup
-jobs already completed in the proving broker are still reused, as they are content-addressed).
+cancels and removes a prover — its execution forks world-state per block and cannot survive the
+prune — so a re-add, even of identical content, constructs a fresh `CheckpointProver`.
 
 ```mermaid
 stateDiagram-v2
   [*] --> Created
   Created --> Proving: gather + execute
-  Proving --> Proven: sub-tree resolves blockProofs
+  Proving --> Proven: whenExecuted() resolves
   Proving --> Cancelled: cancel() (prune / shutdown / epoch-session error)
   Proven --> Cancelled: cancel() (prune / reap)
   Proven --> Reaped: reapExpired(epoch)
@@ -104,7 +102,7 @@ stateDiagram-v2
 ```
 
 A prune **cancels and removes** the affected `CheckpointProver`s from the store: a prover's
-sub-tree work forks world-state per block, and an L1 prune of a base block faults those reads,
+execution forks world-state per block, and an L1 prune of a base block faults those reads,
 so there is nothing to preserve across a reorg. A re-add — even of identical content — therefore
 constructs a fresh `CheckpointProver`. `EpochSession`s ask the store for the checkpoints in a slot
 range; every prover in the store is canonical.
@@ -122,14 +120,14 @@ range; every prover in the store is canonical.
 
 ### Eager tx gathering
 
-A `CheckpointProver` starts its tx gather + sub-tree pipeline **in its constructor**.
+A `CheckpointProver` starts its tx gather + execution pipeline **in its constructor**.
 The tx provider is injected as a dependency,
 and the `CheckpointProver` pulls its own txs via `txProvider.getTxsForBlock(block)` for each
 block in its checkpoint.
 
-This means the moment a checkpoint lands on L1, sub-tree proving is already in flight.
+This means the moment a checkpoint lands on L1, its execution is already in flight.
 By the time the epoch closes (and the `EpochSession` is constructed), most or all of the
-block-rollup proofs are already done — the `EpochSession` only has to drive the top tree.
+checkpoints are already executed — the `EpochSession` only has to obtain the epoch proof.
 
 ## EpochSession lifecycle
 
@@ -152,13 +150,13 @@ derived from the canonical content for that slot range.
 stateDiagram-v2
   [*] --> initialized
   initialized --> awaiting_checkpoints: start()
-  awaiting_checkpoints --> awaiting_root: sub-tree proofs ready, top-tree prove begins
+  awaiting_checkpoints --> awaiting_root: checkpoints executed, epoch prove begins
   awaiting_root --> publishing_proof: epoch proof ready, submit to L1
   publishing_proof --> completed: publish succeeds
   publishing_proof --> superseded: longer same-epoch candidate wins
   publishing_proof --> failed: L1 submission errored (provers healthy)
   awaiting_checkpoints --> stopped: a checkpoint prover failed
-  awaiting_root --> failed: top-tree prove errored (provers healthy)
+  awaiting_root --> failed: epoch prove errored (provers healthy)
   initialized --> timed_out: deadline
   awaiting_checkpoints --> timed_out: deadline (EpochSession or candidate)
   awaiting_root --> timed_out: deadline (EpochSession or candidate)
@@ -174,11 +172,11 @@ stateDiagram-v2
 
 A fault settles the `EpochSession` in one of two terminal states:
 
-- **`stopped`** — a `CheckpointProver` under the session failed (its block proofs rejected). This may
+- **`stopped`** — a `CheckpointProver` under the session failed (its execution rejected). This may
   be a prune-induced fork fault, so it is *not* a verdict on the epoch and is *not* uploaded. The
   reconciler drops the session and, guarded by `isFailed()`, does not rebuild over the failed prover;
   a prune/re-add installs a fresh prover and the epoch is retried.
-- **`failed`** — the session's own work (top-tree prove or L1 submit) failed while *every* checkpoint
+- **`failed`** — the session's own work (epoch prove or L1 submit) failed while *every* checkpoint
   prover succeeded. Because healthy provers rule out a prune, this is a genuine, race-free failure
   (`EpochSession.hasFailed()`). The reconciler retains such a full session (so the tick does not
   re-prove a deterministically-failing epoch) and uploads a post-mortem exactly once. No prune/fault
@@ -186,17 +184,17 @@ A fault settles the `EpochSession` in one of two terminal states:
 
 The non-terminal states track the window between `start()` and the L1 submission:
 
-- `awaiting-checkpoints` — a `TopTreeJob` is awaiting each checkpoint's sub-tree result
-  (`CheckpointProver.whenBlockProofsReady`) before the top-tree prove can begin.
-- `awaiting-root` — the sub-tree proofs are ready and the top-tree (root) prove is running,
-  assembling the epoch proof (set via the `TopTreeJob` `beforeProve` hook).
+- `awaiting-checkpoints` — a `TopTreeJob` is awaiting each checkpoint's execution
+  (`CheckpointProver.whenExecuted`) before the epoch prove can begin.
+- `awaiting-root` — the checkpoints are executed and the epoch prove is running in
+  `EpochZkvmProver` (set via the `TopTreeJob` `beforeProve` hook).
 - `publishing-proof` — the epoch proof is being submitted to L1 via `ProofPublishingService`.
 
 `cancel()` and the deadline can fire during any of these pre-submit phases; a terminal state
 set that way wins over the phase transitions (which are guarded by `isTerminal()`).
 
 The `EpochSession` does three sequential things: (1) run a `TopTreeJob` over the frozen
-checkpoint subset, (2) hand the resulting proof to `ProofPublishingService` as a
+checkpoint subset to obtain the epoch proof, (2) hand the resulting proof to `ProofPublishingService` as a
 `PublishCandidate`, (3) translate the service's outcome into a terminal state.
 Predecessor gating, same-epoch dedup, deadline enforcement, and the L1 tx are all
 the `ProofPublishingService`'s concern; the `EpochSession` is just the producer of one
@@ -303,7 +301,7 @@ sequenceDiagram
   PN->>CS: addOrUpdate(checkpoint, data)
   alt content key new
     CS->>CP: new CheckpointProver(args)
-    CP->>CP: eager gather + sub-tree start
+    CP->>CP: eager gather + execution start
   else content key already live
     CS->>CP: reuse existing prover
   end
@@ -351,7 +349,6 @@ sequenceDiagram
   participant T as expiryTicker (RunningPromise)
   participant PN as ProverNode
   participant L2 as L2BlockStream
-  participant CC as ChonkCache
   participant CS as CheckpointStore
 
   T->>PN: checkEpochExpiry() (every poll interval)
@@ -359,8 +356,6 @@ sequenceDiagram
   PN->>PN: latestEpoch = getEpochAtSlot(latestSlot)
   PN->>PN: newlyExpiredUpTo = latestEpoch - (proofSubmissionEpochs + 1)
   loop for each newly-expired epoch
-    PN->>L2: getBlocks({epoch, onlyCheckpointed})
-    PN->>CC: releaseForBlocks(blocks)
     PN->>CS: reapExpired(epoch)
   end
 ```
@@ -371,7 +366,7 @@ deliberately **not** run from `handleBlockStreamEvent` — expiry is a backgroun
 archiver's synced slot, not part of event processing — and because a `RunningPromise` never overlaps
 its own runs, no two sweeps can race. An epoch `E` is expired once the chain reaches the start of epoch
 `E + proofSubmissionEpochs + 1` — the deadline beyond which an L1 submission for `E` would be rejected.
-Expiry only releases the chonk cache and reaps `E`'s provers.
+Expiry reaps `E`'s provers.
 A monotonic high-water mark (`lastExpiredEpoch`) makes the sweep cheap: it only
 advances after a sweep completes and never revisits an epoch. It is seeded at `start()` from the catch-up
 start epoch (`resolveCatchUpStartEpoch`), the same epoch the catch-up cursor resumes after: the last
@@ -417,7 +412,7 @@ doomed epoch:
 - `openFullSessionIfReady` refuses to build a session when any `CheckpointProver` in the set has
   **failed** (`isFailed()`). So a prover fault (possibly a prune) skips the epoch cheaply each tick —
   no session, no proving — until a prune/re-add installs a fresh prover.
-- A session that failed on its own account (`hasFailed()` — top-tree/submit failed with every prover
+- A session that failed on its own account (`hasFailed()` — epoch prove/submit failed with every prover
   healthy) is **retained** by `recreateInvalidSessions` rather than deleted, so the tick's
   `fullSessions.has(epoch)` check skips it. It is replaced only when its canonical content changes (a
   re-add), so a deterministically-failing epoch is not re-proved every tick.
@@ -441,20 +436,18 @@ State: epoch N has checkpoints c1..c4 (slots s1..s4).  `fullSessions[N]` holds `
    `A.cancel('canonical content changed')`.  Epoch N still complete on L1 → reconcile constructs
    `EpochSession` **B** with the same spec `{full, N, s1, s4}` but checkpoints `[c1, c2, c3]`.
 
-2. **`EpochSession` B starts top-tree proving over [c1, c2, c3].**
+2. **`EpochSession` B starts proving over [c1, c2, c3].**
 
 3. **chain-checkpointed arrives, target c4_re (same content key as old c4).**  The old c4
    prover was removed on the prune, so the store constructs a **fresh** `CheckpointProver` for
-   c4_re and starts its sub-tree work from scratch.  (Its block-rollup jobs are content-addressed
-   in the proving broker, so any the old c4 already completed are reused rather than re-proved.)
+   c4_re and starts its execution from scratch.
 
 4. **Reconcile fires.**  `EpochSession` B's content for `(s1, s4)` is now `[c1, c2, c3, c4_re]`,
    doesn't match its frozen `[c1, c2, c3]` → `B.cancel(...)`.  Construct `EpochSession` **C** with
    the same spec but checkpoints `[c1, c2, c3, c4_re]`.
 
 5. **`EpochSession` C reuses the long-lived c1..c3 `CheckpointProver` instances and the fresh
-   c4_re.**  Only c4_re's witnesses are regenerated; the top-tree is recomputed.  The chonk cache
-   survived the reorg because no epoch in this range has expired yet.
+   c4_re.**  Only c4_re is re-executed; the epoch proof is recomputed.
 
 
 ### Partial request dedups against a running full `EpochSession`
@@ -516,33 +509,23 @@ or impossible when each `EpochSession` called the publisher directly:
    `publisherFactory.create()` retry loop. `EpochSession`s don't need to know about
    either — they just await the outcome.
 
-### Why is the chonk cache keyed by tx hash and released on finality?
-
-Chonk-verifier proofs are tx-scoped: they prove a transaction's chonk circuit is
-valid, independently of which block or epoch the tx lands in.  A tx that gets
-reorged out of one block and re-mined into another should not need to be re-proved.
-Keying by tx hash makes the cache survive any reorg up to finality; releasing on
-finality means we don't grow the cache indefinitely while still keeping every
-reorg-relevant proof.
-
 ### Why is a pruned `CheckpointProver` removed rather than kept for a possible re-add?
 
-A prover's sub-tree work forks world-state per block, and an L1 prune of a base block faults
+A prover's execution forks world-state per block, and an L1 prune of a base block faults
 those in-flight reads — so the work cannot survive the prune, and there is nothing to preserve
 by keeping the prover around.  Removing it on prune and rebuilding on re-add is therefore both
-correct and simpler; the expensive block-rollup proofs are still reused when content re-appears,
-because the proving broker is content-addressed independently of the prover's lifetime.
+correct and simpler.
 
 ### How is a genuine failure told apart from a prune, without a racy classification?
 
 Knowledge of an L1 reorg reaches the prover-node on two causally unordered channels: the control
 plane (`chain-pruned` → `onPrune`) and the data plane (world-state unwinds, and an in-flight fork
-read faults inside a `CheckpointProver` mid-proof). If the `EpochSession` reacted to a fault by asking
+read faults inside a `CheckpointProver` mid-execution). If the `EpochSession` reacted to a fault by asking
 "was this a prune or a genuine failure?", every answer would sample control-plane state that lags the
 data-plane unwind — racy by construction. We remove the question by pushing the fact down to where it
-is unambiguous: a `CheckpointProver` records `isFailed()` when *its* block proofs reject. The session
+is unambiguous: a `CheckpointProver` records `isFailed()` when *its* execution rejects. The session
 then reads a clean signal: if any prover failed, the fault might be a prune (`stopped`) — don't upload,
-don't rebuild over it, recover on re-add; if *no* prover failed yet the session's own top-tree/submit
+don't rebuild over it, recover on re-add; if *no* prover failed yet the session's own epoch-prove/submit
 work failed, that is definitively **not** a prune (`failed`) — a genuine, race-free failure that is
 retained (so a deterministic failure isn't re-proved every tick) and uploaded once. No control-plane
 sampling, no timing race — the two prover-level and session-level facts carry the whole decision.
@@ -555,7 +538,7 @@ sampling, no timing race — the two prover-level and session-level facts carry 
 | `PROVER_NODE_MAX_PENDING_JOBS` | Cap on the number of non-terminal `EpochSession`s (full + partial).  When at limit, reconcile defers opening new full `EpochSession`s; explicit `startProof` calls throw. |
 | `PROVER_NODE_EPOCH_PROVING_DELAY_MS` | Optional sleep at the start of each `EpochSession`, before the TopTreeJob is constructed.  Used in tests to give late events time to land. |
 | `TX_GATHERING_TIMEOUT_MS` | Per-block tx gather deadline used by each `CheckpointProver`. |
-| `PROVER_NODE_FAILED_EPOCH_STORE` | If set, a full session that fails on its own account (top-tree/submit, provers healthy) uploads its proving data (every `CheckpointProver`'s txs + register-time data, regardless of sub-tree completion) to this file store. |
+| `PROVER_NODE_FAILED_EPOCH_STORE` | If set, a full session that fails on its own account (epoch prove/submit, provers healthy) uploads its proving data (every `CheckpointProver`'s txs + register-time data, regardless of execution completion) to this file store. |
 | `PROVER_NODE_DISABLE_PROOF_PUBLISH` | If true, the publishing service runs `analyzeEpochProofSubmission` (estimates L1 fees) instead of actually submitting. |
 
 ## Failure handling and observability
@@ -570,26 +553,25 @@ Loggers:
   drain, publish attempts, transient acquire retries.
 - `prover-node:l1-tx-publisher` — the per-publish `ProverNodePublisher`'s L1 work.
 - `prover-node:checkpoint-store` — content-key collisions, reap decisions.
-- `prover-node:checkpoint-prover` — sub-tree pipeline (gather, block processing).
-- `prover-client:chonk-cache` — chonk-verifier cache enqueue / release events.
+- `prover-node:checkpoint-prover` — execution pipeline (gather, block processing).
 
 Failed proving data is uploaded to the configured file store (`PROVER_NODE_FAILED_EPOCH_STORE`) at two
 levels, and re-proved offline by the matching downloader/rerunner: an epoch job via
 `downloadEpochProvingJob` + `rerunEpochProvingJob`, and a single checkpoint via the same download plus
-`rerunCheckpointProvingJob` (which rebuilds just that checkpoint's sub-tree prover and awaits its block
-proofs — no epoch top-tree or L1 submit). Both upload levels build an `EpochProvingJobData` snapshot with
+`rerunCheckpointProvingJob` (which rebuilds just that checkpoint's prover and awaits its execution
+— no epoch proof or L1 submit). Both upload levels build an `EpochProvingJobData` snapshot with
 `SessionManager.buildProvingData(...)` — every `CheckpointProver`'s txs and register-time data, even if
-its sub-tree never reached `isCompleted()` — and ship it via `uploadEpochProofFailure` alongside a
+its execution never reached `isCompleted()` — and ship it via `uploadEpochProofFailure` alongside a
 world-state + archiver backup:
 
-- **Per checkpoint.** When a `CheckpointProver`'s block proofs reject for a non-cancel reason (a sub-tree
+- **Per checkpoint.** When a `CheckpointProver`'s execution rejects for a non-cancel reason (an execution
   fault or a prune-induced fork fault), it fires its `onFailed` callback and `ProverNode` uploads that one
   checkpoint via `tryUploadCheckpointFailure(prover)`. This fires for prune-induced faults too — that is
   intentional; a prune-caused checkpoint snapshot is harmless, and *not* trying to tell prune from genuine
   failure is exactly what keeps this race-free. A cancelled prover (control-plane prune / shutdown) is not
   a failure and does not upload.
 - **Per session.** When a full session ends in its own genuine failure (`EpochSession.hasFailed()` —
-  top-tree/submit failed with every prover healthy), the session manager fires `onSessionFailed` and
+  epoch prove/submit failed with every prover healthy), the session manager fires `onSessionFailed` and
   `ProverNode` uploads all the session's checkpoints via `tryUploadEpochFailure(...)`. This is race-free
   (healthy provers rule out a prune) and fires once, since the failed session is retained and never re-run.
 
@@ -604,4 +586,4 @@ Metrics emitted by `EpochSession`s:
 - `aztec.prover_node.job_checkpoints` / `_blocks` / `_transactions` — sizes of the
   proven range.
 - `aztec.prover_node.block_processing_duration` /
-  `aztec.prover_node.checkpoint_processing_duration` — sub-tree breakdown.
+  `aztec.prover_node.checkpoint_processing_duration` — execution breakdown.

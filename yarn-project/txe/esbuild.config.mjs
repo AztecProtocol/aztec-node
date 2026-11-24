@@ -156,7 +156,6 @@ const result = await build({
     // worker's startup parse path.
     '@aztec-labs/noir-protocol-circuits-types',
     '@aztec-labs/noir-protocol-circuits-types/client',
-    '@aztec-labs/noir-protocol-circuits-types/server',
     '@aztec-labs/noir-protocol-circuits-types/vks',
     // pino spawns its own worker_threads for transports and detects its runtime format
     // dynamically; bundling it triggers ERR_AMBIGUOUS_MODULE_SYNTAX. thread-stream and

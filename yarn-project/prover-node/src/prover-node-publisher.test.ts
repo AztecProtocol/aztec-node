@@ -20,7 +20,8 @@ import { bufferToHex } from '@aztec-labs/foundation/string';
 import type { PublisherConfig, TxSenderConfig } from '@aztec-labs/sequencer-client';
 import { CommitteeAttestation, CommitteeAttestationsAndSigners } from '@aztec-labs/stdlib/block';
 import { Proof } from '@aztec-labs/stdlib/proofs';
-import { CheckpointHeader, RootRollupPublicInputs } from '@aztec-labs/stdlib/rollup';
+import { CheckpointHeader, type EpochProofPublicInputs } from '@aztec-labs/stdlib/rollup';
+import { makeEpochProofPublicInputs } from '@aztec-labs/stdlib/testing';
 import { jest } from '@jest/globals';
 import { Buffer } from 'buffer';
 import { type MockProxy, mock } from 'jest-mock-extended';
@@ -89,9 +90,7 @@ describe('prover-node-publisher', () => {
 
   const setupPublishData = (pending: number, proven: number, fromCheckpoint: number, toCheckpoint: number) => {
     // Create public inputs for every checkpoint
-    const checkpoints = times(100, () => {
-      return RootRollupPublicInputs.random();
-    });
+    const checkpoints = times(100, i => makeEpochProofPublicInputs(i * 16 + 1));
 
     // Return the tips specified by the test
     rollup.getTips.mockResolvedValue({
@@ -120,7 +119,7 @@ describe('prover-node-publisher', () => {
 
     // We have built a rollup proof of the range fromCheckpoint - toCheckpoint
     // so we need to set our archives and hashes accordingly
-    const ourPublicInputs = RootRollupPublicInputs.random();
+    const ourPublicInputs = makeEpochProofPublicInputs(1601);
     ourPublicInputs.previousArchiveRoot = checkpoints[fromCheckpoint - 2]?.endArchiveRoot ?? Fr.ZERO;
     ourPublicInputs.endArchiveRoot = checkpoints[toCheckpoint - 1]?.endArchiveRoot ?? Fr.ZERO;
 
@@ -319,8 +318,8 @@ describe('prover-node-publisher', () => {
 
   describe('when this prover has already registered a proof of the same length', () => {
     /** Makes L1 report a registration for epoch 2 and length 32 under the prover id in `args`. */
-    const registerProof = (args: { publicInputs: RootRollupPublicInputs }, { fullEpoch }: { fullEpoch: boolean }) => {
-      const proverId = EthAddress.fromField(args.publicInputs.constants.proverId);
+    const registerProof = (args: { publicInputs: EpochProofPublicInputs }, { fullEpoch }: { fullEpoch: boolean }) => {
+      const proverId = EthAddress.fromField(args.publicInputs.proverId);
       const isRegistered = (epoch: EpochNumber, length: number, prover: Hex | EthAddress) =>
         Promise.resolve(
           epoch === EpochNumber(2) && length === 32 && proverId.equals(EthAddress.fromString(prover.toString())),
@@ -494,7 +493,7 @@ describe('prover-node-publisher', () => {
 
     rollup.getTips.mockResolvedValue({ pending: CheckpointNumber(65), proven: CheckpointNumber(proven) });
 
-    const checkpoints = times(100, () => RootRollupPublicInputs.random());
+    const checkpoints = times(100, i => makeEpochProofPublicInputs(i * 16 + 1));
     rollup.getCheckpoint.mockImplementation((n: CheckpointNumber) =>
       Promise.resolve({
         archive: checkpoints[n - 1].endArchiveRoot,
@@ -507,7 +506,7 @@ describe('prover-node-publisher', () => {
       }),
     );
 
-    const ourPublicInputs = RootRollupPublicInputs.random();
+    const ourPublicInputs = makeEpochProofPublicInputs(1601);
     ourPublicInputs.previousArchiveRoot = checkpoints[fromCheckpoint - 2].endArchiveRoot;
     ourPublicInputs.endArchiveRoot = checkpoints[toCheckpoint - 1].endArchiveRoot;
 
@@ -624,7 +623,7 @@ describe('prover-node-publisher', () => {
   });
 
   it('handles reverted txs correctly', async () => {
-    const checkpoints = [RootRollupPublicInputs.random(), RootRollupPublicInputs.random()];
+    const checkpoints = [makeEpochProofPublicInputs(1), makeEpochProofPublicInputs(17)];
 
     // Return the tips specified by the test
     rollup.getTips.mockResolvedValue({
@@ -653,7 +652,7 @@ describe('prover-node-publisher', () => {
 
     // We have built a rollup proof of the range fromCheckpoint - toCheckpoint
     // so we need to set our archives and hashes accordingly
-    const ourPublicInputs = RootRollupPublicInputs.random();
+    const ourPublicInputs = makeEpochProofPublicInputs(1601);
     ourPublicInputs.previousArchiveRoot = checkpoints[0].endArchiveRoot ?? Fr.ZERO;
     ourPublicInputs.endArchiveRoot = checkpoints[1].endArchiveRoot ?? Fr.ZERO;
 

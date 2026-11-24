@@ -8,20 +8,12 @@ import type { Logger } from '@aztec-labs/foundation/log';
 import { type PromiseWithResolvers, promiseWithResolvers } from '@aztec-labs/foundation/promise';
 import type { Tuple } from '@aztec-labs/foundation/serialize';
 import { type DateProvider, Timer } from '@aztec-labs/foundation/timer';
-import { getVKTreeRoot } from '@aztec-labs/noir-protocol-circuits-types/vk-tree';
-import { protocolContractsHash } from '@aztec-labs/protocol-contracts';
 import type { EpochProverFactory } from '@aztec-labs/prover-client';
-import type {
-  CheckpointSubTreeOrchestrator,
-  CheckpointSubTreeProofs,
-  ChonkCache,
-} from '@aztec-labs/prover-client/orchestrator';
 import type { PublicProcessor, PublicProcessorFactory } from '@aztec-labs/simulator/server';
 import { PublicSimulatorConfig } from '@aztec-labs/stdlib/avm';
 import type { L2Block } from '@aztec-labs/stdlib/block';
 import type { Checkpoint } from '@aztec-labs/stdlib/checkpoint';
 import type { ForkMerkleTreeOperations, ITxProvider } from '@aztec-labs/stdlib/interfaces/server';
-import { CheckpointConstantData } from '@aztec-labs/stdlib/rollup';
 import { MerkleTreeId } from '@aztec-labs/stdlib/trees';
 import type { BlockHeader, ProcessedTx, Tx, TxHash } from '@aztec-labs/stdlib/tx';
 
@@ -30,8 +22,6 @@ import type { ProverNodeJobMetrics } from '../metrics.js';
 /** Dependencies a `CheckpointProver` needs at construction. */
 export type CheckpointProverDeps = {
   proverFactory: EpochProverFactory;
-  /** Shared chonk-verifier cache. Survives across all sessions / epochs. */
-  chonkCache: ChonkCache;
   publicProcessorFactory: PublicProcessorFactory;
   dbProvider: Pick<ForkMerkleTreeOperations, 'fork'>;
   txProvider: ITxProvider;
@@ -44,13 +34,13 @@ export type CheckpointProverDeps = {
   /** Public processor deadline. */
   deadline: Date | undefined;
   /**
-   * Fired once when the prover's block proofs reject for a genuine (non-cancel) reason — a sub-tree
+   * Fired once when the prover's execution rejects for a genuine (non-cancel) reason — an execution
    * fault or a prune-induced fork fault. Useful for performing post mortem on failures.
    */
   onFailed?: (prover: CheckpointProver) => void;
   /**
    * Test-only hook: if set, invoked at the start of checkpoint execution instead of proving. Lets e2e
-   * tests force a sub-tree failure (it should throw) to exercise the checkpoint failure/upload path.
+   * tests force an execution failure (it should throw) to exercise the checkpoint failure/upload path.
    */
   checkpointProveOverride?: () => Promise<never>;
   log: Logger;
@@ -85,16 +75,15 @@ export type CheckpointProverArgs = {
  * produce the same archive — so a reorg branch, or a replacement built on the same
  * predecessor but with different content, keys to a distinct prover.
  *
- * The prover eagerly starts its own tx gather and sub-tree work in the constructor, so
- * callers only need to call `whenSubTreeProofsReady()` to obtain the resulting block-rollup
- * and InboxParity proofs.
+ * The prover eagerly starts its own tx gather and execution in the constructor, so
+ * callers only need to call `whenExecuted()` to learn that the checkpoint was executed.
  *
- * A CheckpointProver does not survive a prune: its sub-tree work forks world-state per
+ * A CheckpointProver does not survive a prune: its execution forks world-state per
  * block, and an L1 prune of a base block faults those reads. The store therefore cancels and
  * discards a prover when its checkpoint is pruned, and a re-add (even of identical content)
  * constructs a fresh prover.
  *
- * `cancel()` is idempotent. It aborts the gather + sub-tree, rejects the block-proof
+ * `cancel()` is idempotent. It aborts the gather + execution, rejects the execution
  * promise, and exposes a `whenDone()` that resolves once teardown has unwound.
  */
 export class CheckpointProver {
@@ -108,30 +97,25 @@ export class CheckpointProver {
   readonly previousInboxRollingHash: Fr;
   readonly previousArchiveSiblingPath: Tuple<Fr, typeof ARCHIVE_HEIGHT>;
 
-  /** Resolved by the sub-tree on success, rejected on cancel/failure. Carries the block proofs plus the checkpoint's
-   * InboxParity proof (which feeds the checkpoint root in the top tree). */
-  private readonly subTreeProofs: PromiseWithResolvers<CheckpointSubTreeProofs> = promiseWithResolvers();
+  /** Resolved once every block of the checkpoint was executed, rejected on cancel/failure. */
+  private readonly executed: PromiseWithResolvers<void> = promiseWithResolvers();
 
   // Three independent lifecycle facts — deliberately not collapsed into one status enum, because several
   // combinations are legal and relied on: a prover can be `completed` and then `cancelled` (routine
-  // teardown of an already-proven checkpoint), or `completed` and then `failed` (block proving was
-  // enqueued, but the sub-tree subsequently faulted). Only `failed` + `cancelled` is excluded — a cancel
-  // is not a failure (enforced in `failSubTreeProofs`).
-  /** Block-level proving was fully *enqueued* (a progress marker; the sub-tree may still be proving). */
+  // teardown of an already-executed checkpoint), or `completed` and then `failed`. Only `failed` + `cancelled`
+  // is excluded — a cancel is not a failure (enforced in `failExecution`).
+  /** Every block of the checkpoint was executed. */
   private completed = false;
-  /** Block proofs rejected for a genuine (non-cancel) reason — a sub-tree or prune-induced fork fault. */
+  /** Execution rejected for a genuine (non-cancel) reason — an execution or prune-induced fork fault. */
   private failed = false;
   /** The prover was torn down (prune / reap / shutdown). */
   private cancelled = false;
-  private subTree?: CheckpointSubTreeOrchestrator;
   private readonly abortController = new AbortController();
 
   /** Tracks the eager gather+execute task so `cancel()` and `whenDone()` can await its unwind. */
   private readonly runPromise: Promise<void>;
   /** Tracks the cancel-driven teardown so `whenDone()` can await it. */
   private cancelPromise?: Promise<void>;
-  /** Tracks the success-driven sub-tree teardown (once block proofs are captured) so `whenDone()` can await it. */
-  private teardownPromise?: Promise<void>;
 
   constructor(
     args: CheckpointProverArgs,
@@ -146,9 +130,9 @@ export class CheckpointProver {
     this.previousInboxRollingHash = args.previousInboxRollingHash;
     this.previousArchiveSiblingPath = args.previousArchiveSiblingPath;
     this.id = CheckpointProver.idFor(args.checkpoint);
-    // Mark subTreeProofs as observed so a cancel that lands before any consumer awaits
+    // Mark executed as observed so a cancel that lands before any consumer awaits
     // does not surface as an unhandled rejection.
-    this.subTreeProofs.promise.catch(() => {});
+    this.executed.promise.catch(() => {});
     deps.log.info(`Created CheckpointProver ${this.id}`, {
       checkpointNumber: this.checkpoint.number,
       epochNumber: this.epochNumber,
@@ -157,7 +141,7 @@ export class CheckpointProver {
       l1ToL2MessageCount: this.l1ToL2Messages.length,
       archiveRoot: this.checkpoint.archive.root.toString(),
     });
-    // Kick off the eager gather + sub-tree pipeline.
+    // Kick off the eager gather + execution pipeline.
     this.runPromise = this.gatherAndExecute();
   }
 
@@ -175,9 +159,8 @@ export class CheckpointProver {
   }
 
   /**
-   * True once this prover's block proofs have rejected for a genuine (non-cancel) reason — a sub-tree
-   * proving fault or a prune-induced world-state fork fault. A failed prover cannot produce its block
-   * proofs, so the reconciler must not build (or rebuild) an EpochSession over it; it is cleared only by
+   * True once this prover's execution has rejected for a genuine (non-cancel) reason — an execution
+   * fault or a prune-induced world-state fork fault. A failed prover cannot be proven, so the reconciler must not build (or rebuild) an EpochSession over it; it is cleared only by
    * a prune/re-add replacing it with a fresh prover, or by expiry reaping it.
    */
   public isFailed(): boolean {
@@ -189,26 +172,16 @@ export class CheckpointProver {
     return this.abortController.signal;
   }
 
-  /** Promise that resolves with the block-rollup proofs and InboxParity proof for this checkpoint (or rejects). */
-  public whenSubTreeProofsReady(): Promise<CheckpointSubTreeProofs> {
-    return this.subTreeProofs.promise;
+  /** Promise that resolves once this checkpoint was executed (or rejects). */
+  public whenExecuted(): Promise<void> {
+    return this.executed.promise;
   }
 
   /** Resolves when all in-flight work for this prover has fully unwound. */
   public async whenDone(): Promise<void> {
     await this.runPromise.catch(() => {});
-    // `runPromise` resolves once block-level proving is *enqueued*, but the sub-tree's proofs (and the
-    // success-driven teardown they trigger) land later, on the `getSubTreeResult()` callback. Awaiting
-    // `subTreeProofs` here bridges that gap: on success the callback resolves `subTreeProofs` and then
-    // synchronously sets `teardownPromise` before this await resumes, so the teardown is observable
-    // below; on failure/cancel `subTreeProofs` rejects and teardown is driven by the `finally`/cancel
-    // paths already awaited via `runPromise`/`cancelPromise`.
-    await this.subTreeProofs.promise.catch(() => {});
     if (this.cancelPromise) {
       await this.cancelPromise;
-    }
-    if (this.teardownPromise) {
-      await this.teardownPromise;
     }
   }
 
@@ -229,16 +202,16 @@ export class CheckpointProver {
       this.deps.log.error(`Error in CheckpointProver ${this.id}`, err, {
         checkpointNumber: this.checkpoint.number,
       });
-      this.failSubTreeProofs(err instanceof Error ? err : new Error(String(err)));
+      this.failExecution(err instanceof Error ? err : new Error(String(err)));
     }
   }
 
   /**
-   * Rejects the sub-tree proof promise and, unless this is a cancellation, records the prover as failed so
+   * Rejects the execution promise and, unless this is a cancellation, records the prover as failed so
    * the reconciler won't build an EpochSession over it. First rejection wins, so a later duplicate reject
    * (e.g. the executeCheckpoint `finally`) is a harmless no-op.
    */
-  private failSubTreeProofs(err: Error): void {
+  private failExecution(err: Error): void {
     if (!this.cancelled && !this.failed) {
       this.failed = true;
       // Notify the owner so it can upload a post-mortem for this checkpoint. Fire-and-forget: the
@@ -249,7 +222,7 @@ export class CheckpointProver {
         this.deps.log.error(`Error in CheckpointProver onFailed callback for ${this.id}`, err);
       }
     }
-    this.subTreeProofs.reject(err);
+    this.executed.reject(err);
   }
 
   /**
@@ -303,30 +276,16 @@ export class CheckpointProver {
   private async executeCheckpoint(txs: Map<string, Tx>): Promise<void> {
     const signal = this.abortController.signal;
     const checkpointTimer = new Timer();
-    let subTreeStarted = false;
 
     try {
-      // Test hook: force a sub-tree failure to exercise the checkpoint failure/upload path.
+      // Test hook: force an execution failure to exercise the checkpoint failure/upload path.
       if (this.deps.checkpointProveOverride) {
         await this.deps.checkpointProveOverride();
       }
 
-      // The gathered txs are consumed locally below (public processing + sub-tree) and then dropped.
+      // The gathered txs are consumed locally below (public processing) and then dropped.
       // They are deliberately not retained on the instance: the tx pool is the durable source and
       // `getTxsForUpload` re-fetches them by hash if a post-mortem upload needs them.
-
-      const { chainId, version } = this.checkpoint.blocks[0].header.globalVariables;
-      const checkpointConstants = CheckpointConstantData.from({
-        chainId,
-        version,
-        vkTreeRoot: getVKTreeRoot(),
-        protocolContractsHash: protocolContractsHash,
-        proverId: this.deps.proverId.toField(),
-        slotNumber: this.checkpoint.header.slotNumber,
-        coinbase: this.checkpoint.header.coinbase,
-        feeRecipient: this.checkpoint.header.feeRecipient,
-        gasFees: this.checkpoint.header.gasFees,
-      });
 
       this.deps.log.info(`Starting processing checkpoint ${this.checkpoint.number}`, {
         checkpointNumber: this.checkpoint.number,
@@ -334,65 +293,8 @@ export class CheckpointProver {
         blockCount: this.checkpoint.blocks.length,
       });
 
-      // Structural validation of the checkpoint's message span runs before any proof work starts. Verifier jobs go
-      // into a shared cache that outlives this checkpoint's sub-tree, so a job started before the span is checked
-      // survives the cancellation that follows and keeps proving for a checkpoint nothing will accept.
+      // Structural validation of the checkpoint's message span runs before any block is executed.
       const messagesPerBlock = this.sliceMessagesPerBlock();
-
-      this.subTree = await this.deps.proverFactory.createCheckpointSubTreeOrchestrator(
-        this.deps.chonkCache,
-        this.epochNumber,
-        checkpointConstants,
-        this.l1ToL2Messages,
-        this.previousInboxRollingHash,
-        this.checkpoint.blocks.length,
-        this.previousBlockHeader,
-      );
-      subTreeStarted = true;
-      // Bridge the sub-tree's result onto subTreeProofs.
-      void this.subTree.getSubTreeResult().then(
-        async result => {
-          // Empty-block proofs can finish before execution reaches addTxs or setBlockCompleted.
-          // Keep the sub-tree alive and withhold success until block processing has also succeeded.
-          await this.runPromise;
-          if (!this.completed || this.failed || signal.aborted) {
-            return;
-          }
-          this.deps.log.info(`Sub-tree block proofs ready for checkpoint ${this.checkpoint.number}`, {
-            checkpointNumber: this.checkpoint.number,
-            blockProofCount: result.blockProofOutputs.length,
-          });
-          // Spans processing + proving (from executeCheckpoint start, after tx gathering) to proofs ready.
-          this.deps.metrics.recordCheckpointProving(checkpointTimer.ms());
-          this.subTreeProofs.resolve({
-            blockProofOutputs: result.blockProofOutputs,
-            inboxParityProof: result.inboxParityProof,
-          });
-          // Release the sub-tree orchestrator now that its output is captured. The block-proof and
-          // InboxParity proofs survive via the resolved promise; everything else the sub-tree held — per-tx
-          // AVM inputs, and the base/merge/parity proof trees — is dead once proving completes, yet the
-          // prover is retained for the whole proof-submission window. Dropping it here is what stops that
-          // retention from accumulating across every proven checkpoint. Post-completion consumers (the
-          // top-tree job, a rebuilt EpochSession, failure upload) read only `whenSubTreeProofsReady()` and
-          // this prover's own fields (`checkpoint`, `txs`, headers, sibling paths), never the sub-tree.
-          this.teardownPromise = this.teardownSubTree();
-        },
-        err => this.failSubTreeProofs(err instanceof Error ? err : new Error(String(err))),
-      );
-      if (signal.aborted) {
-        return;
-      }
-
-      const allTxs = this.checkpoint.blocks.flatMap(block =>
-        block.body.txEffects.map(txEffect => txs.get(txEffect.txHash.toString())!),
-      );
-      const publicTxs = allTxs.filter(tx => tx?.data.forPublic);
-      if (publicTxs.length > 0) {
-        await this.subTree.startChonkVerifierCircuits(publicTxs);
-        if (signal.aborted) {
-          return;
-        }
-      }
 
       for (let blockIndex = 0; blockIndex < this.checkpoint.blocks.length; blockIndex++) {
         const blockTimer = new Timer();
@@ -400,11 +302,6 @@ export class CheckpointProver {
         const globalVariables = block.header.globalVariables;
         const blockTxs = this.getTxsForBlock(block, txs);
         const blockMessages = messagesPerBlock[blockIndex];
-
-        await this.subTree.startNewBlock(block.number, globalVariables.timestamp, blockTxs.length, blockMessages);
-        if (signal.aborted) {
-          return;
-        }
 
         const db = await this.createFork(BlockNumber(block.number - 1), blockMessages);
         try {
@@ -420,11 +317,7 @@ export class CheckpointProver {
             collectStatistics: false,
           });
           const publicProcessor = this.deps.publicProcessorFactory.create(db, globalVariables, config);
-          const processed = await this.processTxs(publicProcessor, blockTxs);
-          if (signal.aborted) {
-            return;
-          }
-          await this.subTree.addTxs(processed);
+          await this.processTxs(publicProcessor, blockTxs);
         } finally {
           await db.close();
         }
@@ -432,30 +325,21 @@ export class CheckpointProver {
           return;
         }
 
-        await this.subTree.setBlockCompleted(block.number, block.header);
         this.deps.metrics.recordBlockProcessing(blockTimer.ms());
-        if (signal.aborted) {
-          return;
-        }
       }
 
       this.completed = true;
       const numTxs = this.checkpoint.blocks.reduce((acc, block) => acc + block.body.txEffects.length, 0);
       this.deps.metrics.recordCheckpointProcessing(checkpointTimer.ms(), this.checkpoint.blocks.length, numTxs);
-      this.deps.log.info(
-        `Finished enqueueing block-level proving for checkpoint ${this.checkpoint.number} in ${checkpointTimer.ms()}ms`,
-        {
-          checkpointNumber: this.checkpoint.number,
-          blockCount: this.checkpoint.blocks.length,
-          durationMs: checkpointTimer.ms(),
-        },
-      );
+      this.deps.log.info(`Finished executing checkpoint ${this.checkpoint.number} in ${checkpointTimer.ms()}ms`, {
+        checkpointNumber: this.checkpoint.number,
+        blockCount: this.checkpoint.blocks.length,
+        durationMs: checkpointTimer.ms(),
+      });
+      this.executed.resolve();
     } finally {
       if (!this.completed) {
-        if (subTreeStarted) {
-          await this.teardownSubTree();
-        }
-        this.failSubTreeProofs(new Error(`Checkpoint ${this.id} did not complete block processing`));
+        this.failExecution(new Error(`Checkpoint ${this.id} did not complete block processing`));
       }
     }
   }
@@ -506,11 +390,10 @@ export class CheckpointProver {
   }
 
   /**
-   * Mark cancelled. Idempotent. Aborts in-flight work, rejects the block-proof promise,
-   * and kicks off a background teardown of the sub-tree. The teardown promise is exposed
-   * via `whenDone()`.
+   * Mark cancelled. Idempotent. Aborts in-flight work and rejects the execution promise. The teardown promise is
+   * exposed via `whenDone()`.
    *
-   * `routine` distinguishes a post-finalize teardown (sub-tree already proven, fires
+   * `routine` distinguishes a post-finalize teardown (checkpoint already executed, fires
    * once at prover exit) from a real abort (reorg, prune, deadline). Behaviour is
    * identical either way; the flag only adjusts log verbosity.
    */
@@ -533,37 +416,8 @@ export class CheckpointProver {
       });
     }
     this.abortController.abort();
-    this.subTreeProofs.reject(new Error(`Checkpoint ${this.id} cancelled`));
-    this.cancelPromise = this.runCancel().catch(() => {});
-  }
-
-  private async runCancel(): Promise<void> {
-    if (this.subTree) {
-      try {
-        this.subTree.cancel();
-      } catch (err) {
-        this.deps.log.error('Error cancelling sub-tree', err);
-      }
-    }
-    await this.runPromise.catch(() => {});
-    if (this.subTree) {
-      await this.teardownSubTree();
-    }
-  }
-
-  private async teardownSubTree(): Promise<void> {
-    const { subTree } = this;
-    this.subTree = undefined;
-    if (subTree) {
-      this.deps.log.debug(`Tearing down sub-tree for checkpoint ${this.checkpoint.number}`, {
-        checkpointNumber: this.checkpoint.number,
-      });
-      try {
-        await subTree.stop();
-      } catch (err) {
-        this.deps.log.error('Error stopping sub-tree', err);
-      }
-    }
+    this.executed.reject(new Error(`Checkpoint ${this.id} cancelled`));
+    this.cancelPromise = this.runPromise.catch(() => {});
   }
 
   private getTxsForBlock(block: L2Block, txs: Map<string, Tx>): Tx[] {

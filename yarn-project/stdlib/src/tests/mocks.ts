@@ -57,7 +57,6 @@ import { CheckpointProposal } from '../p2p/checkpoint_proposal.js';
 import { ConsensusPayload } from '../p2p/consensus_payload.js';
 import { type CoordinationSignatureContext, getHashedSignaturePayloadTypedData } from '../p2p/signature_utils.js';
 import { ChonkProof } from '../proofs/chonk_proof.js';
-import { ProvingRequestType } from '../proofs/proving_request_type.js';
 import { CheckpointHeader } from '../rollup/checkpoint_header.js';
 import { AppendOnlyTreeSnapshot } from '../trees/append_only_tree_snapshot.js';
 import {
@@ -78,7 +77,6 @@ import { TxEffect } from '../tx/tx_effect.js';
 import { TxHash } from '../tx/tx_hash.js';
 import { DEV_VERSION } from '../update-checker/dev_version.js';
 import {
-  makeAvmCircuitInputs,
   makeAztecAddress,
   makeBlockHeader,
   makeCheckpointHeader,
@@ -344,9 +342,6 @@ export async function mockProcessedTx({
     // be a problem for the tests.
     avmOutput.transactionFee = transactionFee;
 
-    const avmCircuitInputs = await makeAvmCircuitInputs(seed + 0x3000, { publicInputs: avmOutput });
-    avmCircuitInputs.hints.startingTreeRoots.l1ToL2MessageTree = newL1ToL2Snapshot;
-
     const gasUsed = {
       totalGas: Gas.empty(),
       teardownGas: Gas.empty(),
@@ -368,10 +363,6 @@ export async function mockProcessedTx({
     return makeProcessedTxFromTxWithPublicCalls(
       tx,
       globalVariables,
-      {
-        type: ProvingRequestType.PUBLIC_VM,
-        inputs: avmCircuitInputs,
-      },
       publicTxEffect,
       gasUsed,
       RevertCode.OK,

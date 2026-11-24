@@ -26,7 +26,7 @@ export class InlineProofStore implements ProofStore {
     type: T,
     inputs: ProvingJobInputsMap[T],
   ): Promise<ProofUri> {
-    const jobInputs = { type, inputs } as ProvingJobInputs;
+    const jobInputs = { type, inputs } as unknown as ProvingJobInputs;
     return Promise.resolve(this.encode(jobInputs));
   }
 
@@ -35,7 +35,7 @@ export class InlineProofStore implements ProofStore {
     type: T,
     result: ProvingJobResultsMap[T],
   ): Promise<ProofUri> {
-    const jobResult = { type, result } as ProvingJobResult;
+    const jobResult = { type, result } as unknown as ProvingJobResult;
     return Promise.resolve(this.encode(jobResult));
   }
 

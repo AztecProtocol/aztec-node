@@ -15,7 +15,7 @@ import { bufferToHex } from '@aztec-labs/foundation/string';
 import { Timer } from '@aztec-labs/foundation/timer';
 import type { PublisherConfig, TxSenderConfig } from '@aztec-labs/sequencer-client';
 import type { Proof } from '@aztec-labs/stdlib/proofs';
-import type { CheckpointHeader, RootRollupPublicInputs } from '@aztec-labs/stdlib/rollup';
+import type { CheckpointHeader, EpochProofPublicInputs } from '@aztec-labs/stdlib/rollup';
 import type { L1PublishProofStats } from '@aztec-labs/stdlib/stats';
 import { type TelemetryClient, getTelemetryClient } from '@aztec-labs/telemetry-client';
 import { type Hex, type TransactionReceipt, encodeFunctionData, formatEther, formatGwei } from 'viem';
@@ -88,7 +88,7 @@ export class ProverNodePublisher {
     epochNumber: EpochNumber;
     fromCheckpoint: CheckpointNumber;
     toCheckpoint: CheckpointNumber;
-    publicInputs: RootRollupPublicInputs;
+    publicInputs: EpochProofPublicInputs;
     proof: Proof;
     blobOpening: EpochBlobOpening;
     attestations: ViemCommitteeAttestations;
@@ -107,7 +107,7 @@ export class ProverNodePublisher {
     // spend gas on one. Reachable when re-running an epoch we have already submitted a proof for, which is
     // not a failure: our reward shares for it are already registered. The one exception is a full-epoch proof
     // replacing a non-full registration, which is the only way to get the activity-score increase for the epoch.
-    const proverId = EthAddress.fromField(publicInputs.constants.proverId);
+    const proverId = EthAddress.fromField(publicInputs.proverId);
     const length = toCheckpoint - fromCheckpoint + 1;
     const [registered, registeredFullEpoch] = await Promise.all([
       this.rollupContract.getHasSubmittedProof(epochNumber, length, proverId),
@@ -189,7 +189,7 @@ export class ProverNodePublisher {
   private async validateEpochProofSubmission(args: {
     fromCheckpoint: CheckpointNumber;
     toCheckpoint: CheckpointNumber;
-    publicInputs: RootRollupPublicInputs;
+    publicInputs: EpochProofPublicInputs;
     proof: Proof;
     blobOpening: EpochBlobOpening;
     attestations: ViemCommitteeAttestations;
@@ -266,7 +266,7 @@ export class ProverNodePublisher {
     epochNumber: EpochNumber;
     fromCheckpoint: CheckpointNumber;
     toCheckpoint: CheckpointNumber;
-    publicInputs: RootRollupPublicInputs;
+    publicInputs: EpochProofPublicInputs;
     proof: Proof;
     blobOpening: EpochBlobOpening;
     attestations: ViemCommitteeAttestations;
@@ -317,7 +317,7 @@ export class ProverNodePublisher {
     args: {
       fromCheckpoint: CheckpointNumber;
       toCheckpoint: CheckpointNumber;
-      publicInputs: RootRollupPublicInputs;
+      publicInputs: EpochProofPublicInputs;
       proof: Proof;
       blobOpening: EpochBlobOpening;
       attestations: ViemCommitteeAttestations;
@@ -337,7 +337,7 @@ export class ProverNodePublisher {
       fromCheckpoint: CheckpointNumber;
       toCheckpoint: CheckpointNumber;
       deadline?: Date;
-      publicInputs: RootRollupPublicInputs;
+      publicInputs: EpochProofPublicInputs;
       proof: Proof;
       blobOpening: EpochBlobOpening;
       attestations: ViemCommitteeAttestations;
@@ -401,7 +401,7 @@ export class ProverNodePublisher {
     args: {
       fromCheckpoint: CheckpointNumber;
       toCheckpoint: CheckpointNumber;
-      publicInputs: RootRollupPublicInputs;
+      publicInputs: EpochProofPublicInputs;
       proof: Proof;
       blobOpening: EpochBlobOpening;
       attestations: ViemCommitteeAttestations;
@@ -427,14 +427,14 @@ export class ProverNodePublisher {
     }
   }
 
-  private getEpochProofArgs(publicInputs: RootRollupPublicInputs) {
+  private getEpochProofArgs(publicInputs: EpochProofPublicInputs) {
     return {
       previousArchive: publicInputs.previousArchiveRoot.toString(),
       endArchive: publicInputs.endArchiveRoot.toString(),
       outHash: publicInputs.outHash.toString(),
       previousInboxRollingHash: publicInputs.previousInboxRollingHash.toString(),
       endInboxRollingHash: publicInputs.endInboxRollingHash.toString(),
-      proverId: EthAddress.fromField(publicInputs.constants.proverId).toString(),
+      proverId: EthAddress.fromField(publicInputs.proverId).toString(),
     };
   }
 
@@ -442,7 +442,7 @@ export class ProverNodePublisher {
     args: {
       fromCheckpoint: CheckpointNumber;
       toCheckpoint: CheckpointNumber;
-      publicInputs: RootRollupPublicInputs;
+      publicInputs: EpochProofPublicInputs;
       proof: Proof;
       blobOpening: EpochBlobOpening;
       attestations: ViemCommitteeAttestations;

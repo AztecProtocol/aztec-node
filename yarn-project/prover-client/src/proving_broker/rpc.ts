@@ -11,7 +11,7 @@ import {
   type ProvingJobProducer,
   ProvingJobStatus,
 } from '@aztec-labs/stdlib/interfaces/server';
-import { ProvingRequestType } from '@aztec-labs/stdlib/proofs';
+import { ProvingRequestTypeSchema } from '@aztec-labs/stdlib/proofs';
 import { type ApiSchemaFor, optional } from '@aztec-labs/stdlib/schemas';
 import { type ComponentsVersions, getVersioningResponseHandler } from '@aztec-labs/stdlib/versioning';
 import { makeTracedFetch } from '@aztec-labs/telemetry-client';
@@ -45,7 +45,7 @@ const MAX_COMPLETED_JOBS_QUERY_LEN = 32_768;
 // only by the request body, so a caller could send a huge list the broker clones, sorts, and scans each poll.
 export const ProvingJobFilterSchema = z.object({
   allowNewJobs: z.boolean().optional(),
-  allowList: z.array(z.nativeEnum(ProvingRequestType)).max(provingRequestTypeCount),
+  allowList: z.array(ProvingRequestTypeSchema).max(provingRequestTypeCount),
 });
 
 const GetProvingJobResponse = z.object({
@@ -89,7 +89,7 @@ export const ProvingJobBrokerSchema: ApiSchemaFor<ProvingJobBroker> = {
 
 export const ProvingJobBrokerDebugSchema: ApiSchemaFor<ProvingJobBrokerDebug> = {
   replayProvingJob: z.function({
-    input: z.tuple([ProvingJobId, z.nativeEnum(ProvingRequestType), EpochNumberSchema, ProofUri]),
+    input: z.tuple([ProvingJobId, ProvingRequestTypeSchema, EpochNumberSchema, ProofUri]),
     output: ProvingJobStatus,
   }),
 };

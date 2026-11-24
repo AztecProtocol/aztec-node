@@ -1,6 +1,5 @@
 import { getTimestampRangeForEpoch } from '@aztec-labs/aztec.js/block';
 import type { Logger } from '@aztec-labs/aztec.js/log';
-import { BatchedBlob } from '@aztec-labs/blob-lib/types';
 import { RollupContract } from '@aztec-labs/ethereum/contracts';
 import type { Delayer } from '@aztec-labs/ethereum/l1-tx-utils';
 import { ChainMonitor } from '@aztec-labs/ethereum/test';
@@ -12,7 +11,7 @@ import type { TestProverNode } from '@aztec-labs/prover-node/test';
 import type { SequencerEvents } from '@aztec-labs/sequencer-client';
 import { type L1RollupConstants, getEpochAtSlot } from '@aztec-labs/stdlib/epoch-helpers';
 import { Proof } from '@aztec-labs/stdlib/proofs';
-import { RootRollupPublicInputs } from '@aztec-labs/stdlib/rollup';
+import { makeEpochProofPublicInputs } from '@aztec-labs/stdlib/testing';
 import { jest } from '@jest/globals';
 
 import type { EndToEndContext } from '../../fixtures/utils.js';
@@ -125,7 +124,7 @@ describe('single-node/proving/proof_fails', () => {
     logger.warn(`Test succeeded`);
   });
 
-  // Injects a sleep delay into each top tree's prove() (patched via createTopTreeOrchestrator with a jest
+  // Injects a sleep delay into each epoch prove() (patched via createEpochZkvmProver with a jest
   // spy), holding the prover mid-prove until the chain is warped past the epoch 1 deadline so the prover
   // misses it. Asserts that after the gated prove resolves, no proof tx was submitted (the prover aborted),
   // and the proven checkpoint number remained 0 through epoch 1.
@@ -138,43 +137,35 @@ describe('single-node/proving/proof_fails', () => {
     proverDelayer = testProverNode.getDelayer()!;
 
     // Inject a delay in prover node proving equal to the length of an epoch, to make sure deadline will be hit.
-    // Patches `createTopTreeOrchestrator` so each top tree's `prove()` is replaced with a delayed
+    // Patches `createEpochZkvmProver` so each epoch prover's `prove()` is replaced with a delayed
     // synthetic proof
     const epochProverManager = testProverNode.prover;
-    const originalCreateTopTree = epochProverManager.createTopTreeOrchestrator.bind(epochProverManager);
+    const originalCreateZkvmProver = epochProverManager.createEpochZkvmProver.bind(epochProverManager);
     const finalizeEpochPromise = promiseWithResolvers<void>();
     // Resolved the moment the gated prove() actually begins sleeping, so the body can warp the chain
     // to the epoch-2 deadline only once the prover is provably mid-prove (and therefore cannot submit
     // a proof before the deadline). Without this gate a warp could race ahead of proving start.
     const proveSleepStarted = promiseWithResolvers<void>();
     let hasFinalizeEpochWaited = false;
-    jest.spyOn(epochProverManager, 'createTopTreeOrchestrator').mockImplementation(() => {
-      const topTree = originalCreateTopTree();
-      jest.spyOn(topTree, 'prove').mockImplementation(async () => {
+    jest.spyOn(epochProverManager, 'createEpochZkvmProver').mockImplementation(() => {
+      const zkvmProver = originalCreateZkvmProver();
+      jest.spyOn(zkvmProver, 'prove').mockImplementation(async () => {
         if (!hasFinalizeEpochWaited) {
           // Note the following is very fragile, as it relies on timing. The sleep only has to outlast
           // the wall-clock gap from here to the epoch-2 boundary, which the body collapses to a couple
           // of slots by warping. Five slots leaves comfortable margin over that warped gap while
           // keeping the post-deadline tail (the finalizeEpochPromise wait below) short.
           const seconds = L2_SLOT_DURATION_IN_S * 5; // Forgive me for I have sinned.
-          logger.warn(`Top-tree prove: sleeping ${seconds}s.`);
+          logger.warn(`Epoch prove: sleeping ${seconds}s.`);
           proveSleepStarted.resolve();
           await sleep(seconds * 1000);
         }
         hasFinalizeEpochWaited = true;
-        logger.warn(`Top-tree prove: returning.`);
+        logger.warn(`Epoch prove: returning.`);
         finalizeEpochPromise.resolve();
-        const ourPublicInputs = RootRollupPublicInputs.random();
-        const ourBatchedBlob = new BatchedBlob(
-          ourPublicInputs.blobPublicInputs.blobCommitmentsHash,
-          ourPublicInputs.blobPublicInputs.z,
-          ourPublicInputs.blobPublicInputs.y,
-          ourPublicInputs.blobPublicInputs.c,
-          ourPublicInputs.blobPublicInputs.c.negate(), // Fill with dummy value for Q
-        );
-        return { publicInputs: ourPublicInputs, proof: Proof.empty(), batchedBlobInputs: ourBatchedBlob };
+        return { publicInputs: makeEpochProofPublicInputs(), proof: Proof.empty() };
       });
-      return topTree;
+      return zkvmProver;
     });
     context.proverNode = proverNode;
 

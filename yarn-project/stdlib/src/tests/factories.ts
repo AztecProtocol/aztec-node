@@ -1,21 +1,9 @@
 import {
-  makeBlobAccumulator,
-  makeFinalBlobAccumulator,
-  makeFinalBlobBatchingChallenges,
-  makeSpongeBlob,
-} from '@aztec-labs/blob-lib/testing';
-import {
-  ARCHIVE_HEIGHT,
-  CHONK_PROOF_LENGTH,
   CONTRACT_CLASS_LOG_SIZE_IN_FIELDS,
-  INBOX_PARITY_SIZE_SMALL,
-  L1_TO_L2_MSG_TREE_HEIGHT,
-  MAX_CHECKPOINTS_PER_EPOCH,
   MAX_CONTRACT_CLASS_LOGS_PER_TX,
   MAX_ENQUEUED_CALLS_PER_CALL,
   MAX_ENQUEUED_CALLS_PER_TX,
   MAX_KEY_VALIDATION_REQUESTS_PER_CALL,
-  MAX_L1_TO_L2_MSGS_PER_BLOCK,
   MAX_L1_TO_L2_MSGS_PER_CHECKPOINT,
   MAX_L2_TO_L1_MSGS_PER_CALL,
   MAX_L2_TO_L1_MSGS_PER_TX,
@@ -32,14 +20,8 @@ import {
   MAX_PROTOCOL_CONTRACTS,
   MAX_PUBLIC_DATA_UPDATE_REQUESTS_PER_TX,
   MAX_TOTAL_PUBLIC_DATA_UPDATE_REQUESTS_PER_TX,
-  NESTED_RECURSIVE_ROLLUP_HONK_PROOF_LENGTH,
-  NOTE_HASH_SUBTREE_ROOT_SIBLING_PATH_LENGTH,
-  NULLIFIER_SUBTREE_ROOT_SIBLING_PATH_LENGTH,
   NULLIFIER_TREE_HEIGHT,
   PRIVATE_LOG_SIZE_IN_FIELDS,
-  PUBLIC_DATA_TREE_HEIGHT,
-  RECURSIVE_ROLLUP_HONK_PROOF_LENGTH,
-  VK_TREE_HEIGHT,
 } from '@aztec-labs/constants';
 import { type FieldsOf, makeTuple } from '@aztec-labs/foundation/array';
 import { BlockNumber, CheckpointNumber, SlotNumber, TreeLeafIndex } from '@aztec-labs/foundation/branded-types';
@@ -51,7 +33,6 @@ import { GrumpkinScalar, Point } from '@aztec-labs/foundation/curves/grumpkin';
 import { EthAddress } from '@aztec-labs/foundation/eth-address';
 import type { Bufferable, Serializable, Tuple } from '@aztec-labs/foundation/serialize';
 import { bufferToHex } from '@aztec-labs/foundation/string';
-import { MembershipWitness } from '@aztec-labs/foundation/trees';
 import { Buffer } from 'buffer';
 
 import { FunctionSelector } from '../abi/function_selector.js';
@@ -130,33 +111,10 @@ import { MessagingSecret } from '../logs/messaging_secret.js';
 import { OnchainDeliveryMode } from '../logs/onchain_delivery_mode.js';
 import { PrivateLog } from '../logs/private_log.js';
 import { FlatPublicLogs, PublicLog } from '../logs/public_log.js';
-import { L1ToL2MessageBundle } from '../messaging/l1_to_l2_message_bundle.js';
-import { L1ToL2MessageSponge } from '../messaging/l1_to_l2_message_sponge.js';
 import { CountedL2ToL1Message, L2ToL1Message, ScopedL2ToL1Message } from '../messaging/l2_to_l1_message.js';
-import { InboxParityPrivateInputs } from '../parity/inbox_parity_private_inputs.js';
-import { ParityPublicInputs } from '../parity/parity_public_inputs.js';
-import { ProofData } from '../proofs/index.js';
 import { Proof } from '../proofs/proof.js';
-import { makeRecursiveProof } from '../proofs/recursive_proof.js';
-import { PrivateBaseRollupHints, PublicBaseRollupHints } from '../rollup/base_rollup_hints.js';
-import { BlockConstantData } from '../rollup/block_constant_data.js';
-import { BlockMergeRollupPrivateInputs } from '../rollup/block_merge_rollup_private_inputs.js';
-import { BlockRollupPublicInputs } from '../rollup/block_rollup_public_inputs.js';
-import {
-  BlockRootRollupPrivateInputs,
-  BlockRootSingleTxRollupPrivateInputs,
-} from '../rollup/block_root_rollup_private_inputs.js';
-import { CheckpointConstantData } from '../rollup/checkpoint_constant_data.js';
 import { CheckpointHeader } from '../rollup/checkpoint_header.js';
-import { CheckpointRollupPublicInputs, FeeRecipient } from '../rollup/checkpoint_rollup_public_inputs.js';
-import { EpochConstantData } from '../rollup/epoch_constant_data.js';
-import { PrivateTxBaseRollupPrivateInputs } from '../rollup/private_tx_base_rollup_private_inputs.js';
-import { PublicChonkVerifierPublicInputs } from '../rollup/public_chonk_verifier_public_inputs.js';
-import { PublicTxBaseRollupPrivateInputs } from '../rollup/public_tx_base_rollup_private_inputs.js';
-import { RootRollupPublicInputs } from '../rollup/root_rollup_public_inputs.js';
-import { TreeSnapshotDiffHints } from '../rollup/tree_snapshot_diff_hints.js';
-import { TxMergeRollupPrivateInputs } from '../rollup/tx_merge_rollup_private_inputs.js';
-import { TxRollupPublicInputs } from '../rollup/tx_rollup_public_inputs.js';
+import type { EpochProofPublicInputs } from '../rollup/epoch_proof_public_inputs.js';
 import { AppendOnlyTreeSnapshot } from '../trees/append_only_tree_snapshot.js';
 import { MerkleTreeId } from '../trees/merkle_tree_id.js';
 import { NullifierLeaf, NullifierLeafPreimage } from '../trees/nullifier_leaf.js';
@@ -175,8 +133,7 @@ import { TxContext } from '../tx/tx_context.js';
 import { TxHash } from '../tx/tx_hash.js';
 import { TxRequest } from '../tx/tx_request.js';
 import { Vector } from '../types/index.js';
-import { VkData } from '../vks/index.js';
-import { VerificationKeyAsFields, VerificationKeyData } from '../vks/verification_key.js';
+import { VerificationKeyAsFields } from '../vks/verification_key.js';
 
 /**
  * Creates an arbitrary side effect object with the given seed.
@@ -469,10 +426,6 @@ export function makePrivateToPublicKernelCircuitPublicInputs(seed = 1) {
   );
 }
 
-export function makePublicChonkVerifierPublicInputs(seed = 1) {
-  return new PublicChonkVerifierPublicInputs(makePrivateToPublicKernelCircuitPublicInputs(seed), fr(seed + 0x1000));
-}
-
 export function makeProtocolContracts(seed = 1) {
   return new ProtocolContracts(makeTuple(MAX_PROTOCOL_CONTRACTS, makeAztecAddress, seed));
 }
@@ -519,20 +472,6 @@ function makeAvmCircuitPublicInputs(seed = 1) {
   );
 }
 
-function makeSiblingPath<N extends number>(seed: number, size: N) {
-  return makeTuple(size, fr, seed);
-}
-
-/**
- * Creates arbitrary/mocked membership witness where the sibling paths is an array of fields in an ascending order starting from `start`.
- * @param size - The size of the membership witness.
- * @param start - The start of the membership witness.
- * @returns A membership witness.
- */
-export function makeMembershipWitness<N extends number>(size: N, start: number): MembershipWitness<N> {
-  return new MembershipWitness(size, BigInt(start), makeSiblingPath(start, size));
-}
-
 /**
  * Creates arbitrary/mocked verification key in fields format.
  * @returns A verification key as fields object
@@ -566,6 +505,18 @@ export function makeGrumpkinScalar(seed = 1): GrumpkinScalar {
  */
 export function makeProof(seed = 1) {
   return new Proof(Buffer.alloc(16, seed), 0);
+}
+
+/** Makes epoch proof public inputs whose fields are all distinct for distinct seeds. */
+export function makeEpochProofPublicInputs(seed = 1): EpochProofPublicInputs {
+  return {
+    previousArchiveRoot: fr(seed),
+    endArchiveRoot: fr(seed + 0x1),
+    outHash: fr(seed + 0x2),
+    previousInboxRollingHash: fr(seed + 0x3),
+    endInboxRollingHash: fr(seed + 0x4),
+    proverId: EthAddress.fromNumber(seed + 0x5).toField(),
+  };
 }
 
 function makePrivateCallRequest(seed = 1): PrivateCallRequest {
@@ -676,10 +627,6 @@ function makeGasFees(seed = 1) {
   return new GasFees(seed, seed + 1);
 }
 
-function makeFeeRecipient(seed = 1) {
-  return new FeeRecipient(EthAddress.fromField(fr(seed)), fr(seed + 1));
-}
-
 /**
  * Makes arbitrary append only tree snapshot.
  * @param seed - The seed to use for generating the append only tree snapshot.
@@ -723,141 +670,6 @@ export function makeAztecAddress(seed = 1): AztecAddress {
 export function makeInvalidAztecAddress(): AztecAddress {
   // x = 3 is not a valid x-coordinate on the Grumpkin curve (y^2 = x^3 - 17 = 10 has no square root in Fr)
   return AztecAddress.fromFieldUnsafe(new Fr(3));
-}
-
-function makeBlockConstantData(seed = 1, globalVariables?: GlobalVariables) {
-  return new BlockConstantData(
-    makeAppendOnlyTreeSnapshot(seed + 0x100),
-    makeAppendOnlyTreeSnapshot(seed + 0x200),
-    fr(seed + 0x300),
-    fr(seed + 0x400),
-    globalVariables ?? makeGlobalVariables(seed + 0x500),
-    fr(seed + 0x600),
-  );
-}
-
-function makeCheckpointConstantData(seed = 1) {
-  return new CheckpointConstantData(
-    fr(seed),
-    fr(seed + 1),
-    fr(seed + 2),
-    fr(seed + 3),
-    fr(seed + 4),
-    SlotNumber(seed + 5),
-    makeEthAddress(seed + 6),
-    makeAztecAddress(seed + 7),
-    makeGasFees(seed + 8),
-  );
-}
-
-function makeEpochConstantData(seed = 1) {
-  return new EpochConstantData(fr(seed), fr(seed + 1), fr(seed + 2), fr(seed + 3), fr(seed + 4));
-}
-
-/**
- * Makes arbitrary base or merge rollup circuit public inputs.
- * @param seed - The seed to use for generating the base rollup circuit public inputs.
- * @param blockNumber - The block number to use for generating the base rollup circuit public inputs.
- * @returns A base or merge rollup circuit public inputs.
- */
-export function makeTxRollupPublicInputs(
-  seed = 0,
-  globalVariables: GlobalVariables | undefined = undefined,
-): TxRollupPublicInputs {
-  return new TxRollupPublicInputs(
-    1,
-    makeBlockConstantData(seed + 0x200, globalVariables),
-    makePartialStateReference(seed + 0x300),
-    makePartialStateReference(seed + 0x400),
-    makeSpongeBlob(seed + 0x500),
-    makeSpongeBlob(seed + 0x600),
-    fr(seed + 0x901),
-    fr(seed + 0x902),
-    fr(seed + 0x903),
-    fr(seed + 0x904),
-  );
-}
-
-/**
- * Makes arbitrary block merge or block root rollup circuit public inputs.
- * @param seed - The seed to use for generating the block merge or block root rollup circuit public inputs.
- * @param blockNumber - The block number to use for generating the block merge or block root rollup circuit public inputs.
- * @returns A block merge or block root rollup circuit public inputs.
- */
-export function makeBlockRollupPublicInputs(seed = 0): BlockRollupPublicInputs {
-  return new BlockRollupPublicInputs(
-    makeCheckpointConstantData(seed + 0x100),
-    makeAppendOnlyTreeSnapshot(seed + 0x200),
-    makeAppendOnlyTreeSnapshot(seed + 0x300),
-    makeStateReference(seed + 0x400),
-    makeStateReference(seed + 0x500),
-    makeSpongeBlob(seed + 0x600),
-    makeSpongeBlob(seed + 0x700),
-    BigInt(seed + 0x800),
-    fr(seed + 0x820),
-    makeL1ToL2MessageSponge(seed + 0x835),
-    makeL1ToL2MessageSponge(seed + 0x838),
-    fr(seed + 0x840),
-    fr(seed + 0x850),
-    fr(seed + 0x860),
-  );
-}
-
-export function makeL1ToL2MessageSponge(seed = 0): L1ToL2MessageSponge {
-  return new L1ToL2MessageSponge(makeSpongeBlob(seed).sponge, seed % (INBOX_PARITY_SIZE_SMALL + 1));
-}
-
-export function makeCheckpointRollupPublicInputs(seed = 0) {
-  return new CheckpointRollupPublicInputs(
-    makeEpochConstantData(seed),
-    makeAppendOnlyTreeSnapshot(seed + 0x100),
-    makeAppendOnlyTreeSnapshot(seed + 0x200),
-    makeAppendOnlyTreeSnapshot(seed + 0x300),
-    makeAppendOnlyTreeSnapshot(seed + 0x350),
-    fr(seed + 0x360),
-    fr(seed + 0x370),
-    makeTuple(MAX_CHECKPOINTS_PER_EPOCH, () => fr(seed), 0x400),
-    makeTuple(MAX_CHECKPOINTS_PER_EPOCH, () => makeFeeRecipient(seed), 0x500),
-    makeBlobAccumulator(seed + 0x600),
-    makeBlobAccumulator(seed + 0x700),
-    makeFinalBlobBatchingChallenges(seed + 0x800),
-  );
-}
-
-export function makeParityPublicInputs(seed = 0): ParityPublicInputs {
-  return new ParityPublicInputs(
-    new Fr(BigInt(seed + 0x400)),
-    new Fr(BigInt(seed + 0x500)),
-    makeL1ToL2MessageSponge(seed + 0x580),
-    new Fr(BigInt(seed + 0x800)),
-  );
-}
-
-export function makeInboxParityPrivateInputs(seed = 0): InboxParityPrivateInputs {
-  const size = INBOX_PARITY_SIZE_SMALL;
-  const numMsgs = seed % (size + 1);
-  const messages = times(size, i => (i < numMsgs ? fr(i + seed + 0x3000) : Fr.ZERO));
-  return new InboxParityPrivateInputs(size, messages, numMsgs, new Fr(seed + 0x3500), new Fr(seed + 0x5000));
-}
-
-/**
- * Makes root rollup public inputs.
- * @param seed - The seed to use for generating the root rollup public inputs.
- * @param blockNumber - The block number to use in the global variables of a header.
- * @returns A root rollup public inputs.
- */
-export function makeRootRollupPublicInputs(seed = 0): RootRollupPublicInputs {
-  return new RootRollupPublicInputs(
-    fr(seed + 0x100),
-    fr(seed + 0x200),
-    fr(seed + 0x300),
-    fr(seed + 0x320),
-    fr(seed + 0x340),
-    makeTuple(MAX_CHECKPOINTS_PER_EPOCH, () => fr(seed), 0x400),
-    makeTuple(MAX_CHECKPOINTS_PER_EPOCH, () => makeFeeRecipient(seed), 0x500),
-    makeEpochConstantData(seed + 0x600),
-    makeFinalBlobAccumulator(seed + 0x700),
-  );
 }
 
 export function makeBlockHeader(
@@ -948,47 +760,6 @@ export function makePartialStateReference(seed = 0): PartialStateReference {
   );
 }
 
-export function makeTxMergeRollupPrivateInputs(seed = 0): TxMergeRollupPrivateInputs {
-  return new TxMergeRollupPrivateInputs([
-    makeProofData(seed, makeTxRollupPublicInputs),
-    makeProofData(seed + 0x1000, makeTxRollupPublicInputs),
-  ]);
-}
-
-export function makeBlockRootRollupPrivateInputs(seed = 0) {
-  return new BlockRootRollupPrivateInputs(
-    [makeProofData(seed + 0x1000, makeTxRollupPublicInputs), makeProofData(seed + 0x2000, makeTxRollupPublicInputs)],
-    new L1ToL2MessageBundle(makeArray(MAX_L1_TO_L2_MSGS_PER_BLOCK, fr, seed + 0x2500), MAX_L1_TO_L2_MSGS_PER_BLOCK),
-    makeAppendOnlyTreeSnapshot(seed + 0x3000),
-    makeL1ToL2MessageSponge(seed + 0x3500),
-    makeSiblingPath(seed + 0x4000, L1_TO_L2_MSG_TREE_HEIGHT),
-    makeSiblingPath(seed + 0x5000, ARCHIVE_HEIGHT),
-  );
-}
-
-export function makeBlockRootSingleTxRollupPrivateInputs(seed = 0) {
-  return new BlockRootSingleTxRollupPrivateInputs(
-    makeProofData(seed + 0x1000, makeTxRollupPublicInputs),
-    new L1ToL2MessageBundle(makeArray(MAX_L1_TO_L2_MSGS_PER_BLOCK, fr, seed + 0x2500), 0),
-    makeAppendOnlyTreeSnapshot(seed + 0x2800),
-    makeL1ToL2MessageSponge(seed + 0x3000),
-    makeSiblingPath(seed + 0x4000, L1_TO_L2_MSG_TREE_HEIGHT),
-    makeSiblingPath(seed + 0x5000, ARCHIVE_HEIGHT),
-  );
-}
-
-/**
- * Makes arbitrary block merge rollup inputs.
- * @param seed - The seed to use for generating the merge rollup inputs.
- * @returns A block merge rollup inputs.
- */
-export function makeBlockMergeRollupPrivateInputs(seed = 0) {
-  return new BlockMergeRollupPrivateInputs([
-    makeProofData(seed, makeBlockRollupPublicInputs),
-    makeProofData(seed + 0x1000, makeBlockRollupPublicInputs),
-  ]);
-}
-
 /**
  * Makes arbitrary public data tree leaves.
  * @param seed - The seed to use for generating the public data tree leaf.
@@ -1025,121 +796,8 @@ export function makePublicDataTreeLeafPreimage(seed = 0): PublicDataTreeLeafPrei
   return new PublicDataTreeLeafPreimage(makePublicDataTreeLeaf(seed), new Fr(seed + 2), BigInt(seed + 3));
 }
 
-/**
- * Creates an instance of TreeSnapshotDiffHints with arbitrary values based on the provided seed.
- * @param seed - The seed to use for generating the hints.
- * @returns A TreeSnapshotDiffHints object.
- */
-export function makeTreeSnapshotDiffHints(seed = 1): TreeSnapshotDiffHints {
-  const nullifierPredecessorPreimages = makeTuple(
-    MAX_NULLIFIERS_PER_TX,
-    x => makeNullifierLeafPreimage(x),
-    seed + 0x1000,
-  );
-
-  const nullifierPredecessorMembershipWitnesses = makeTuple(
-    MAX_NULLIFIERS_PER_TX,
-    x => makeMembershipWitness(NULLIFIER_TREE_HEIGHT, x),
-    seed + 0x2000,
-  );
-
-  const sortedNullifiers = makeTuple(MAX_NULLIFIERS_PER_TX, fr, seed + 0x3000);
-
-  const sortedNullifierIndexes = makeTuple(MAX_NULLIFIERS_PER_TX, i => i, seed + 0x4000);
-
-  const noteHashSubtreeRootSiblingPath = makeTuple(NOTE_HASH_SUBTREE_ROOT_SIBLING_PATH_LENGTH, fr, seed + 0x5000);
-
-  const nullifierSubtreeRootSiblingPath = makeTuple(NULLIFIER_SUBTREE_ROOT_SIBLING_PATH_LENGTH, fr, seed + 0x6000);
-
-  const feePayerBalanceMembershipWitness = makeMembershipWitness(PUBLIC_DATA_TREE_HEIGHT, seed + 0x8000);
-
-  return new TreeSnapshotDiffHints(
-    noteHashSubtreeRootSiblingPath,
-    nullifierPredecessorPreimages,
-    nullifierPredecessorMembershipWitnesses,
-    sortedNullifiers,
-    sortedNullifierIndexes,
-    nullifierSubtreeRootSiblingPath,
-    feePayerBalanceMembershipWitness,
-  );
-}
-
-function makeVkData(seed = 1) {
-  return new VkData(VerificationKeyData.makeFakeHonk(), seed, makeTuple(VK_TREE_HEIGHT, fr, seed + 0x100));
-}
-
-export function makeProofData<T extends Bufferable, PROOF_LENGTH extends number>(
-  seed = 0,
-  makePublicInputs: (seed: number) => T,
-  proofSize: PROOF_LENGTH = NESTED_RECURSIVE_ROLLUP_HONK_PROOF_LENGTH as PROOF_LENGTH,
-) {
-  return new ProofData(
-    makePublicInputs(seed),
-    makeRecursiveProof<PROOF_LENGTH>(proofSize, seed + 0x100),
-    makeVkData(seed + 0x200),
-  );
-}
-
 function makeContractClassLogFields(seed = 1) {
   return new ContractClassLogFields(makeArray(CONTRACT_CLASS_LOG_SIZE_IN_FIELDS, fr, seed));
-}
-
-function makePrivateBaseRollupHints(seed = 1) {
-  const start = makePartialStateReference(seed + 0x100);
-
-  const startSpongeBlob = makeSpongeBlob(seed + 0x200);
-
-  const treeSnapshotDiffHints = makeTreeSnapshotDiffHints(seed + 0x600);
-
-  const anchorBlockArchiveSiblingPath = makeSiblingPath(seed + 0x9000, ARCHIVE_HEIGHT);
-
-  const contractClassLogsFields = makeTuple(MAX_CONTRACT_CLASS_LOGS_PER_TX, makeContractClassLogFields, seed + 0x800);
-
-  const constants = makeBlockConstantData(0x100);
-
-  const feePayerBalanceLeafPreimage = PublicDataTreeLeafPreimage.empty();
-
-  return PrivateBaseRollupHints.from({
-    start,
-    startSpongeBlob,
-    treeSnapshotDiffHints,
-    feePayerBalanceLeafPreimage,
-    anchorBlockArchiveSiblingPath,
-    contractClassLogsFields,
-    constants,
-  });
-}
-
-function makePublicBaseRollupHints(seed = 1) {
-  return PublicBaseRollupHints.from({
-    startSpongeBlob: makeSpongeBlob(seed),
-    lastArchive: makeAppendOnlyTreeSnapshot(seed + 0x1000),
-    anchorBlockArchiveSiblingPath: makeSiblingPath(seed + 0x2000, ARCHIVE_HEIGHT),
-    contractClassLogsFields: makeTuple(MAX_CONTRACT_CLASS_LOGS_PER_TX, makeContractClassLogFields, seed + 0x3000),
-  });
-}
-
-export function makePrivateTxBaseRollupPrivateInputs(seed = 0) {
-  return PrivateTxBaseRollupPrivateInputs.from({
-    hidingKernelProofData: makeProofData(seed, makePrivateToRollupKernelCircuitPublicInputs, CHONK_PROOF_LENGTH),
-    hints: makePrivateBaseRollupHints(seed + 0x100),
-  });
-}
-
-export function makePublicTxBaseRollupPrivateInputs(seed = 0) {
-  const publicChonkVerifierProofData = makeProofData(
-    seed,
-    makePublicChonkVerifierPublicInputs,
-    RECURSIVE_ROLLUP_HONK_PROOF_LENGTH,
-  );
-  const avmPublicInputs = makeAvmCircuitPublicInputs(seed + 0x100);
-  const hints = makePublicBaseRollupHints(seed + 0x200);
-
-  return PublicTxBaseRollupPrivateInputs.from({
-    publicChonkVerifierProofData,
-    avmPublicInputs,
-    hints,
-  });
 }
 
 export async function makeContractClassPublic(seed = 0, publicBytecode?: Buffer): Promise<ContractClassPublic> {

@@ -1,335 +1,23 @@
-import {
-  NESTED_RECURSIVE_PROOF_LENGTH,
-  NESTED_RECURSIVE_ROLLUP_HONK_PROOF_LENGTH,
-  RECURSIVE_PROOF_LENGTH,
-} from '@aztec-labs/constants';
 import { EpochNumber, EpochNumberSchema } from '@aztec-labs/foundation/branded-types';
 import type { ZodFor } from '@aztec-labs/foundation/schemas';
 import { z } from 'zod';
 
-import { AvmCircuitInputs } from '../avm/avm.js';
-import { AvmProvingRequestSchema } from '../avm/avm_proving_request.js';
-import { InboxParityPrivateInputs } from '../parity/inbox_parity_private_inputs.js';
-import { ParityPublicInputs } from '../parity/parity_public_inputs.js';
-import { ProvingRequestType } from '../proofs/proving_request_type.js';
-import { RecursiveProof } from '../proofs/recursive_proof.js';
-import { BlockMergeRollupPrivateInputs } from '../rollup/block_merge_rollup_private_inputs.js';
-import { BlockRollupPublicInputs } from '../rollup/block_rollup_public_inputs.js';
-import {
-  BlockRootNoTxsRollupPrivateInputs,
-  BlockRootRollupPrivateInputs,
-  BlockRootSingleTxRollupPrivateInputs,
-} from '../rollup/block_root_rollup_private_inputs.js';
-import { CheckpointMergeRollupPrivateInputs } from '../rollup/checkpoint_merge_rollup_private_inputs.js';
-import { CheckpointRollupPublicInputs } from '../rollup/checkpoint_rollup_public_inputs.js';
-import {
-  CheckpointPaddingRollupPrivateInputs,
-  CheckpointRootRollupPrivateInputs,
-  CheckpointRootSingleBlockRollupPrivateInputs,
-} from '../rollup/checkpoint_root_rollup_private_inputs.js';
-import { PrivateTxBaseRollupPrivateInputs } from '../rollup/private_tx_base_rollup_private_inputs.js';
-import { PublicChonkVerifierPrivateInputs } from '../rollup/public_chonk_verifier_private_inputs.js';
-import { PublicChonkVerifierPublicInputs } from '../rollup/public_chonk_verifier_public_inputs.js';
-import { PublicTxBaseRollupPrivateInputs } from '../rollup/public_tx_base_rollup_private_inputs.js';
-import { RootRollupPrivateInputs } from '../rollup/root_rollup_private_inputs.js';
-import { RootRollupPublicInputs } from '../rollup/root_rollup_public_inputs.js';
-import { TxMergeRollupPrivateInputs } from '../rollup/tx_merge_rollup_private_inputs.js';
-import { TxRollupPublicInputs } from '../rollup/tx_rollup_public_inputs.js';
-import { VerificationKeyData } from '../vks/verification_key.js';
+import { ProvingRequestType, ProvingRequestTypeSchema } from '../proofs/proving_request_type.js';
 
-export type ProofAndVerificationKey<N extends number> = {
-  proof: RecursiveProof<N>;
-  verificationKey: VerificationKeyData;
-};
-
-export function makeProofAndVerificationKey<N extends number>(
-  proof: RecursiveProof<N>,
-  verificationKey: VerificationKeyData,
-): ProofAndVerificationKey<N> {
-  return { proof, verificationKey };
-}
-
-export type PublicInputsAndRecursiveProof<T, N extends number = typeof NESTED_RECURSIVE_PROOF_LENGTH> = {
-  inputs: T;
-  proof: RecursiveProof<N>;
-  verificationKey: VerificationKeyData;
-};
-
-function schemaForPublicInputsAndRecursiveProof<T extends object, N extends number>(
-  inputs: ZodFor<T>,
-  proofSize: N,
-): ZodFor<PublicInputsAndRecursiveProof<T, typeof proofSize>> {
-  return z.object({
-    inputs,
-    proof: RecursiveProof.schemaFor(proofSize),
-    verificationKey: VerificationKeyData.schema,
-  }) as ZodFor<PublicInputsAndRecursiveProof<T, N>>;
-}
-
-export function makePublicInputsAndRecursiveProof<T, N extends number = typeof NESTED_RECURSIVE_PROOF_LENGTH>(
-  inputs: T,
-  proof: RecursiveProof<N>,
-  verificationKey: VerificationKeyData,
-): PublicInputsAndRecursiveProof<T, N> {
-  return { inputs, proof, verificationKey };
-}
-
-export const ProvingJobInputs = z.discriminatedUnion('type', [
-  AvmProvingRequestSchema,
-  z.object({ type: z.literal(ProvingRequestType.INBOX_PARITY), inputs: InboxParityPrivateInputs.schema }),
-  z.object({
-    type: z.literal(ProvingRequestType.PUBLIC_CHONK_VERIFIER),
-    inputs: PublicChonkVerifierPrivateInputs.schema,
-  }),
-  z.object({
-    type: z.literal(ProvingRequestType.PRIVATE_TX_BASE_ROLLUP),
-    inputs: PrivateTxBaseRollupPrivateInputs.schema,
-  }),
-  z.object({
-    type: z.literal(ProvingRequestType.PUBLIC_TX_BASE_ROLLUP),
-    inputs: PublicTxBaseRollupPrivateInputs.schema,
-  }),
-  z.object({ type: z.literal(ProvingRequestType.TX_MERGE_ROLLUP), inputs: TxMergeRollupPrivateInputs.schema }),
-  z.object({ type: z.literal(ProvingRequestType.BLOCK_ROOT_ROLLUP), inputs: BlockRootRollupPrivateInputs.schema }),
-  z.object({
-    type: z.literal(ProvingRequestType.BLOCK_ROOT_SINGLE_TX_ROLLUP),
-    inputs: BlockRootSingleTxRollupPrivateInputs.schema,
-  }),
-  z.object({
-    type: z.literal(ProvingRequestType.BLOCK_ROOT_NO_TXS_ROLLUP),
-    inputs: BlockRootNoTxsRollupPrivateInputs.schema,
-  }),
-  z.object({ type: z.literal(ProvingRequestType.BLOCK_MERGE_ROLLUP), inputs: BlockMergeRollupPrivateInputs.schema }),
-  z.object({
-    type: z.literal(ProvingRequestType.CHECKPOINT_ROOT_ROLLUP),
-    inputs: CheckpointRootRollupPrivateInputs.schema,
-  }),
-  z.object({
-    type: z.literal(ProvingRequestType.CHECKPOINT_ROOT_SINGLE_BLOCK_ROLLUP),
-    inputs: CheckpointRootSingleBlockRollupPrivateInputs.schema,
-  }),
-  z.object({
-    type: z.literal(ProvingRequestType.CHECKPOINT_PADDING_ROLLUP),
-    inputs: CheckpointPaddingRollupPrivateInputs.schema,
-  }),
-  z.object({
-    type: z.literal(ProvingRequestType.CHECKPOINT_MERGE_ROLLUP),
-    inputs: CheckpointMergeRollupPrivateInputs.schema,
-  }),
-  z.object({ type: z.literal(ProvingRequestType.ROOT_ROLLUP), inputs: RootRollupPrivateInputs.schema }),
-]);
-
-export function getProvingJobInputClassFor(type: ProvingRequestType) {
-  switch (type) {
-    case ProvingRequestType.PUBLIC_VM:
-      return AvmCircuitInputs;
-    case ProvingRequestType.PUBLIC_CHONK_VERIFIER:
-      return PublicChonkVerifierPrivateInputs;
-    case ProvingRequestType.PRIVATE_TX_BASE_ROLLUP:
-      return PrivateTxBaseRollupPrivateInputs;
-    case ProvingRequestType.PUBLIC_TX_BASE_ROLLUP:
-      return PublicTxBaseRollupPrivateInputs;
-    case ProvingRequestType.TX_MERGE_ROLLUP:
-      return TxMergeRollupPrivateInputs;
-    case ProvingRequestType.BLOCK_ROOT_ROLLUP:
-      return BlockRootRollupPrivateInputs;
-    case ProvingRequestType.BLOCK_ROOT_SINGLE_TX_ROLLUP:
-      return BlockRootSingleTxRollupPrivateInputs;
-    case ProvingRequestType.BLOCK_ROOT_NO_TXS_ROLLUP:
-      return BlockRootNoTxsRollupPrivateInputs;
-    case ProvingRequestType.BLOCK_MERGE_ROLLUP:
-      return BlockMergeRollupPrivateInputs;
-    case ProvingRequestType.CHECKPOINT_ROOT_ROLLUP:
-      return CheckpointRootRollupPrivateInputs;
-    case ProvingRequestType.CHECKPOINT_ROOT_SINGLE_BLOCK_ROLLUP:
-      return CheckpointRootSingleBlockRollupPrivateInputs;
-    case ProvingRequestType.CHECKPOINT_PADDING_ROLLUP:
-      return CheckpointPaddingRollupPrivateInputs;
-    case ProvingRequestType.CHECKPOINT_MERGE_ROLLUP:
-      return CheckpointMergeRollupPrivateInputs;
-    case ProvingRequestType.ROOT_ROLLUP:
-      return RootRollupPrivateInputs;
-    case ProvingRequestType.INBOX_PARITY:
-      return InboxParityPrivateInputs;
-    default: {
-      const _exhaustive: never = type;
-      throw new Error(`Cannot find circuit inputs class for proving type ${type}`);
-    }
-  }
-}
-
+export const ProvingJobInputs = z.object({ type: ProvingRequestTypeSchema, inputs: z.never() });
 export type ProvingJobInputs = z.infer<typeof ProvingJobInputs>;
 
-export type ProvingJobInputsMap = {
-  [ProvingRequestType.PUBLIC_VM]: AvmCircuitInputs;
-  [ProvingRequestType.PUBLIC_CHONK_VERIFIER]: PublicChonkVerifierPrivateInputs;
-  [ProvingRequestType.PRIVATE_TX_BASE_ROLLUP]: PrivateTxBaseRollupPrivateInputs;
-  [ProvingRequestType.PUBLIC_TX_BASE_ROLLUP]: PublicTxBaseRollupPrivateInputs;
-  [ProvingRequestType.TX_MERGE_ROLLUP]: TxMergeRollupPrivateInputs;
-  [ProvingRequestType.BLOCK_ROOT_ROLLUP]: BlockRootRollupPrivateInputs;
-  [ProvingRequestType.BLOCK_ROOT_SINGLE_TX_ROLLUP]: BlockRootSingleTxRollupPrivateInputs;
-  [ProvingRequestType.BLOCK_ROOT_NO_TXS_ROLLUP]: BlockRootNoTxsRollupPrivateInputs;
-  [ProvingRequestType.BLOCK_MERGE_ROLLUP]: BlockMergeRollupPrivateInputs;
-  [ProvingRequestType.CHECKPOINT_ROOT_ROLLUP]: CheckpointRootRollupPrivateInputs;
-  [ProvingRequestType.CHECKPOINT_ROOT_SINGLE_BLOCK_ROLLUP]: CheckpointRootSingleBlockRollupPrivateInputs;
-  [ProvingRequestType.CHECKPOINT_PADDING_ROLLUP]: CheckpointPaddingRollupPrivateInputs;
-  [ProvingRequestType.CHECKPOINT_MERGE_ROLLUP]: CheckpointMergeRollupPrivateInputs;
-  [ProvingRequestType.ROOT_ROLLUP]: RootRollupPrivateInputs;
-  [ProvingRequestType.INBOX_PARITY]: InboxParityPrivateInputs;
-};
+export type ProvingJobInputsMap = { [T in ProvingRequestType]: { toBuffer(): Buffer } };
 
-export const ProvingJobResult = z.discriminatedUnion('type', [
-  // No AVM proof is made, so no PUBLIC_VM job has a result.
-  z.object({ type: z.literal(ProvingRequestType.PUBLIC_VM), result: z.never() }),
-  z.object({
-    type: z.literal(ProvingRequestType.PUBLIC_CHONK_VERIFIER),
-    result: schemaForPublicInputsAndRecursiveProof(
-      PublicChonkVerifierPublicInputs.schema,
-      NESTED_RECURSIVE_ROLLUP_HONK_PROOF_LENGTH,
-    ),
-  }),
-  z.object({
-    type: z.literal(ProvingRequestType.PRIVATE_TX_BASE_ROLLUP),
-    result: schemaForPublicInputsAndRecursiveProof(
-      TxRollupPublicInputs.schema,
-      NESTED_RECURSIVE_ROLLUP_HONK_PROOF_LENGTH,
-    ),
-  }),
-  z.object({
-    type: z.literal(ProvingRequestType.PUBLIC_TX_BASE_ROLLUP),
-    result: schemaForPublicInputsAndRecursiveProof(
-      TxRollupPublicInputs.schema,
-      NESTED_RECURSIVE_ROLLUP_HONK_PROOF_LENGTH,
-    ),
-  }),
-  z.object({
-    type: z.literal(ProvingRequestType.TX_MERGE_ROLLUP),
-    result: schemaForPublicInputsAndRecursiveProof(
-      TxRollupPublicInputs.schema,
-      NESTED_RECURSIVE_ROLLUP_HONK_PROOF_LENGTH,
-    ),
-  }),
-  z.object({
-    type: z.literal(ProvingRequestType.BLOCK_ROOT_ROLLUP),
-    result: schemaForPublicInputsAndRecursiveProof(
-      BlockRollupPublicInputs.schema,
-      NESTED_RECURSIVE_ROLLUP_HONK_PROOF_LENGTH,
-    ),
-  }),
-  z.object({
-    type: z.literal(ProvingRequestType.BLOCK_ROOT_SINGLE_TX_ROLLUP),
-    result: schemaForPublicInputsAndRecursiveProof(
-      BlockRollupPublicInputs.schema,
-      NESTED_RECURSIVE_ROLLUP_HONK_PROOF_LENGTH,
-    ),
-  }),
-  z.object({
-    type: z.literal(ProvingRequestType.BLOCK_ROOT_NO_TXS_ROLLUP),
-    result: schemaForPublicInputsAndRecursiveProof(
-      BlockRollupPublicInputs.schema,
-      NESTED_RECURSIVE_ROLLUP_HONK_PROOF_LENGTH,
-    ),
-  }),
-  z.object({
-    type: z.literal(ProvingRequestType.BLOCK_MERGE_ROLLUP),
-    result: schemaForPublicInputsAndRecursiveProof(
-      BlockRollupPublicInputs.schema,
-      NESTED_RECURSIVE_ROLLUP_HONK_PROOF_LENGTH,
-    ),
-  }),
-  z.object({
-    type: z.literal(ProvingRequestType.CHECKPOINT_ROOT_ROLLUP),
-    result: schemaForPublicInputsAndRecursiveProof(
-      CheckpointRollupPublicInputs.schema,
-      NESTED_RECURSIVE_ROLLUP_HONK_PROOF_LENGTH,
-    ),
-  }),
-  z.object({
-    type: z.literal(ProvingRequestType.CHECKPOINT_ROOT_SINGLE_BLOCK_ROLLUP),
-    result: schemaForPublicInputsAndRecursiveProof(
-      CheckpointRollupPublicInputs.schema,
-      NESTED_RECURSIVE_ROLLUP_HONK_PROOF_LENGTH,
-    ),
-  }),
-  z.object({
-    type: z.literal(ProvingRequestType.CHECKPOINT_PADDING_ROLLUP),
-    result: schemaForPublicInputsAndRecursiveProof(
-      CheckpointRollupPublicInputs.schema,
-      NESTED_RECURSIVE_ROLLUP_HONK_PROOF_LENGTH,
-    ),
-  }),
-  z.object({
-    type: z.literal(ProvingRequestType.CHECKPOINT_MERGE_ROLLUP),
-    result: schemaForPublicInputsAndRecursiveProof(
-      CheckpointRollupPublicInputs.schema,
-      NESTED_RECURSIVE_ROLLUP_HONK_PROOF_LENGTH,
-    ),
-  }),
-  z.object({
-    type: z.literal(ProvingRequestType.ROOT_ROLLUP),
-    result: schemaForPublicInputsAndRecursiveProof(RootRollupPublicInputs.schema, NESTED_RECURSIVE_PROOF_LENGTH),
-  }),
-  z.object({
-    type: z.literal(ProvingRequestType.INBOX_PARITY),
-    result: schemaForPublicInputsAndRecursiveProof(ParityPublicInputs.schema, RECURSIVE_PROOF_LENGTH),
-  }),
-]);
+export function getProvingJobInputClassFor(type: ProvingRequestType): {
+  fromBuffer(buffer: Buffer): { toBuffer(): Buffer };
+} {
+  throw new Error(`Cannot find circuit inputs class for proving type ${type}`);
+}
+
+export const ProvingJobResult = z.object({ type: ProvingRequestTypeSchema, result: z.never() });
 export type ProvingJobResult = z.infer<typeof ProvingJobResult>;
-export type ProvingJobResultsMap = {
-  [ProvingRequestType.PUBLIC_VM]: never;
-  [ProvingRequestType.PUBLIC_CHONK_VERIFIER]: PublicInputsAndRecursiveProof<
-    PublicChonkVerifierPublicInputs,
-    typeof NESTED_RECURSIVE_ROLLUP_HONK_PROOF_LENGTH
-  >;
-  [ProvingRequestType.PRIVATE_TX_BASE_ROLLUP]: PublicInputsAndRecursiveProof<
-    TxRollupPublicInputs,
-    typeof NESTED_RECURSIVE_ROLLUP_HONK_PROOF_LENGTH
-  >;
-  [ProvingRequestType.PUBLIC_TX_BASE_ROLLUP]: PublicInputsAndRecursiveProof<
-    TxRollupPublicInputs,
-    typeof NESTED_RECURSIVE_ROLLUP_HONK_PROOF_LENGTH
-  >;
-  [ProvingRequestType.TX_MERGE_ROLLUP]: PublicInputsAndRecursiveProof<
-    TxRollupPublicInputs,
-    typeof NESTED_RECURSIVE_ROLLUP_HONK_PROOF_LENGTH
-  >;
-  [ProvingRequestType.BLOCK_ROOT_NO_TXS_ROLLUP]: PublicInputsAndRecursiveProof<
-    BlockRollupPublicInputs,
-    typeof NESTED_RECURSIVE_ROLLUP_HONK_PROOF_LENGTH
-  >;
-  [ProvingRequestType.BLOCK_ROOT_ROLLUP]: PublicInputsAndRecursiveProof<
-    BlockRollupPublicInputs,
-    typeof NESTED_RECURSIVE_ROLLUP_HONK_PROOF_LENGTH
-  >;
-  [ProvingRequestType.BLOCK_ROOT_SINGLE_TX_ROLLUP]: PublicInputsAndRecursiveProof<
-    BlockRollupPublicInputs,
-    typeof NESTED_RECURSIVE_ROLLUP_HONK_PROOF_LENGTH
-  >;
-  [ProvingRequestType.BLOCK_MERGE_ROLLUP]: PublicInputsAndRecursiveProof<
-    BlockRollupPublicInputs,
-    typeof NESTED_RECURSIVE_ROLLUP_HONK_PROOF_LENGTH
-  >;
-  [ProvingRequestType.CHECKPOINT_ROOT_ROLLUP]: PublicInputsAndRecursiveProof<
-    CheckpointRollupPublicInputs,
-    typeof NESTED_RECURSIVE_ROLLUP_HONK_PROOF_LENGTH
-  >;
-  [ProvingRequestType.CHECKPOINT_ROOT_SINGLE_BLOCK_ROLLUP]: PublicInputsAndRecursiveProof<
-    CheckpointRollupPublicInputs,
-    typeof NESTED_RECURSIVE_ROLLUP_HONK_PROOF_LENGTH
-  >;
-  [ProvingRequestType.CHECKPOINT_PADDING_ROLLUP]: PublicInputsAndRecursiveProof<
-    CheckpointRollupPublicInputs,
-    typeof NESTED_RECURSIVE_ROLLUP_HONK_PROOF_LENGTH
-  >;
-  [ProvingRequestType.CHECKPOINT_MERGE_ROLLUP]: PublicInputsAndRecursiveProof<
-    CheckpointRollupPublicInputs,
-    typeof NESTED_RECURSIVE_ROLLUP_HONK_PROOF_LENGTH
-  >;
-  [ProvingRequestType.ROOT_ROLLUP]: PublicInputsAndRecursiveProof<RootRollupPublicInputs>;
-  [ProvingRequestType.INBOX_PARITY]: PublicInputsAndRecursiveProof<ParityPublicInputs, typeof RECURSIVE_PROOF_LENGTH>;
-};
-
-export type ProvingRequestResultFor<T extends ProvingRequestType> = { type: T; result: ProvingJobResultsMap[T] };
+export type ProvingJobResultsMap = { [T in ProvingRequestType]: never };
 
 export const ProvingJobId = z.string();
 
@@ -347,7 +35,7 @@ type ProvingJobShape = {
 
 export const ProvingJob: z.ZodType<ProvingJobShape, any> = z.object({
   id: ProvingJobId,
-  type: z.nativeEnum(ProvingRequestType),
+  type: ProvingRequestTypeSchema,
   epochNumber: EpochNumberSchema,
   inputsUri: ProofUri,
 });
@@ -366,13 +54,6 @@ export const getEpochFromProvingJobId = (id: ProvingJobId): EpochNumber => {
 };
 
 export type ProvingJob = z.infer<typeof ProvingJob>;
-
-export function makeProvingRequestResult(
-  type: ProvingRequestType,
-  result: ProvingJobResult['result'],
-): ProvingJobResult {
-  return { type, result } as ProvingJobResult;
-}
 
 export const ProvingJobFulfilledResult = z.object({
   status: z.literal('fulfilled'),

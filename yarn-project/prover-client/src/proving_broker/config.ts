@@ -9,7 +9,7 @@ import {
 import { pickConfigMappings } from '@aztec-labs/foundation/config';
 import { type ChainConfig, chainConfigMappings } from '@aztec-labs/stdlib/config';
 import { type DataStoreConfig, dataConfigMappings } from '@aztec-labs/stdlib/kv-store';
-import { ProvingRequestType } from '@aztec-labs/stdlib/proofs';
+import { ProvingRequestType, ProvingRequestTypeSchema } from '@aztec-labs/stdlib/proofs';
 import { z } from 'zod';
 
 export const ProverBrokerConfig = z.object({
@@ -94,7 +94,7 @@ export const ProverAgentConfig = z.object({
   /** The number of prover agents to start */
   proverAgentCount: z.number(),
   /** The types of proofs the prover agent can generate */
-  proverAgentProofTypes: z.array(z.nativeEnum(ProvingRequestType)).max(provingRequestTypeCount),
+  proverAgentProofTypes: z.array(ProvingRequestTypeSchema).max(provingRequestTypeCount),
   /** How often the prover agents poll for jobs */
   proverAgentPollIntervalMs: z.number(),
   /** The URL where this agent takes jobs from */

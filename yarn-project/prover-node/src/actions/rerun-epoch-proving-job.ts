@@ -6,7 +6,6 @@ import { DateProvider } from '@aztec-labs/foundation/timer';
 import { type ProverClientConfig, createProverClient } from '@aztec-labs/prover-client';
 import { ProverBrokerConfig, createAndStartProvingBroker } from '@aztec-labs/prover-client/broker';
 import { getLastSiblingPath } from '@aztec-labs/prover-client/helpers';
-import { type CheckpointSubTreeProofs, ChonkCache } from '@aztec-labs/prover-client/orchestrator';
 import { AvmSimulatorPool, PublicProcessorFactory } from '@aztec-labs/simulator/server';
 import { CommitteeAttestationsAndSigners, type L2Block } from '@aztec-labs/stdlib/block';
 import { getEpochAtSlot, getSlotRangeForEpoch } from '@aztec-labs/stdlib/epoch-helpers';
@@ -76,17 +75,17 @@ export async function rerunEpochProvingJob(localPath: string, log: Logger, confi
 }
 
 /**
- * Re-proves a single downloaded checkpoint proving job (as uploaded by a `CheckpointProver` failure).
- * Reconstructs just that checkpoint's sub-tree prover from the snapshot and awaits its block proofs — no
- * epoch top-tree, no L1 submission — so a checkpoint-level failure can be reproduced offline in isolation.
- * Returns the block-rollup proof outputs on success; throws if the checkpoint fails to prove again.
+ * Re-executes a single downloaded checkpoint proving job (as uploaded by a `CheckpointProver` failure).
+ * Reconstructs just that checkpoint's prover from the snapshot and awaits its execution — no
+ * epoch proof, no L1 submission — so a checkpoint-level failure can be reproduced offline in isolation.
+ * Throws if the checkpoint fails to execute again.
  */
 export async function rerunCheckpointProvingJob(
   localPath: string,
   log: Logger,
   config: RerunConfig,
   genesis?: GenesisData,
-): Promise<CheckpointSubTreeProofs['blockProofOutputs']> {
+): Promise<void> {
   await using ctx = await createRerunContext(localPath, log, config, genesis);
   const { jobData } = ctx;
   const checkpointNumber = jobData.checkpoints[0].number;
@@ -95,9 +94,8 @@ export async function rerunCheckpointProvingJob(
 
   const prover = await buildCheckpointProver(ctx, 0, log);
   try {
-    const { blockProofOutputs } = await prover.whenSubTreeProofsReady();
-    log.info(`Completed proving for checkpoint ${checkpointNumber} with ${blockProofOutputs.length} block proof(s)`);
-    return blockProofOutputs;
+    await prover.whenExecuted();
+    log.info(`Completed execution of checkpoint ${checkpointNumber}`);
   } finally {
     prover.cancel({ routine: true });
     await prover.whenDone();
@@ -111,13 +109,12 @@ type RerunContext = {
   worldState: Awaited<ReturnType<typeof createWorldState>>;
   publicProcessorFactory: PublicProcessorFactory;
   prover: Awaited<ReturnType<typeof createProverClient>>;
-  chonkCache: ChonkCache;
   txProvider: ITxProvider;
 } & AsyncDisposable;
 
 /**
  * Rebuilds the offline proving environment from a downloaded job: world state + archiver from the
- * snapshots, a local proving broker + client, a chonk cache, and a tx provider that replays the job's txs.
+ * snapshots, a local proving broker + client, and a tx provider that replays the job's txs.
  */
 async function createRerunContext(
   localPath: string,
@@ -143,7 +140,6 @@ async function createRerunContext(
   );
   const broker = await createAndStartProvingBroker(config, telemetry);
   const prover = await createProverClient(config, worldState, broker, telemetry);
-  const chonkCache = new ChonkCache(log.getBindings());
   const txProvider = makeReplayingTxProvider(jobData.txs);
 
   return {
@@ -152,7 +148,6 @@ async function createRerunContext(
     worldState,
     publicProcessorFactory,
     prover,
-    chonkCache,
     txProvider,
     async [Symbol.asyncDispose]() {
       await avmSimulator[Symbol.asyncDispose]();
@@ -163,7 +158,7 @@ async function createRerunContext(
 
 /** Reconstructs the `CheckpointProver` for the checkpoint at `index` in the job, ready to prove. */
 async function buildCheckpointProver(ctx: RerunContext, index: number, log: Logger): Promise<CheckpointProver> {
-  const { jobData, worldState, prover, chonkCache, publicProcessorFactory, txProvider, metrics } = ctx;
+  const { jobData, worldState, prover, publicProcessorFactory, txProvider, metrics } = ctx;
   const checkpoint = jobData.checkpoints[index];
   const previousBlockHeader =
     index === 0 ? jobData.previousBlockHeader : jobData.checkpoints[index - 1].blocks.at(-1)!.header;
@@ -190,7 +185,6 @@ async function buildCheckpointProver(ctx: RerunContext, index: number, log: Logg
     },
     {
       proverFactory: prover,
-      chonkCache,
       publicProcessorFactory,
       dbProvider: worldState,
       txProvider,

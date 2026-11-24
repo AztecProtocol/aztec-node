@@ -28,7 +28,6 @@
     "./schemas": "./dest/schemas/index.js",
     "./noir": "./dest/noir/index.js",
     "./delayed-public-mutable": "./dest/delayed_public_mutable/index.js",
-    "./parity": "./dest/parity/index.js",
     "./vks": "./dest/vks/index.js",
     "./proofs": "./dest/proofs/index.js",
     "./messaging": "./dest/messaging/index.js",

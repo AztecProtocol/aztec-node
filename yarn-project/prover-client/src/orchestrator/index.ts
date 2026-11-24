@@ -1,12 +1,6 @@
 export {
-  CheckpointSubTreeOrchestrator,
-  type CheckpointSubTreeProofs,
-  type SubTreeResult,
-} from './checkpoint-sub-tree-orchestrator.js';
-export { ChonkCache, type ChonkVerifierProofResult } from './chonk-cache.js';
-export {
-  TopTreeOrchestrator,
+  EpochZkvmProver,
   TopTreeCancelledError,
-  type CheckpointTopTreeData,
-  type TopTreeResult,
-} from './top-tree-orchestrator.js';
+  type CheckpointZkvmInputs,
+  type EpochZkvmProof,
+} from './epoch-zkvm-prover.js';

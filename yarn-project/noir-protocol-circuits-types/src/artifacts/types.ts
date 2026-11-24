@@ -25,31 +25,9 @@ export type ClientProtocolArtifact =
   | PrivateResetTailArtifact
   | PrivateResetTailToPublicArtifact;
 
-// These are all circuits that should generate proofs with the `recursive` flag.
-export type ServerProtocolArtifact =
-  | 'InboxParity4Artifact'
-  | 'InboxParity16Artifact'
-  | 'InboxParity64Artifact'
-  | 'InboxParity256Artifact'
-  | 'InboxParity1024Artifact'
-  | 'PublicChonkVerifier'
-  | 'PrivateTxBaseRollupArtifact'
-  | 'PublicTxBaseRollupArtifact'
-  | 'TxMergeRollupArtifact'
-  | 'BlockRootRollupArtifact'
-  | 'BlockRootSingleTxRollupArtifact'
-  | 'BlockRootNoTxsRollupArtifact'
-  | 'BlockMergeRollupArtifact'
-  | 'CheckpointRootRollupArtifact'
-  | 'CheckpointRootSingleBlockRollupArtifact'
-  | 'CheckpointPaddingRollupArtifact'
-  | 'CheckpointMergeRollupArtifact'
-  | 'RootRollupArtifact';
-
-export type ProtocolArtifact = ServerProtocolArtifact | ClientProtocolArtifact;
+export type ProtocolArtifact = ClientProtocolArtifact;
 
 // TODO: Change the names in the Artifact types above to not include the word 'Artifact'.
-export type ServerProtocolCircuitName = ServerProtocolArtifact;
 export type ProtocolCircuitName = ProtocolArtifact;
 
 export interface ArtifactProvider {
@@ -60,42 +38,6 @@ export interface ArtifactProvider {
 
 export function mapProtocolArtifactNameToCircuitName(artifact: ProtocolArtifact): CircuitName {
   switch (artifact) {
-    case 'InboxParity4Artifact':
-      return 'inbox-parity-4';
-    case 'InboxParity16Artifact':
-      return 'inbox-parity-16';
-    case 'InboxParity64Artifact':
-      return 'inbox-parity-64';
-    case 'InboxParity256Artifact':
-      return 'inbox-parity-256';
-    case 'InboxParity1024Artifact':
-      return 'inbox-parity-1024';
-    case 'PublicChonkVerifier':
-      return 'chonk-verifier-public';
-    case 'PrivateTxBaseRollupArtifact':
-      return 'rollup-tx-base-private';
-    case 'PublicTxBaseRollupArtifact':
-      return 'rollup-tx-base-public';
-    case 'TxMergeRollupArtifact':
-      return 'rollup-tx-merge';
-    case 'BlockRootRollupArtifact':
-      return 'rollup-block-root';
-    case 'BlockRootSingleTxRollupArtifact':
-      return 'rollup-block-root-single-tx';
-    case 'BlockRootNoTxsRollupArtifact':
-      return 'rollup-block-root-no-txs';
-    case 'BlockMergeRollupArtifact':
-      return 'rollup-block-merge';
-    case 'CheckpointRootRollupArtifact':
-      return 'rollup-checkpoint-root';
-    case 'CheckpointRootSingleBlockRollupArtifact':
-      return 'rollup-checkpoint-root-single-block';
-    case 'CheckpointPaddingRollupArtifact':
-      return 'rollup-checkpoint-padding';
-    case 'CheckpointMergeRollupArtifact':
-      return 'rollup-checkpoint-merge';
-    case 'RootRollupArtifact':
-      return 'rollup-root';
     case 'PrivateKernelInitArtifact':
       return 'private-kernel-init';
     case 'PrivateKernelInit2Artifact':
