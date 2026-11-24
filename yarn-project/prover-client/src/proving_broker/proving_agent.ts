@@ -3,6 +3,7 @@ import { type Logger, type LoggerBindings, createLogger } from '@aztec-labs/foun
 import { type PromiseWithResolvers, promiseWithResolvers } from '@aztec-labs/foundation/promise';
 import { RunningPromise } from '@aztec-labs/foundation/running-promise';
 import { truncate } from '@aztec-labs/foundation/string';
+import { execWithSignal } from '@aztec-labs/foundation/timer';
 import { ProvingError } from '@aztec-labs/stdlib/errors';
 import type {
   GetProvingJobResponse,
@@ -37,6 +38,10 @@ export class ProvingAgent {
   private log: Logger;
   private drained?: PromiseWithResolvers<void>;
   private drainPromise?: Promise<void>;
+  /** Aborted by `stop`. Broker calls are abandoned instead of retried until they succeed. */
+  private stopping = new AbortController();
+  /** Aborted by `drain` when no job is claimed, so a call to claim one is abandoned as well. */
+  private drainingIdle = new AbortController();
 
   constructor(
     /** The source of proving jobs */
@@ -67,12 +72,15 @@ export class ProvingAgent {
     if (!this.isRunning()) {
       this.drained = undefined;
       this.drainPromise = undefined;
+      this.stopping = new AbortController();
+      this.drainingIdle = new AbortController();
     }
     this.runningPromise.start();
   }
 
   public async stop(): Promise<void> {
     this.currentJobController?.abort();
+    this.stopping.abort();
     await this.runningPromise.stop();
   }
 
@@ -87,6 +95,9 @@ export class ProvingAgent {
 
     const drained = (this.drained = promiseWithResolvers<void>());
     this.log.info('Draining prover agent', { jobId: this.currentJobController?.getJobId() });
+    if (!this.currentJobController) {
+      this.drainingIdle.abort();
+    }
     this.drainPromise = (async () => {
       await this.runningPromise.trigger();
       await drained.promise;
@@ -133,7 +144,9 @@ export class ProvingAgent {
           // Winding down: the controller triggers this loop again when the prover returns.
           return;
         }
-        const progress = await this.broker.reportProvingJobProgress(jobId, startedAt, this.getJobFilter());
+        const progress = await this.fromBroker(
+          this.broker.reportProvingJobProgress(jobId, startedAt, this.getJobFilter()),
+        );
         if (progress && 'aborted' in progress) {
           this.log.info(`Job id=${jobId} was aborted by the broker, aborting the proof`);
           this.currentJobController.abort();
@@ -164,7 +177,7 @@ export class ProvingAgent {
         return;
       }
     } else if (!this.drained) {
-      maybeJob = await this.broker.getProvingJob(this.getJobFilter());
+      maybeJob = await this.fromBroker(this.broker.getProvingJob(this.getJobFilter()), this.drainingIdle.signal);
     }
 
     if (maybeJob) {
@@ -190,11 +203,8 @@ export class ProvingAgent {
     try {
       inputs = await this.proofStore.getProofInput(job.inputsUri);
     } catch {
-      const maybeJob = await this.broker.reportProvingJobError(
-        job.id,
-        'Failed to load proof inputs',
-        true,
-        this.getJobFilter(),
+      const maybeJob = await this.fromBroker(
+        this.broker.reportProvingJobError(job.id, 'Failed to load proof inputs', true, this.getJobFilter()),
       );
 
       if (maybeJob) {
@@ -235,6 +245,28 @@ export class ProvingAgent {
     this.currentJobController.start();
   }
 
+  /**
+   * Waits for a broker call, which retries for as long as the broker is unreachable. The agent gives up on the call
+   * and resolves with undefined once it is stopping, or once any of the given signals aborts.
+   */
+  private async fromBroker<T>(call: Promise<T>, ...abandonWhen: AbortSignal[]): Promise<T | undefined> {
+    const signal = AbortSignal.any([this.stopping.signal, ...abandonWhen]);
+    const abandoned = new Error('Abandoned the call to the broker');
+    try {
+      return await execWithSignal(
+        () => call,
+        signal,
+        () => abandoned,
+      );
+    } catch (err) {
+      if (err !== abandoned) {
+        throw err;
+      }
+      this.log.warn('Abandoning a call to the broker because the agent is shutting down');
+      return undefined;
+    }
+  }
+
   private getJobFilter(): ProvingJobFilter {
     return this.drained ? { allowList: this.proofAllowList, allowNewJobs: false } : { allowList: this.proofAllowList };
   }
@@ -257,11 +289,13 @@ export class ProvingAgent {
         `Job id=${jobId} type=${ProvingRequestType[type]} failed err=${error.message} retry=${retry}`,
         error,
       );
-      maybeJob = await this.broker.reportProvingJobError(jobId, error.message, retry, this.getJobFilter());
+      maybeJob = await this.fromBroker(
+        this.broker.reportProvingJobError(jobId, error.message, retry, this.getJobFilter()),
+      );
     } else {
       const outputUri = await this.proofStore.saveProofOutput(jobId, type, result);
       this.log.info(`Job id=${jobId} type=${ProvingRequestType[type]} completed outputUri=${truncate(outputUri)}`);
-      maybeJob = await this.broker.reportProvingJobSuccess(jobId, outputUri, this.getJobFilter());
+      maybeJob = await this.fromBroker(this.broker.reportProvingJobSuccess(jobId, outputUri, this.getJobFilter()));
     }
 
     return maybeJob;
