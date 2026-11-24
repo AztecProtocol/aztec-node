@@ -30,9 +30,9 @@ import { ProvenTx, proveInteraction } from '../../../test-wallet/utils.js';
 
 const REAL_PROOFS = !parseBooleanEnv(process.env.FAKE_PROOFS);
 
-// Real proving can take 10+ min per epoch; under pipelined 12s slots a multi-epoch test
-// can exceed 30 min. Keep 15 min for fake proofs, 45 min for real.
-const TIMEOUT = REAL_PROOFS ? 45 * 60 * 1000 : 15 * 60 * 1000;
+// Client-side proofs are real in both modes (the epoch builder and the epoch program verify them), and the
+// epoch program runs in ZisK's emulator.
+const TIMEOUT = 45 * 60 * 1000;
 
 // Apply the same budget to module-level hooks (beforeAll/afterAll/afterEach) so the
 // pipelined setup chain (account deploys + token deploy + mint + epoch advance +
@@ -40,10 +40,11 @@ const TIMEOUT = REAL_PROOFS ? 45 * 60 * 1000 : 15 * 60 * 1000;
 jest.setTimeout(TIMEOUT);
 
 // End-to-end proof pipeline: client proves transactions, submits to node, sequencer builds blocks,
-// prover node generates epoch proofs, and L1 verifies them. FullProverTest uses real BB proofs when
-// FAKE_PROOFS=0 (CI_FULL only); fake proofs otherwise. Setup: PIPELINING_SETUP_OPTS (ethSlot=4s,
-// aztecSlot=12s). Timeout is 45 min real / 15 min fake. Time-warp: cheatCodes.rollup.advanceToNextEpoch.
-// jest.setTimeout(TIMEOUT) is 45 min for real proofs, 15 min for fake proofs.
+// prover node runs the epoch program in ZisK's emulator over the epoch builder's input, and L1's mock verifier
+// accepts the fake proof once the program's digest equals the one L1 rebuilds. Client proofs are real in both modes;
+// FAKE_PROOFS only decides whether the node verifies them. Setup: PIPELINING_SETUP_OPTS (ethSlot=4s, aztecSlot=12s).
+// Time-warp: cheatCodes.rollup.advanceToNextEpoch. Needs PROVER_NODE_EPOCH_BUILDER_BIN, ZISK_EPOCH_ELF and ZISKEMU
+// (aztec-rs/scripts/zisk_e2e.sh sets them).
 describe('single-node/prover/full', () => {
   const COINBASE_ADDRESS = EthAddress.random();
   const t = new FullProverTest('full_prover', 1, COINBASE_ADDRESS, REAL_PROOFS);
@@ -87,8 +88,7 @@ describe('single-node/prover/full', () => {
     await t.tokenSim.check();
   });
 
-  // With real proofs, waits for an epoch proof verifier on L1 that verifies a proof of the epoch program's output digest.
-  (REAL_PROOFS ? it.skip : it)(
+  it(
     'makes both public and private transfers',
     async () => {
       logger.info(`Starting test for public and private transfer`);

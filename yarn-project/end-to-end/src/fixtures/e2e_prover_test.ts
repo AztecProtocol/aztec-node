@@ -16,6 +16,7 @@ import { TokenContract } from '@aztec-labs/noir-contracts.js/Token';
 import type { ContractInstanceWithAddress } from '@aztec-labs/stdlib/contract';
 import type { AztecNodeAdmin } from '@aztec-labs/stdlib/interfaces/client';
 import { getGenesisValues } from '@aztec-labs/world-state/testing';
+import { access } from 'node:fs/promises';
 import { type Hex, getContract } from 'viem';
 import { privateKeyToAddress } from 'viem/accounts';
 
@@ -43,6 +44,31 @@ type ProvenSetup = {
  * the bespoke prover opts below (real BB, `realVerifier` L1, the snapshot/account + TokenSimulator
  * harness, and a hand-built prover node) rather than the base's default fake-prover config.
  */
+
+async function getEpochProgramPaths() {
+  const paths = {
+    builderBin: process.env.PROVER_NODE_EPOCH_BUILDER_BIN,
+    elf: process.env.ZISK_EPOCH_ELF,
+    ziskemu: process.env.ZISKEMU,
+  };
+  const names = {
+    builderBin: 'PROVER_NODE_EPOCH_BUILDER_BIN (the aztec-epoch-builder binary)',
+    elf: 'ZISK_EPOCH_ELF (the chonk-epoch ELF)',
+    ziskemu: 'ZISKEMU (the ziskemu executable)',
+  };
+  for (const key of Object.keys(paths) as (keyof typeof paths)[]) {
+    const path = paths[key];
+    if (!path) {
+      throw new Error(`${names[key]} is not set`);
+    }
+    try {
+      await access(path);
+    } catch {
+      throw new Error(`${names[key]} does not exist: ${path}`);
+    }
+  }
+  return paths as { [K in keyof typeof paths]: string };
+}
 
 export class FullProverTest extends SingleNodeTestContext {
   static TOKEN_NAME = 'USDC';
@@ -127,7 +153,7 @@ export class FullProverTest extends SingleNodeTestContext {
         coinbase: this.coinbase,
         fundSponsoredFPC: true,
         additionallyFundedAccounts: await generateSchnorrAccounts(2),
-        l1ContractsArgs: { realVerifier: this.realProofs },
+        l1ContractsArgs: { realVerifier: false },
       },
       // This subclass builds its environment with a bespoke `setup(...)` call rather than the base's,
       // so it has to repeat the base's PXE default: anchor to the checkpointed tip, since a proposed
@@ -156,21 +182,23 @@ export class FullProverTest extends SingleNodeTestContext {
 
     const config = this.context.aztecNodeConfig;
 
-    // Configure a full prover PXE
-    let noirExecuteConfig: Awaited<ReturnType<typeof getNoirExecuteConfig>> | undefined;
-    let bbConfig: Awaited<ReturnType<typeof getBBConfig>> | undefined;
+    // Configure a full prover PXE. Client-side proofs are real in both modes: the epoch builder and the
+    // epoch program verify them.
+    const [noirExecuteConfig, bbConfig] = await Promise.all([
+      getNoirExecuteConfig(this.logger),
+      getBBConfig(this.logger),
+    ]);
+    if (!noirExecuteConfig || !bbConfig) {
+      throw new Error('Missing noir-execute or BB config');
+    }
+
+    this.noirExecuteConfigCleanup = noirExecuteConfig.cleanup;
+    this.bbConfigCleanup = bbConfig.cleanup;
+
+    await Barretenberg.initSingleton({ backend: BackendType.NativeUnixSocket });
+
     if (this.realProofs) {
-      [noirExecuteConfig, bbConfig] = await Promise.all([getNoirExecuteConfig(this.logger), getBBConfig(this.logger)]);
-      if (!noirExecuteConfig || !bbConfig) {
-        throw new Error('Missing noir-execute or BB config');
-      }
-
-      this.noirExecuteConfigCleanup = noirExecuteConfig.cleanup;
-      this.bbConfigCleanup = bbConfig.cleanup;
-
-      await Barretenberg.initSingleton({ backend: BackendType.NativeUnixSocket });
-
-      this.logger.debug(`Configuring the node for real proofs...`);
+      this.logger.debug(`Configuring the node to verify client proofs...`);
       await this.aztecNodeAdmin.setConfig({
         realProofs: true,
         minTxsPerBlock: this.minNumberOfTxsPerBlock,
@@ -192,7 +220,7 @@ export class FullProverTest extends SingleNodeTestContext {
     const { wallet: provenWallet, teardown: provenTeardown } = await setupPXEAndGetWallet(
       this.aztecNode,
       this.context.aztecNode,
-      { proverEnabled: this.realProofs, syncChainTip: 'checkpointed' },
+      { proverEnabled: true, syncChainTip: 'checkpointed' },
       undefined,
       'pxe-proven',
     );
@@ -246,6 +274,8 @@ export class FullProverTest extends SingleNodeTestContext {
       await getStandardContractGenesisNullifiers(),
     );
 
+    const epochProgram = await getEpochProgramPaths();
+
     const proverNodeConfig: Parameters<typeof createAztecNodeService>[0] = {
       ...config,
       enableProverNode: true,
@@ -255,6 +285,10 @@ export class FullProverTest extends SingleNodeTestContext {
       proverId: this.proverAddress,
       realProofs: this.realProofs,
       proverAgentCount: 2,
+      proverNodeEpochProof: 'zisk-execute',
+      proverNodeEpochBuilderBin: epochProgram.builderBin,
+      ziskEpochElf: epochProgram.elf,
+      ziskemuPath: epochProgram.ziskemu,
       proverPublisherPrivateKeys: [new SecretValue(proverNodePrivateKeyHex)],
       proverNodeMaxPendingJobs: 100,
       proverNodeMaxParallelBlocksPerEpoch: 32,

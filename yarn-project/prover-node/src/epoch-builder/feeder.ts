@@ -4,6 +4,7 @@ import type { EthAddress } from '@aztec-labs/foundation/eth-address';
 import { type Logger, createLogger } from '@aztec-labs/foundation/log';
 import { type PromiseWithResolvers, promiseWithResolvers } from '@aztec-labs/foundation/promise';
 import { SerialQueue } from '@aztec-labs/foundation/queue';
+import { Timer } from '@aztec-labs/foundation/timer';
 import { getVKTreeRoot } from '@aztec-labs/noir-protocol-circuits-types/vk-tree';
 import { ProtocolContractsList } from '@aztec-labs/protocol-contracts';
 import { CdbIpcServer, PublicContractsDB } from '@aztec-labs/simulator/server';
@@ -356,7 +357,14 @@ export class EpochInputFeeder {
         );
       }
       try {
+        const finishTimer = new Timer();
         const response = await this.api().finish({ epochId: feed.id, outPath, preflight: null, close: null });
+        this.log.verbose(`Finished the builder's epoch ${epoch}`, {
+          inputBytes: response.inputBytes,
+          txs: response.txs,
+          phases: response.phases,
+          durationMs: finishTimer.ms(),
+        });
         return {
           outPath,
           inputBytes: Number(response.inputBytes),
@@ -472,14 +480,24 @@ export class EpochInputFeeder {
         if (feed.aborted) {
           throw new EpochAbortedError(`Epoch ${feed.epoch} was aborted`);
         }
-        await this.api().addBlock({
+        const addBlockTimer = new Timer();
+        const added = await this.api().addBlock({
           epochId: feed.id,
           header: blockHeader(block.header),
           l1ToL2Messages: messagesPerBlock[i].map(field),
           txs: block.body.txEffects.map(effect => txMessage(txs.get(effect.txHash.toString())!)),
         });
+        this.log.verbose(`Added block ${block.number} to the builder's epoch ${feed.epoch}`, {
+          ...added,
+          durationMs: addBlockTimer.ms(),
+        });
       }
-      await this.api().endCheckpoint({ epochId: feed.id, header: checkpointHeader(checkpoint.header) });
+      const endCheckpointTimer = new Timer();
+      const ended = await this.api().endCheckpoint({ epochId: feed.id, header: checkpointHeader(checkpoint.header) });
+      this.log.verbose(`Ended checkpoint ${checkpoint.number} in the builder's epoch ${feed.epoch}`, {
+        ...ended,
+        durationMs: endCheckpointTimer.ms(),
+      });
     } catch (err) {
       if (err instanceof EpochAbortedError) {
         throw err;
