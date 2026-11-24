@@ -19,7 +19,7 @@ import {
   PublisherManagerMetrics,
   getPublisherConfigFromProverConfig,
 } from '@aztec-labs/sequencer-client';
-import type { AvmSimulator } from '@aztec-labs/simulator/server';
+import type { ContractDataSource } from '@aztec-labs/stdlib/contract';
 import type {
   ITxProvider,
   ProverConfig,
@@ -31,6 +31,7 @@ import { L1Metrics, type TelemetryClient, getTelemetryClient } from '@aztec-labs
 import { createPublicClient } from 'viem';
 
 import type { SpecificProverNodeConfig } from './config.js';
+import { EpochInputFeeder } from './epoch-builder/feeder.js';
 import { SUBMIT_EPOCH_PROOF_REFERENCE_SEND } from './gas_constants.js';
 import { ProverNode } from './prover-node.js';
 import { ProverPublisherFactory } from './prover-publisher-factory.js';
@@ -48,8 +49,6 @@ export type ProverNodeDeps = {
   epochCache: EpochCacheInterface;
   blobClient: BlobClientInterface;
   keyStoreManager?: KeystoreManager;
-  /** AVM execution backend (simulator pool + CDB server) for public simulation. */
-  avmSimulator: AvmSimulator;
 };
 
 /** Creates a new prover node subsystem given a config and dependencies */
@@ -88,6 +87,8 @@ export async function createProverNode(
 
   // Now create the prover client configuration from this.
   const proverClientConfig: ProverClientConfig = { ...config, proverId };
+
+  const epochInputFeeder = await createEpochInputFeeder(config, archiver, worldStateSynchronizer, log);
 
   const broker = deps.broker ?? (await createAndStartProvingBroker(config, telemetry));
 
@@ -153,6 +154,8 @@ export async function createProverNode(
       'proverNodeFailedEpochStore',
       'proverNodeDisableProofPublish',
       'proverNodeDisableFullEpochProving',
+      'proverNodeEpochProof',
+      'proverNodeEpochBuilderBin',
       'dataDirectory',
       'l1ChainId',
       'rollupVersion',
@@ -174,10 +177,31 @@ export async function createProverNode(
     p2pClient,
     rollupContract,
     l1Metrics,
-    deps.avmSimulator,
     proverNodeConfig,
     telemetry,
     delayer,
     dateProvider,
+    epochInputFeeder,
   );
+}
+
+/** Creates and starts the epoch input feeder when the node's epoch proofs run through the epoch input builder. */
+async function createEpochInputFeeder(
+  config: Pick<SpecificProverNodeConfig, 'proverNodeEpochProof' | 'proverNodeEpochBuilderBin'>,
+  archiver: Pick<Archiver, 'getL1Constants'> & ContractDataSource,
+  worldState: Pick<WorldStateSynchronizer, 'getCommitted' | 'syncImmediate'>,
+  log: Logger,
+): Promise<EpochInputFeeder | undefined> {
+  if (config.proverNodeEpochProof !== 'zisk-execute') {
+    return undefined;
+  }
+  if (!config.proverNodeEpochBuilderBin) {
+    throw new Error("PROVER_NODE_EPOCH_BUILDER_BIN must be set when PROVER_NODE_EPOCH_PROOF is 'zisk-execute'");
+  }
+  const feeder = new EpochInputFeeder(
+    { binary: config.proverNodeEpochBuilderBin },
+    { worldState, contractDataSource: archiver, l1Constants: await archiver.getL1Constants(), log },
+  );
+  await feeder.start();
+  return feeder;
 }

@@ -673,7 +673,6 @@ export async function createAztecNodeService(
         epochCache,
         blobClient,
         keyStoreManager,
-        avmSimulator,
       });
 
       if (!options.dontStartProverNode) {

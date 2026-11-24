@@ -27,9 +27,8 @@ export type CheckpointProverFactory = (args: CheckpointProverArgs, deps: Checkpo
  *  - its epoch's proof-submission window has closed (`reapExpired`), so the proof could no
  *    longer be accepted on L1 even if produced.
  *
- * A prover's execution forks world-state per block and does not survive a prune of a base
- * block, so there is nothing to preserve across a reorg: a pruned prover is cancelled and
- * dropped, and a re-add (even of identical content) constructs a fresh prover.
+ * A prover does not survive a prune of its checkpoint, so there is nothing to preserve across a reorg: a pruned
+ * prover is cancelled and dropped, and a re-add (even of identical content) constructs a fresh prover.
  */
 export class CheckpointStore {
   private readonly provers = new Map<string, CheckpointProver>();
@@ -131,9 +130,8 @@ export class CheckpointStore {
    * re-checkpointed past the divergence: the prune event reports the highest surviving block, which by construction
    * survives on the source, whereas the source's current checkpointed tip can sit above the prune target.
    *
-   * The prover's in-flight execution forks world-state per block and faults once its base block is pruned, so it
-   * cannot be reused; it is cancelled (aborting the fork reads) and dropped. A subsequent re-add constructs a fresh
-   * prover. Returns the removed provers.
+   * A pruned prover cannot be reused; it is cancelled and dropped. A subsequent re-add constructs a fresh prover.
+   * Returns the removed provers.
    */
   public cancelAndRemoveAboveBlock(targetBlockNumber: BlockNumber): CheckpointProver[] {
     const affected: CheckpointProver[] = [];

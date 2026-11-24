@@ -16,6 +16,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import type { CheckpointProverArgs } from '../job/checkpoint-prover.js';
+import { sliceMessagesPerBlock } from '../job/slice-messages.js';
 import type { AsyncApi } from './generated/async.js';
 import { blockHeader, checkpointHeader, field, txMessage } from './messages.js';
 import { EpochBuilderService } from './service.js';
@@ -451,7 +452,7 @@ export class EpochInputFeeder {
     if (feed.aborted) {
       throw new EpochAbortedError(`Epoch ${feed.epoch} was aborted`);
     }
-    const messagesPerBlock = sliceMessagesPerBlock(input);
+    const messagesPerBlock = sliceMessagesPerBlock(checkpoint, input.previousBlockHeader, input.l1ToL2Messages);
     for (const block of checkpoint.blocks) {
       for (const effect of block.body.txEffects) {
         if (!txs.has(effect.txHash.toString())) {
@@ -627,30 +628,6 @@ export class EpochInputFeeder {
       void feed.queue.end();
     }
   }
-}
-
-/** Splits a checkpoint's L1-to-L2 messages into each block's slice, by the blocks' leaf counts. */
-function sliceMessagesPerBlock({ checkpoint, previousBlockHeader, l1ToL2Messages }: EpochFeederCheckpoint): Fr[][] {
-  const leafCount = (header: { state: { l1ToL2MessageTree: { nextAvailableLeafIndex: number | bigint } } }) =>
-    Number(header.state.l1ToL2MessageTree.nextAvailableLeafIndex);
-  const start = leafCount(previousBlockHeader);
-  const end = leafCount(checkpoint.blocks.at(-1)!.header);
-  if (l1ToL2Messages.length !== end - start) {
-    throw new Error(
-      `Checkpoint ${checkpoint.number} consumed ${end - start} L1 to L2 messages (leaf counts ${start} to ${end}) ` +
-        `but ${l1ToL2Messages.length} were supplied`,
-    );
-  }
-  let previous = start;
-  return checkpoint.blocks.map(block => {
-    const blockEnd = leafCount(block.header);
-    if (blockEnd < previous) {
-      throw new Error(`Block ${block.number} L1 to L2 leaf count ${blockEnd} is below its parent's ${previous}`);
-    }
-    const slice = l1ToL2Messages.slice(previous - start, blockEnd - start);
-    previous = blockEnd;
-    return slice;
-  });
 }
 
 /** Names the two failures a retry cannot fix; any other error is returned as it is. */

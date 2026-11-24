@@ -38,6 +38,14 @@ export type ProverNodeConfig = ProverClientUserConfig &
   SpecificProverNodeConfig &
   Pick<SharedNodeConfig, 'web3SignerUrl'>;
 
+/**
+ * How the prover node produces an epoch proof: `mock` submits a placeholder proof, `zisk-execute` feeds each epoch to
+ * the epoch input builder and runs the epoch program in ZisK's emulator.
+ */
+export type ProverNodeEpochProofMode = 'mock' | 'zisk-execute';
+
+export const proverNodeEpochProofModes: readonly ProverNodeEpochProofMode[] = ['mock', 'zisk-execute'];
+
 export type SpecificProverNodeConfig = {
   proverNodeMaxPendingJobs: number;
   proverNodePollingIntervalMs: number;
@@ -51,6 +59,8 @@ export type SpecificProverNodeConfig = {
   txGatheringBatchSize: number;
   txGatheringMaxParallelRequestsPerNode: number;
   proofSubmissionTargetAddress?: EthAddress;
+  proverNodeEpochProof?: ProverNodeEpochProofMode;
+  proverNodeEpochBuilderBin?: string;
 };
 
 export const specificProverNodeConfigMappings: ConfigMappingsType<SpecificProverNodeConfig> = {
@@ -117,6 +127,26 @@ export const specificProverNodeConfigMappings: ConfigMappingsType<SpecificProver
       'Optional L1 address the submitEpochRootProof tx is sent to. Must expose the identical submitEpochRootProof ABI ' +
       'and forward to the rollup. Defaults to the rollup address.',
     parseEnv: (val: string) => EthAddress.fromString(val),
+    defaultValue: undefined,
+  },
+  proverNodeEpochProof: {
+    env: 'PROVER_NODE_EPOCH_PROOF',
+    description:
+      "How epoch proofs are produced: 'mock' submits a placeholder proof; 'zisk-execute' feeds each epoch to the " +
+      "epoch input builder and runs the epoch program in ZisK's emulator, without proving.",
+    parseEnv: (val: string) => {
+      if (!(proverNodeEpochProofModes as readonly string[]).includes(val)) {
+        throw new RangeError(
+          `PROVER_NODE_EPOCH_PROOF must be one of ${proverNodeEpochProofModes.join(', ')} (got ${val})`,
+        );
+      }
+      return val as ProverNodeEpochProofMode;
+    },
+    defaultValue: 'mock',
+  },
+  proverNodeEpochBuilderBin: {
+    env: 'PROVER_NODE_EPOCH_BUILDER_BIN',
+    description: "Path of the aztec-epoch-builder binary. Required when PROVER_NODE_EPOCH_PROOF is 'zisk-execute'.",
     defaultValue: undefined,
   },
 };

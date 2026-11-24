@@ -1,4 +1,3 @@
-import { createArchiverStore, createContractDataSource } from '@aztec-labs/archiver';
 import type { L1ContractsConfig } from '@aztec-labs/ethereum/config';
 import { BlockNumber } from '@aztec-labs/foundation/branded-types';
 import type { Logger } from '@aztec-labs/foundation/log';
@@ -6,7 +5,6 @@ import { DateProvider } from '@aztec-labs/foundation/timer';
 import { type ProverClientConfig, createProverClient } from '@aztec-labs/prover-client';
 import { ProverBrokerConfig, createAndStartProvingBroker } from '@aztec-labs/prover-client/broker';
 import { getLastSiblingPath } from '@aztec-labs/prover-client/helpers';
-import { AvmSimulatorPool, PublicProcessorFactory } from '@aztec-labs/simulator/server';
 import { CommitteeAttestationsAndSigners, type L2Block } from '@aztec-labs/stdlib/block';
 import { getEpochAtSlot, getSlotRangeForEpoch } from '@aztec-labs/stdlib/epoch-helpers';
 import type { ITxProvider } from '@aztec-labs/stdlib/interfaces/server';
@@ -29,8 +27,8 @@ type RerunConfig = DataStoreConfig &
   Pick<L1ContractsConfig, 'aztecEpochDuration'>;
 
 /**
- * Given a local folder where `downloadEpochProvingJob` was called, creates a new archiver and world state
- * using the state snapshots, and creates a new epoch proving session to prove the downloaded proving job.
+ * Given a local folder where `downloadEpochProvingJob` was called, creates a new world state
+ * using the state snapshot, and creates a new epoch proving session to prove the downloaded proving job.
  * Proving is done with a local proving broker and agents as specified by the config.
  */
 export async function rerunEpochProvingJob(localPath: string, log: Logger, config: RerunConfig, genesis?: GenesisData) {
@@ -107,14 +105,13 @@ type RerunContext = {
   jobData: EpochProvingJobData;
   metrics: ProverNodeJobMetrics;
   worldState: Awaited<ReturnType<typeof createWorldState>>;
-  publicProcessorFactory: PublicProcessorFactory;
   prover: Awaited<ReturnType<typeof createProverClient>>;
   txProvider: ITxProvider;
 } & AsyncDisposable;
 
 /**
- * Rebuilds the offline proving environment from a downloaded job: world state + archiver from the
- * snapshots, a local proving broker + client, and a tx provider that replays the job's txs.
+ * Rebuilds the offline proving environment from a downloaded job: world state from the
+ * snapshot, a local proving broker + client, and a tx provider that replays the job's txs.
  */
 async function createRerunContext(
   localPath: string,
@@ -128,16 +125,6 @@ async function createRerunContext(
   const telemetry = getTelemetryClient();
   const metrics = new ProverNodeJobMetrics(telemetry.getMeter('prover-job'), telemetry.getTracer('prover-job'));
   const worldState = await createWorldState(config, genesis);
-  const initialBlockHash = await worldState.getInitialHeader().hash();
-  const archiver = await createArchiverStore(config, initialBlockHash);
-  const avmSimulator = await AvmSimulatorPool.spawn({ wsdbIpcPath: worldState.getIpcPath() });
-  const publicProcessorFactory = new PublicProcessorFactory(
-    createContractDataSource(archiver),
-    avmSimulator,
-    undefined,
-    undefined,
-    log.getBindings(),
-  );
   const broker = await createAndStartProvingBroker(config, telemetry);
   const prover = await createProverClient(config, worldState, broker, telemetry);
   const txProvider = makeReplayingTxProvider(jobData.txs);
@@ -146,11 +133,9 @@ async function createRerunContext(
     jobData,
     metrics,
     worldState,
-    publicProcessorFactory,
     prover,
     txProvider,
     async [Symbol.asyncDispose]() {
-      await avmSimulator[Symbol.asyncDispose]();
       await worldState[Symbol.asyncDispose]();
     },
   };
@@ -158,7 +143,7 @@ async function createRerunContext(
 
 /** Reconstructs the `CheckpointProver` for the checkpoint at `index` in the job, ready to prove. */
 async function buildCheckpointProver(ctx: RerunContext, index: number, log: Logger): Promise<CheckpointProver> {
-  const { jobData, worldState, prover, publicProcessorFactory, txProvider, metrics } = ctx;
+  const { jobData, worldState, prover, txProvider, metrics } = ctx;
   const checkpoint = jobData.checkpoints[index];
   const previousBlockHeader =
     index === 0 ? jobData.previousBlockHeader : jobData.checkpoints[index - 1].blocks.at(-1)!.header;
@@ -185,14 +170,10 @@ async function buildCheckpointProver(ctx: RerunContext, index: number, log: Logg
     },
     {
       proverFactory: prover,
-      publicProcessorFactory,
-      dbProvider: worldState,
       txProvider,
       dateProvider: new DateProvider(),
-      proverId: prover.getProverId(),
       metrics,
       txGatheringTimeoutMs: 120_000,
-      deadline: undefined,
       log,
     },
   );

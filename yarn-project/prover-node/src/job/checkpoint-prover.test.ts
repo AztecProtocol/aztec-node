@@ -3,17 +3,15 @@ import { makeTuple } from '@aztec-labs/foundation/array';
 import { CheckpointNumber, EpochNumber, TreeLeafIndex } from '@aztec-labs/foundation/branded-types';
 import { times } from '@aztec-labs/foundation/collection';
 import { Fr } from '@aztec-labs/foundation/curves/bn254';
-import { EthAddress } from '@aztec-labs/foundation/eth-address';
 import { type Logger, createLogger } from '@aztec-labs/foundation/log';
 import { promiseWithResolvers } from '@aztec-labs/foundation/promise';
 import { sleep } from '@aztec-labs/foundation/sleep';
 import { DateProvider } from '@aztec-labs/foundation/timer';
 import type { EpochProverFactory } from '@aztec-labs/prover-client';
-import type { PublicProcessor, PublicProcessorFactory } from '@aztec-labs/simulator/server';
-import { CommitteeAttestationsAndSigners, type L2Block } from '@aztec-labs/stdlib/block';
+import { CommitteeAttestationsAndSigners } from '@aztec-labs/stdlib/block';
 import { Checkpoint } from '@aztec-labs/stdlib/checkpoint';
-import type { ForkMerkleTreeOperations, ITxProvider } from '@aztec-labs/stdlib/interfaces/server';
-import { BlockHeader, type Tx } from '@aztec-labs/stdlib/tx';
+import type { ITxProvider } from '@aztec-labs/stdlib/interfaces/server';
+import { BlockHeader, Tx } from '@aztec-labs/stdlib/tx';
 import { jest } from '@jest/globals';
 import { mock } from 'jest-mock-extended';
 
@@ -26,8 +24,7 @@ describe('CheckpointProver', () => {
   let deps: CheckpointProverDeps;
   let txProvider: ReturnType<typeof mock<ITxProvider>>;
   let proverFactory: ReturnType<typeof mock<EpochProverFactory>>;
-  let publicProcessorFactory: ReturnType<typeof mock<PublicProcessorFactory>>;
-  let dbProvider: ReturnType<typeof mock<Pick<ForkMerkleTreeOperations, 'fork'>>>;
+  let feeder: FakeFeeder;
   let onFailed: jest.Mock<(prover: CheckpointProver) => void>;
   let log: Logger;
 
@@ -36,8 +33,7 @@ describe('CheckpointProver', () => {
 
     txProvider = mock<ITxProvider>();
     proverFactory = mock<EpochProverFactory>();
-    publicProcessorFactory = mock<PublicProcessorFactory>();
-    dbProvider = mock<Pick<ForkMerkleTreeOperations, 'fork'>>();
+    feeder = new FakeFeeder();
     onFailed = jest.fn<(prover: CheckpointProver) => void>();
     log = createLogger('test:checkpoint-prover');
 
@@ -49,11 +45,8 @@ describe('CheckpointProver', () => {
 
     deps = {
       proverFactory,
-      publicProcessorFactory,
-      dbProvider,
       txProvider,
       dateProvider: new DateProvider(),
-      proverId: EthAddress.ZERO,
       metrics: new ProverNodeJobMetrics(
         {
           createHistogram: noopMetric,
@@ -64,7 +57,6 @@ describe('CheckpointProver', () => {
         { startActiveSpan: (_n: string, fn: any) => fn({ end: () => {} }) } as any,
       ),
       txGatheringTimeoutMs: 30_000,
-      deadline: undefined,
       onFailed,
       log,
     };
@@ -193,41 +185,84 @@ describe('CheckpointProver', () => {
     });
   });
 
-  // ---------------- cancellation short-circuits execution ----------------
+  // ---------------- epoch input builder ----------------
 
-  describe('cancellation short-circuits execution', () => {
-    it('threads its abort signal into public execution so a cancel stops the current block', async () => {
-      // Drive execution into the block loop: gather resolves, the forks are stubbed,
-      // and public processing parks until its signal aborts. The captured signal must be the
-      // prover's own abort signal, so cancelling the prover interrupts the in-flight block rather
-      // than letting it run to completion before the next `signal.aborted` check.
+  describe('epoch input builder', () => {
+    function useFeeder() {
+      deps = { ...deps, epochInputFeeder: feeder };
+      txProvider.getTxsForBlock.mockReset();
+      txProvider.getTxsForBlock.mockResolvedValue({ txs: [], missingTxs: [] });
+    }
+
+    it('without a feeder, resolves whenExecuted once the txs are gathered', async () => {
       txProvider.getTxsForBlock.mockReset();
       txProvider.getTxsForBlock.mockResolvedValue({ txs: [], missingTxs: [] });
 
-      dbProvider.fork.mockResolvedValue({
-        appendLeaves: () => Promise.resolve(),
-        close: () => Promise.resolve(),
-      } as any);
+      const prover = makeProver();
+      await expect(prover.whenExecuted()).resolves.toBeUndefined();
+      expect(feeder.fed).toEqual([]);
+      expect(prover.isFailed()).toBe(false);
 
-      const processReached = promiseWithResolvers<AbortSignal>();
-      const publicProcessor = {
-        process: (_txs: unknown, limits: { signal?: AbortSignal }) => {
-          processReached.resolve(limits.signal!);
-          // Park until the signal aborts, mirroring PublicProcessor's per-tx abort check.
-          return new Promise(resolve => {
-            limits.signal?.addEventListener('abort', () => resolve([[], [], [], [], []]));
-          });
-        },
-      };
-      publicProcessorFactory.create.mockReturnValue(publicProcessor as any);
+      await cleanup(prover);
+    });
+
+    it('hands the gathered txs and the checkpoint to the feeder and resolves when it accepted the checkpoint', async () => {
+      useFeeder();
+      const txs = [Tx.random(), Tx.random()];
+      txProvider.getTxsForBlock.mockImplementation(block =>
+        Promise.resolve({ txs: block === checkpoint.blocks[0] ? txs : [], missingTxs: [] }),
+      );
+      const accepted = promiseWithResolvers<void>();
+      feeder.addCheckpointResult = accepted.promise;
 
       const prover = makeProver();
-      const signal = await processReached.promise;
-      expect(signal.aborted).toBe(false);
+      let resolved = false;
+      void prover.whenExecuted().then(() => (resolved = true));
+      await sleep(10);
+      expect(resolved).toBe(false);
+      expect(feeder.fed).toHaveLength(1);
+      expect(feeder.fed[0].checkpoint).toBe(checkpoint);
+      expect(feeder.fed[0].epochNumber).toEqual(EpochNumber(5));
+      expect(feeder.fed[0].txHashes).toEqual(txs.map(tx => tx.getTxHash().toString()));
 
+      accepted.resolve();
+      await expect(prover.whenExecuted()).resolves.toBeUndefined();
+      expect(prover.isFailed()).toBe(false);
+
+      await cleanup(prover);
+    });
+
+    it('fails the prover when the feeder rejects the checkpoint', async () => {
+      useFeeder();
+      const rejected = Promise.reject(new Error('header mismatch'));
+      rejected.catch(() => {});
+      feeder.addCheckpointResult = rejected;
+      const causes = recordLoggedCauses();
+
+      const prover = makeProver();
+      await expect(prover.whenExecuted()).rejects.toThrow();
+      expect(causes()).toContainEqual(expect.stringMatching(/header mismatch/));
+      expect(prover.isFailed()).toBe(true);
+      expect(onFailed).toHaveBeenCalledTimes(1);
+      expect(onFailed).toHaveBeenCalledWith(prover);
+
+      await cleanup(prover);
+    });
+
+    it('a cancel while the feeder holds the checkpoint rejects whenExecuted without failing the prover', async () => {
+      useFeeder();
+      const held = promiseWithResolvers<void>();
+      feeder.addCheckpointResult = held.promise;
+
+      const prover = makeProver();
+      await sleep(10);
       prover.cancel();
-      expect(signal.aborted).toBe(true);
-      await expect(prover.whenDone()).resolves.toBeUndefined();
+      await expect(prover.whenExecuted()).rejects.toThrow(/cancelled/);
+
+      held.reject(new Error('epoch aborted'));
+      await prover.whenDone();
+      expect(prover.isFailed()).toBe(false);
+      expect(onFailed).not.toHaveBeenCalled();
     });
   });
 
@@ -295,53 +330,19 @@ describe('CheckpointProver', () => {
     });
   });
 
-  // ---------------- streaming message slicing ----------------
+  // ---------------- message span validation ----------------
 
-  describe('streaming message slicing', () => {
-    /** Stubs the forks and public processor so the execute loop runs with empty-tx blocks, recording per-block messages. */
-    function stubExecution() {
+  describe('message span validation', () => {
+    function useFeeder() {
+      deps = { ...deps, epochInputFeeder: feeder };
       txProvider.getTxsForBlock.mockReset();
       txProvider.getTxsForBlock.mockResolvedValue({ txs: [], missingTxs: [] });
-      const appendLeaves = jest.fn((..._args: unknown[]) => Promise.resolve());
-      dbProvider.fork.mockResolvedValue({ appendLeaves, close: () => Promise.resolve() } as any);
-      publicProcessorFactory.create.mockReturnValue({ process: () => Promise.resolve([[], []]) } as any);
-      return { fork: dbProvider.fork, appendLeaves };
     }
 
-    it('slices the checkpoint messages per block by the headers leaf counts', async () => {
-      checkpoint = await Checkpoint.random(CheckpointNumber(1), { numBlocks: 3, txsPerBlock: 0 });
-      // The parent consumed 10 messages; the blocks consume 2, 0 and 1 more.
-      pinConsumedMessageCounts(checkpoint, [12, 12, 13]);
-      const messages = [Fr.random(), Fr.random(), Fr.random()];
-      const { appendLeaves } = stubExecution();
-
-      const prover = makeProver({ previousBlockHeader: makePreviousBlockHeader(10), l1ToL2Messages: messages });
-      await (prover as any).runPromise;
-
-      expect(appendLeaves.mock.calls.map(call => call[1])).toEqual([messages.slice(0, 2), [], messages.slice(2)]);
-      expect(prover.isFailed()).toBe(false);
-
-      await cleanup(prover);
-    });
-
-    it('resolves whenExecuted once every block was executed', async () => {
-      checkpoint = await Checkpoint.random(CheckpointNumber(1), { numBlocks: 2, txsPerBlock: 0 });
-      pinConsumedMessageCounts(checkpoint);
-      const { fork } = stubExecution();
-
-      const prover = makeProver({ previousBlockHeader: makePreviousBlockHeader(0) });
-      await expect(prover.whenExecuted()).resolves.toBeUndefined();
-      expect(fork).toHaveBeenCalledTimes(checkpoint.blocks.length);
-      expect(prover.isFailed()).toBe(false);
-      expect(onFailed).not.toHaveBeenCalled();
-
-      await cleanup(prover);
-    });
-
     it('fails the prover when the message list does not cover the blocks leaf count range', async () => {
+      useFeeder();
       checkpoint = await Checkpoint.random(CheckpointNumber(1), { numBlocks: 2, txsPerBlock: 0 });
       pinConsumedMessageCounts(checkpoint, [12, 13]);
-      const { fork } = stubExecution();
       const causes = recordLoggedCauses();
 
       // The parent consumed 10, the blocks reach 13, but only two messages are supplied.
@@ -351,8 +352,7 @@ describe('CheckpointProver', () => {
       });
 
       await expect(prover.whenExecuted()).rejects.toThrow();
-      // The span is checked before any block is enqueued, so nothing was re-executed against a wrong slice.
-      expect(fork).not.toHaveBeenCalled();
+      expect(feeder.fed).toEqual([]);
       expect(causes()).toContainEqual(expect.stringMatching(/consumed 3 L1 to L2 messages .* but 2 were supplied/));
       expect(prover.isFailed()).toBe(true);
       expect(onFailed).toHaveBeenCalledWith(prover);
@@ -361,9 +361,9 @@ describe('CheckpointProver', () => {
     });
 
     it('fails the prover when a block leaf count falls below its parent', async () => {
+      useFeeder();
       checkpoint = await Checkpoint.random(CheckpointNumber(1), { numBlocks: 2, txsPerBlock: 0 });
       pinConsumedMessageCounts(checkpoint, [13, 12]);
-      const { fork } = stubExecution();
       const causes = recordLoggedCauses();
 
       const prover = makeProver({
@@ -372,9 +372,7 @@ describe('CheckpointProver', () => {
       });
 
       await expect(prover.whenExecuted()).rejects.toThrow();
-      // Every block's count is checked before any block is enqueued, so a rewind later in the checkpoint still
-      // leaves no block re-executing against a slice derived from it.
-      expect(fork).not.toHaveBeenCalled();
+      expect(feeder.fed).toEqual([]);
       expect(causes()).toContainEqual(expect.stringMatching(/leaf count 12 is below its parent's 13/));
       expect(prover.isFailed()).toBe(true);
 
@@ -382,10 +380,10 @@ describe('CheckpointProver', () => {
     });
 
     it('fails the prover when a block consumes more than the per-block message cap', async () => {
+      useFeeder();
       checkpoint = await Checkpoint.random(CheckpointNumber(1), { numBlocks: 2, txsPerBlock: 0 });
       // First block consumes one over the per-block cap; the Ethereum-ingest path must reject it here.
       pinConsumedMessageCounts(checkpoint, [MAX_L1_TO_L2_MSGS_PER_BLOCK + 1, MAX_L1_TO_L2_MSGS_PER_BLOCK + 2]);
-      const { fork } = stubExecution();
 
       const prover = makeProver({
         previousBlockHeader: makePreviousBlockHeader(0),
@@ -393,39 +391,8 @@ describe('CheckpointProver', () => {
       });
 
       await expect(prover.whenExecuted()).rejects.toThrow();
-      // Rejected before any block is enqueued; the span matches, so the per-block cap is the only failure path.
-      expect(fork).not.toHaveBeenCalled();
+      expect(feeder.fed).toEqual([]);
       expect(prover.isFailed()).toBe(true);
-
-      await cleanup(prover);
-    });
-  });
-
-  // ---------------- data-plane reorg fork fault ----------------
-
-  describe('data-plane reorg fault', () => {
-    it('rejects whenExecuted when a world-state fork faults mid-proof', async () => {
-      // Models the data-plane prune race: gather succeeds, but the
-      // world-state synchronizer has already unwound the base block, so forking it faults inside
-      // executeCheckpoint. The fault must reject whenExecuted() AND mark the prover failed, so
-      // the SessionManager won't build (or rebuild) an EpochSession over it until a re-add replaces it.
-      txProvider.getTxsForBlock.mockReset();
-      txProvider.getTxsForBlock.mockResolvedValue({ txs: [], missingTxs: [] });
-
-      // The prune-induced fault: the base block was unwound, so forking it rejects. This is the
-      // production signal — `Unable to get meta data for block N` out of world-state.
-      dbProvider.fork.mockRejectedValue(new Error('Unable to get meta data for block 0'));
-
-      const prover = makeProver();
-
-      // The fork error aborts the block loop before completion. (The raw fork error is logged; the promise settles
-      // as not-completed.)
-      await expect(prover.whenExecuted()).rejects.toThrow(/did not complete block processing/);
-      expect(dbProvider.fork).toHaveBeenCalled();
-      expect(prover.isFailed()).toBe(true);
-      // The owner is notified exactly once, with this prover, so it can upload a checkpoint post-mortem.
-      expect(onFailed).toHaveBeenCalledTimes(1);
-      expect(onFailed).toHaveBeenCalledWith(prover);
 
       await cleanup(prover);
     });
@@ -554,6 +521,25 @@ describe('CheckpointProver', () => {
     await prover.whenDone();
   }
 });
+
+/** Records what the prover feeds; each checkpoint is accepted with `addCheckpointResult`. */
+class FakeFeeder {
+  fed: { checkpoint: Checkpoint; epochNumber: EpochNumber; txHashes: string[] }[] = [];
+  addCheckpointResult: Promise<void> = Promise.resolve();
+
+  addTxs() {
+    return Promise.resolve();
+  }
+
+  addCheckpoint(input: { checkpoint: Checkpoint; epochNumber: EpochNumber }, txs: Iterable<Tx>) {
+    this.fed.push({
+      checkpoint: input.checkpoint,
+      epochNumber: input.epochNumber,
+      txHashes: [...txs].map(tx => tx.getTxHash().toString()),
+    });
+    return this.addCheckpointResult;
+  }
+}
 
 /** Minimal Histogram/Gauge/Counter stub: only the methods ProverNodeJobMetrics records into. */
 function noopMetric() {

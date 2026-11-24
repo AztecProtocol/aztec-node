@@ -10,7 +10,6 @@ import { RunningPromise } from '@aztec-labs/foundation/running-promise';
 import { DateProvider, executeTimeout } from '@aztec-labs/foundation/timer';
 import type { EpochProverFactory } from '@aztec-labs/prover-client';
 import { getLastSiblingPath } from '@aztec-labs/prover-client/helpers';
-import { type AvmSimulator, PublicProcessorFactory } from '@aztec-labs/simulator/server';
 import {
   EventDrivenL2BlockStream,
   type L2BlockId,
@@ -52,6 +51,7 @@ import {
 import { uploadEpochProofFailure } from './actions/upload-epoch-proof-failure.js';
 import { CheckpointStore, type RegisterCheckpointData } from './checkpoint-store.js';
 import type { SpecificProverNodeConfig } from './config.js';
+import type { EpochInputFeeder } from './epoch-builder/feeder.js';
 import type { CheckpointProver, CheckpointProverTestHooks } from './job/checkpoint-prover.js';
 import type { EpochSessionHooks } from './job/epoch-session.js';
 import { ProverNodeJobMetrics, ProverNodeRewardsMetrics } from './metrics.js';
@@ -127,11 +127,11 @@ export class ProverNode implements L2BlockStreamEventHandler, ProverNodeApi, Tra
     protected readonly p2pClient: { getTxProvider(): ITxProvider } & Partial<Service>,
     protected readonly rollupContract: RollupContract,
     protected readonly l1Metrics: L1Metrics,
-    private readonly avmSimulator: AvmSimulator,
     config: Partial<ProverNodeOptions> = {},
     protected readonly telemetryClient: TelemetryClient = getTelemetryClient(),
     private delayer?: Delayer,
     private readonly dateProvider: DateProvider = new DateProvider(),
+    private readonly epochInputFeeder?: EpochInputFeeder,
   ) {
     this.config = {
       proverNodePollingIntervalMs: 1_000,
@@ -160,21 +160,12 @@ export class ProverNode implements L2BlockStreamEventHandler, ProverNodeApi, Tra
       this.l2BlockSource,
       {
         proverFactory: this.prover,
-        publicProcessorFactory: new PublicProcessorFactory(
-          this.contractDataSource,
-          this.avmSimulator,
-          this.dateProvider,
-          this.telemetryClient,
-          this.log.getBindings(),
-        ),
-        dbProvider: this.worldState,
         txProvider: this.p2pClient.getTxProvider(),
         dateProvider: this.dateProvider,
-        proverId: this.prover.getProverId(),
         metrics: this.jobMetrics,
         txGatheringTimeoutMs: this.config.txGatheringTimeoutMs,
-        deadline: undefined,
-        // A checkpoint prover that fails (an execution fault or a prune-induced fork fault) uploads a
+        epochInputFeeder: this.epochInputFeeder,
+        // A checkpoint prover that fails (a gather or epoch input builder fault) uploads a
         // post-mortem for its own checkpoint, independently of any session. Fire-and-forget.
         onFailed: prover => void this.tryUploadCheckpointFailure(prover),
       },
@@ -184,6 +175,11 @@ export class ProverNode implements L2BlockStreamEventHandler, ProverNodeApi, Tra
 
   public getProverId() {
     return this.prover.getProverId();
+  }
+
+  /** The epoch input feeder, when the node runs with `proverNodeEpochProof` set to `zisk-execute`. */
+  public getEpochInputFeeder(): EpochInputFeeder | undefined {
+    return this.epochInputFeeder;
   }
 
   public getP2P() {
@@ -428,6 +424,11 @@ export class ProverNode implements L2BlockStreamEventHandler, ProverNodeApi, Tra
     }
 
     const affected = this.checkpointStore.cancelAndRemoveAboveBlock(prunedToBlock.number);
+    await this.epochInputFeeder
+      ?.prune(prunedToBlock.number)
+      .catch(err =>
+        this.log.error(`Failed to roll the epoch input builder back to block ${prunedToBlock.number}`, err),
+      );
 
     if (this.lastProcessedCheckpoint > cursorFloor) {
       this.lastProcessedCheckpoint = cursorFloor;
@@ -542,16 +543,20 @@ export class ProverNode implements L2BlockStreamEventHandler, ProverNodeApi, Tra
       return;
     }
     for (let e = from; e <= newlyExpiredUpTo; e = EpochNumber(e + 1)) {
-      this.expireEpoch(e);
+      await this.expireEpoch(e);
     }
     this.lastExpiredEpoch = newlyExpiredUpTo;
   }
 
   /**
-   * Reaps every CheckpointProver in the store whose epoch is at or below the supplied one.
+   * Reaps every CheckpointProver in the store whose epoch is at or below the supplied one, and aborts the epoch input
+   * builder's runs of those epochs.
    */
-  private expireEpoch(epoch: EpochNumber): void {
+  private async expireEpoch(epoch: EpochNumber): Promise<void> {
     this.checkpointStore.reapExpired(epoch);
+    await this.epochInputFeeder
+      ?.expire(epoch)
+      .catch(err => this.log.error(`Failed to abort the epoch input builder's runs up to epoch ${epoch}`, err));
   }
 
   // ---------------- public API ----------------
@@ -634,6 +639,7 @@ export class ProverNode implements L2BlockStreamEventHandler, ProverNodeApi, Tra
         'prover-node publishing-service stop',
       ).catch(err => this.log.warn(`Timed out stopping proof publishing service`, err));
     }
+    await this.epochInputFeeder?.stop();
     await this.checkpointStore.stop();
     await this.prover.stop();
     await tryStop(this.publisherFactory);

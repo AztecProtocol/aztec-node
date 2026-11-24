@@ -1,41 +1,37 @@
 import type { ARCHIVE_HEIGHT } from '@aztec-labs/constants';
-import { MAX_L1_TO_L2_MSGS_PER_BLOCK } from '@aztec-labs/constants';
 import type { ViemCommitteeAttestations } from '@aztec-labs/ethereum/contracts';
-import { BlockNumber, type EpochNumber, type SlotNumber } from '@aztec-labs/foundation/branded-types';
-import { Fr } from '@aztec-labs/foundation/curves/bn254';
-import type { EthAddress } from '@aztec-labs/foundation/eth-address';
+import type { EpochNumber, SlotNumber } from '@aztec-labs/foundation/branded-types';
+import type { Fr } from '@aztec-labs/foundation/curves/bn254';
 import type { Logger } from '@aztec-labs/foundation/log';
 import { type PromiseWithResolvers, promiseWithResolvers } from '@aztec-labs/foundation/promise';
 import type { Tuple } from '@aztec-labs/foundation/serialize';
 import { type DateProvider, Timer } from '@aztec-labs/foundation/timer';
 import type { EpochProverFactory } from '@aztec-labs/prover-client';
-import type { PublicProcessor, PublicProcessorFactory } from '@aztec-labs/simulator/server';
-import { PublicSimulatorConfig } from '@aztec-labs/stdlib/avm';
-import type { L2Block } from '@aztec-labs/stdlib/block';
 import type { Checkpoint } from '@aztec-labs/stdlib/checkpoint';
-import type { ForkMerkleTreeOperations, ITxProvider } from '@aztec-labs/stdlib/interfaces/server';
-import { MerkleTreeId } from '@aztec-labs/stdlib/trees';
-import type { BlockHeader, ProcessedTx, Tx, TxHash } from '@aztec-labs/stdlib/tx';
+import type { ITxProvider } from '@aztec-labs/stdlib/interfaces/server';
+import type { BlockHeader, Tx, TxHash } from '@aztec-labs/stdlib/tx';
 
+import type { EpochInputFeeder } from '../epoch-builder/feeder.js';
 import type { ProverNodeJobMetrics } from '../metrics.js';
+import { sliceMessagesPerBlock } from './slice-messages.js';
 
 /** Dependencies a `CheckpointProver` needs at construction. */
 export type CheckpointProverDeps = {
   proverFactory: EpochProverFactory;
-  publicProcessorFactory: PublicProcessorFactory;
-  dbProvider: Pick<ForkMerkleTreeOperations, 'fork'>;
   txProvider: ITxProvider;
   /** Clock the prover-node operates against — e2e fixtures inject a cheat-controlled one. */
   dateProvider: DateProvider;
-  proverId: EthAddress;
   metrics: ProverNodeJobMetrics;
   /** Tx gathering deadline. */
   txGatheringTimeoutMs: number;
-  /** Public processor deadline. */
-  deadline: Date | undefined;
   /**
-   * Fired once when the prover's execution rejects for a genuine (non-cancel) reason — an execution
-   * fault or a prune-induced fork fault. Useful for performing post mortem on failures.
+   * Hands each gathered checkpoint to the epoch input builder. Without it, a checkpoint counts as executed once its
+   * transactions are gathered.
+   */
+  epochInputFeeder?: Pick<EpochInputFeeder, 'addTxs' | 'addCheckpoint'>;
+  /**
+   * Fired once when the prover's execution rejects for a genuine (non-cancel) reason — a gather or
+   * epoch input builder fault. Useful for performing post mortem on failures.
    */
   onFailed?: (prover: CheckpointProver) => void;
   /**
@@ -75,13 +71,13 @@ export type CheckpointProverArgs = {
  * produce the same archive — so a reorg branch, or a replacement built on the same
  * predecessor but with different content, keys to a distinct prover.
  *
- * The prover eagerly starts its own tx gather and execution in the constructor, so
- * callers only need to call `whenExecuted()` to learn that the checkpoint was executed.
+ * The prover eagerly starts its own tx gather and feed in the constructor, so callers only need to call
+ * `whenExecuted()`. With an epoch input feeder it resolves once the builder accepted the checkpoint; without one, once
+ * the checkpoint's transactions are gathered.
  *
- * A CheckpointProver does not survive a prune: its execution forks world-state per
- * block, and an L1 prune of a base block faults those reads. The store therefore cancels and
- * discards a prover when its checkpoint is pruned, and a re-add (even of identical content)
- * constructs a fresh prover.
+ * A CheckpointProver does not survive a prune: the builder's epoch is rolled back past the pruned checkpoint. The
+ * store therefore cancels and discards a prover when its checkpoint is pruned, and a re-add (even of identical
+ * content) constructs a fresh prover.
  *
  * `cancel()` is idempotent. It aborts the gather + execution, rejects the execution
  * promise, and exposes a `whenDone()` that resolves once teardown has unwound.
@@ -97,16 +93,16 @@ export class CheckpointProver {
   readonly previousInboxRollingHash: Fr;
   readonly previousArchiveSiblingPath: Tuple<Fr, typeof ARCHIVE_HEIGHT>;
 
-  /** Resolved once every block of the checkpoint was executed, rejected on cancel/failure. */
+  /** Resolved once the checkpoint was executed, rejected on cancel/failure. */
   private readonly executed: PromiseWithResolvers<void> = promiseWithResolvers();
 
   // Three independent lifecycle facts — deliberately not collapsed into one status enum, because several
   // combinations are legal and relied on: a prover can be `completed` and then `cancelled` (routine
   // teardown of an already-executed checkpoint), or `completed` and then `failed`. Only `failed` + `cancelled`
   // is excluded — a cancel is not a failure (enforced in `failExecution`).
-  /** Every block of the checkpoint was executed. */
+  /** The checkpoint was executed. */
   private completed = false;
-  /** Execution rejected for a genuine (non-cancel) reason — an execution or prune-induced fork fault. */
+  /** Execution rejected for a genuine (non-cancel) reason. */
   private failed = false;
   /** The prover was torn down (prune / reap / shutdown). */
   private cancelled = false;
@@ -159,8 +155,7 @@ export class CheckpointProver {
   }
 
   /**
-   * True once this prover's execution has rejected for a genuine (non-cancel) reason — an execution
-   * fault or a prune-induced world-state fork fault. A failed prover cannot be proven, so the reconciler must not build (or rebuild) an EpochSession over it; it is cleared only by
+   * True once this prover's execution has rejected for a genuine (non-cancel) reason. A failed prover cannot be proven, so the reconciler must not build (or rebuild) an EpochSession over it; it is cleared only by
    * a prune/re-add replacing it with a fresh prover, or by expiry reaping it.
    */
   public isFailed(): boolean {
@@ -283,9 +278,9 @@ export class CheckpointProver {
         await this.deps.checkpointProveOverride();
       }
 
-      // The gathered txs are consumed locally below (public processing) and then dropped.
-      // They are deliberately not retained on the instance: the tx pool is the durable source and
-      // `getTxsForUpload` re-fetches them by hash if a post-mortem upload needs them.
+      // The gathered txs are handed to the feeder and then dropped. They are deliberately not retained on the
+      // instance: the tx pool is the durable source and `getTxsForUpload` re-fetches them by hash if a post-mortem
+      // upload needs them.
 
       this.deps.log.info(`Starting processing checkpoint ${this.checkpoint.number}`, {
         checkpointNumber: this.checkpoint.number,
@@ -293,39 +288,19 @@ export class CheckpointProver {
         blockCount: this.checkpoint.blocks.length,
       });
 
-      // Structural validation of the checkpoint's message span runs before any block is executed.
-      const messagesPerBlock = this.sliceMessagesPerBlock();
+      // Structural validation of the checkpoint's message span runs before anything is fed.
+      sliceMessagesPerBlock(this.checkpoint, this.previousBlockHeader, this.l1ToL2Messages);
 
-      for (let blockIndex = 0; blockIndex < this.checkpoint.blocks.length; blockIndex++) {
-        const blockTimer = new Timer();
-        const block = this.checkpoint.blocks[blockIndex];
-        const globalVariables = block.header.globalVariables;
-        const blockTxs = this.getTxsForBlock(block, txs);
-        const blockMessages = messagesPerBlock[blockIndex];
-
-        const db = await this.createFork(BlockNumber(block.number - 1), blockMessages);
-        try {
-          if (signal.aborted) {
-            return;
-          }
-          const config = PublicSimulatorConfig.from({
-            proverId: this.deps.proverId.toField(),
-            skipFeeEnforcement: false,
-            collectDebugLogs: false,
-            collectHints: true,
-            collectPublicInputs: true,
-            collectStatistics: false,
-          });
-          const publicProcessor = this.deps.publicProcessorFactory.create(db, globalVariables, config);
-          await this.processTxs(publicProcessor, blockTxs);
-        } finally {
-          await db.close();
-        }
+      const feeder = this.deps.epochInputFeeder;
+      if (feeder) {
+        await feeder.addTxs(this.epochNumber, txs.values());
         if (signal.aborted) {
           return;
         }
-
-        this.deps.metrics.recordBlockProcessing(blockTimer.ms());
+        await feeder.addCheckpoint(this, txs.values());
+        if (signal.aborted) {
+          return;
+        }
       }
 
       this.completed = true;
@@ -342,51 +317,6 @@ export class CheckpointProver {
         this.failExecution(new Error(`Checkpoint ${this.id} did not complete block processing`));
       }
     }
-  }
-
-  /**
-   * Splits the supplied L1-to-L2 messages into the slice each block of the checkpoint consumes, rejecting a span
-   * that does not describe this checkpoint.
-   *
-   * The messages are consumed contiguously across the checkpoint's blocks, so each block's slice runs from its
-   * parent block's L1-to-L2 leaf count to its own (compact indices make leaf count equal cumulative message count).
-   * The supplied list must cover exactly the range from the previous block to the last one and the per-block counts
-   * must not rewind, or the slices would be silently misassigned and only caught by the header mismatch after the
-   * block was fully re-executed.
-   */
-  private sliceMessagesPerBlock(): Fr[][] {
-    const l1ToL2LeafCount = (header: BlockHeader) => Number(header.state.l1ToL2MessageTree.nextAvailableLeafIndex);
-    const checkpointStartLeafCount = l1ToL2LeafCount(this.previousBlockHeader);
-    const checkpointEndLeafCount = l1ToL2LeafCount(this.checkpoint.blocks.at(-1)!.header);
-    if (this.l1ToL2Messages.length !== checkpointEndLeafCount - checkpointStartLeafCount) {
-      throw new Error(
-        `Checkpoint ${this.checkpoint.number} consumed ${checkpointEndLeafCount - checkpointStartLeafCount} L1 to L2 messages ` +
-          `(leaf counts ${checkpointStartLeafCount} to ${checkpointEndLeafCount}) but ${this.l1ToL2Messages.length} were supplied`,
-      );
-    }
-
-    let previousBlockLeafCount = checkpointStartLeafCount;
-    return this.checkpoint.blocks.map(block => {
-      const blockEndLeafCount = l1ToL2LeafCount(block.header);
-      if (blockEndLeafCount < previousBlockLeafCount) {
-        throw new Error(
-          `Block ${block.number} L1 to L2 leaf count ${blockEndLeafCount} is below its parent's ${previousBlockLeafCount}`,
-        );
-      }
-      // The live p2p path enforces this cap; the Ethereum-ingest path must too, or an over-cap block
-      // is accepted here and only fails later in bundle construction.
-      if (blockEndLeafCount - previousBlockLeafCount > MAX_L1_TO_L2_MSGS_PER_BLOCK) {
-        throw new Error(
-          `Block ${block.number} consumes ${blockEndLeafCount - previousBlockLeafCount} L1 to L2 messages, above the per-block cap of ${MAX_L1_TO_L2_MSGS_PER_BLOCK}`,
-        );
-      }
-      const blockMessages = this.l1ToL2Messages.slice(
-        previousBlockLeafCount - checkpointStartLeafCount,
-        blockEndLeafCount - checkpointStartLeafCount,
-      );
-      previousBlockLeafCount = blockEndLeafCount;
-      return blockMessages;
-    });
   }
 
   /**
@@ -418,42 +348,5 @@ export class CheckpointProver {
     this.abortController.abort();
     this.executed.reject(new Error(`Checkpoint ${this.id} cancelled`));
     this.cancelPromise = this.runPromise.catch(() => {});
-  }
-
-  private getTxsForBlock(block: L2Block, txs: Map<string, Tx>): Tx[] {
-    return block.body.txEffects.map(txEffect => txs.get(txEffect.txHash.toString())!);
-  }
-
-  private async processTxs(publicProcessor: PublicProcessor, txs: Tx[]): Promise<ProcessedTx[]> {
-    // Pass the abort signal so a prune-driven cancel stops the current block's public execution
-    // immediately, rather than running it to completion before the next `signal.aborted` check.
-    // On abort `process` returns a partial result, the length check below throws, and
-    // `gatherAndExecute` swallows it via its `cancelled` guard.
-    const [processedTxs, failedTxs] = await publicProcessor.process(txs, {
-      deadline: this.deps.deadline,
-      signal: this.abortController.signal,
-    });
-
-    if (failedTxs.length) {
-      const failedTxHashes = await Promise.all(failedTxs.map(({ tx }) => tx.getTxHash()));
-      throw new Error(
-        `Txs failed processing: ${failedTxs
-          .map(({ error }, index) => `${failedTxHashes[index]} (${error})`)
-          .join(', ')}`,
-      );
-    }
-
-    if (processedTxs.length !== txs.length) {
-      throw new Error(`Failed to process all txs: processed ${processedTxs.length} out of ${txs.length}`);
-    }
-
-    return processedTxs;
-  }
-
-  private async createFork(blockNumber: BlockNumber, l1ToL2Messages: Fr[]) {
-    const db = await this.deps.dbProvider.fork(blockNumber);
-    // Append the block's real message leaves unpadded at compact indices.
-    await db.appendLeaves(MerkleTreeId.L1_TO_L2_MESSAGE_TREE, l1ToL2Messages);
-    return db;
   }
 }

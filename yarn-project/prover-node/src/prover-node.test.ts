@@ -3,7 +3,6 @@ import { BlockNumber, CheckpointNumber, EpochNumber, SlotNumber } from '@aztec-l
 import { Fr } from '@aztec-labs/foundation/curves/bn254';
 import { EthAddress } from '@aztec-labs/foundation/eth-address';
 import type { EpochProverFactory } from '@aztec-labs/prover-client';
-import type { AvmSimulator } from '@aztec-labs/simulator/server';
 import {
   type BlockData,
   L2Block,
@@ -27,6 +26,7 @@ import { L1Metrics } from '@aztec-labs/telemetry-client';
 import { jest } from '@jest/globals';
 import { mock } from 'jest-mock-extended';
 
+import type { EpochInputFeeder } from './epoch-builder/feeder.js';
 import type { ProofPublishingService } from './proof-publishing-service.js';
 import type { ProverNodePublisher } from './prover-node-publisher.js';
 import { ProverNode } from './prover-node.js';
@@ -46,7 +46,6 @@ describe('ProverNode', () => {
   let txProvider: ReturnType<typeof mock<ITxProvider>>;
   let rollupContract: ReturnType<typeof mock<RollupContract>>;
   let l1Metrics: ReturnType<typeof mock<L1Metrics>>;
-  let avmSimulator: ReturnType<typeof mock<AvmSimulator>>;
   let sessionManager: ReturnType<typeof mock<SessionManager>>;
   let publishingService: ReturnType<typeof mock<ProofPublishingService>>;
 
@@ -65,7 +64,6 @@ describe('ProverNode', () => {
     txProvider = mock<ITxProvider>();
     rollupContract = mock<RollupContract>();
     l1Metrics = mock<L1Metrics>();
-    avmSimulator = mock<AvmSimulator>();
     sessionManager = mock<SessionManager>();
     publishingService = mock<ProofPublishingService>();
 
@@ -284,6 +282,47 @@ describe('ProverNode', () => {
 
     expect(uploadSpy).not.toHaveBeenCalled();
     expect(reapSpy.mock.calls.map(([e]) => Number(e))).toEqual([0, 1, 2, 3]);
+  });
+
+  describe('with an epoch input feeder', () => {
+    let fed: { pruned: number[]; expired: number[] };
+
+    beforeEach(() => {
+      fed = { pruned: [], expired: [] };
+      const feeder = {
+        addTxs: () => Promise.resolve(),
+        addCheckpoint: () => Promise.resolve(),
+        stop: () => Promise.resolve(),
+        prune: (block: number) => {
+          fed.pruned.push(Number(block));
+          return Promise.resolve();
+        },
+        expire: (epoch: number) => {
+          fed.expired.push(Number(epoch));
+          return Promise.resolve();
+        },
+      };
+      proverNode = createProverNode({}, feeder as unknown as EpochInputFeeder);
+    });
+
+    it('rolls the feeder back to the prune target', async () => {
+      l2BlockSource.getBlockData.mockResolvedValue({ checkpointNumber: CheckpointNumber(1) } as any);
+      await proverNode.handleBlockStreamEvent({
+        type: 'chain-pruned',
+        block: { number: BlockNumber(1), hash: '0x01' },
+        checkpointed: makeTipId(1),
+        proven: makeTipId(1),
+      });
+      expect(fed.pruned).toEqual([1]);
+    });
+
+    it('aborts the feeder runs of the epochs it expires', async () => {
+      setupNotFullyProven();
+      l2BlockSource.getBlocks.mockResolvedValue([]);
+      l2BlockSource.getSyncedL2SlotNumber.mockResolvedValue(SlotNumber(5));
+      await proverNode.callCheckEpochExpiry();
+      expect(fed.expired).toEqual([0, 1, 2, 3]);
+    });
   });
 
   it('propagates a checkpoint registration failure and leaves the tips store unadvanced (A-1041)', async () => {
@@ -954,7 +993,10 @@ describe('ProverNode', () => {
 
   // ---------------- helpers ----------------
 
-  function createProverNode(config: ConstructorParameters<typeof TestProverNode>[10]): TestProverNode {
+  function createProverNode(
+    config: ConstructorParameters<typeof TestProverNode>[9],
+    epochInputFeeder?: EpochInputFeeder,
+  ): TestProverNode {
     const node = new TestProverNode(
       prover,
       publisherFactory,
@@ -965,8 +1007,11 @@ describe('ProverNode', () => {
       { getTxProvider: () => txProvider },
       rollupContract,
       l1Metrics,
-      avmSimulator,
       config,
+      undefined,
+      undefined,
+      undefined,
+      epochInputFeeder,
     );
     // Inject the session manager and publishing service without going through start() —
     // start() wires the publisher + block stream + ticker, none of which these unit tests
