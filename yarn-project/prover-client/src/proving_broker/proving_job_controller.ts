@@ -127,9 +127,15 @@ export class ProvingJobController {
   };
 
   private async generateProof(): Promise<ProvingJobResultsMap[ProvingRequestType]> {
-    const { type } = this.inputs;
+    const { type, inputs } = this.inputs;
+    const signal = this.abortController.signal;
     switch (type) {
+      case ProvingRequestType.EPOCH_ZKVM_PROOF: {
+        return await this.circuitProver.proveEpochZkvm(inputs, signal, this.epochNumber);
+      }
+
       default: {
+        const _exhaustive: never = type;
         return Promise.reject(new Error(`Invalid proof request type: ${type}`));
       }
     }

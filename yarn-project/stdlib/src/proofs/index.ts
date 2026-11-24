@@ -3,3 +3,4 @@ export * from './chonk_proof.js';
 export * from './proof.js';
 export * from './proof_data.js';
 export * from './proving_request_type.js';
+export * from './epoch_zkvm_job.js';

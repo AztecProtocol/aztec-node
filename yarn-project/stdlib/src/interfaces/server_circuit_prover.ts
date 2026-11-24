@@ -1,9 +1,22 @@
+import type { EpochZkvmProofInputs, EpochZkvmProofResult } from '../proofs/epoch_zkvm_job.js';
 import type { Tx } from '../tx/tx.js';
 
 /**
- * Generates the proofs of the epoch. It has no methods until the zkVM proving calls are added to it.
+ * Generates the proofs of the epoch.
  */
-export interface ServerCircuitProver {}
+export interface ServerCircuitProver {
+  /**
+   * Runs the zkVM epoch program on the input and returns the proof L1 receives with the digest the program committed to.
+   * @param inputs - The program input and the digest it must commit to.
+   * @param signal - Cancels the run.
+   * @param epochNumber - The epoch the input belongs to.
+   */
+  proveEpochZkvm(
+    inputs: EpochZkvmProofInputs,
+    signal?: AbortSignal,
+    epochNumber?: number,
+  ): Promise<EpochZkvmProofResult>;
+}
 
 export type IVCProofVerificationResult = {
   // The result of verification

@@ -13,9 +13,15 @@ import {
   proverAgentConfigMappings,
   proverBrokerConfigMappings,
 } from './proving_broker/config.js';
+import { type ZiskExecuteConfig, ziskExecuteConfigMappings } from './zkvm/config.js';
 
 /** The prover configuration as defined by the user. */
-export type ProverClientUserConfig = ProverConfig & ProverAgentConfig & ProverBrokerConfig & BBConfig & ACVMConfig;
+export type ProverClientUserConfig = ProverConfig &
+  ProverAgentConfig &
+  ProverBrokerConfig &
+  BBConfig &
+  ACVMConfig &
+  ZiskExecuteConfig;
 
 /** The prover configuration with all missing fields resolved. */
 export type ProverClientConfig = ProverClientUserConfig & Required<Pick<ProverClientUserConfig, 'proverId'>>;
@@ -75,6 +81,7 @@ export const proverClientConfigMappings: ConfigMappingsType<ProverClientUserConf
   ...proverConfigMappings,
   ...proverAgentConfigMappings,
   ...proverBrokerConfigMappings,
+  ...ziskExecuteConfigMappings,
 };
 
 /**

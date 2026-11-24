@@ -38,6 +38,12 @@ setting it starts with the default of 30s rather than the value it was given.
 
 Prover nodes no longer re-execute each checkpoint's public calls. A checkpoint now counts as executed once its transactions are gathered (`mock`) or once the builder accepted it (`zisk-execute`), so a node no longer spends time and a world-state fork on that re-execution, and `Txs failed processing` failures from it no longer occur.
 
+### Prover agents run the zkVM epoch program in ZisK's emulator when `ZISK_EPOCH_ELF` is set
+
+Epoch proving now goes through a broker job of type `EPOCH_ZKVM_PROOF`, whose input is the epoch program's input and the digest L1 expects. A prover agent with `ZISK_EPOCH_ELF` set to the ZisK ELF of the epoch program runs it in `ziskemu` and fails the job if the execution fails or the program commits to another digest. It does not prove: it returns a fake proof of 6,752 zero bytes, which only L1's mock verifier accepts. `ZISKEMU` sets the path of the `ziskemu` executable and defaults to `ziskemu` on the `PATH`.
+
+An agent without `ZISK_EPOCH_ELF` rejects every epoch job and says to set it. The job's input is 23 MB for a recorded epoch, so a broker that agents reach over RPC needs a shared proof store (`PROVER_PROOF_STORE`) rather than the inline default, whose URI exceeds the RPC server's default body limit.
+
 **Migration**: none.
 
 ### Prover nodes prove epochs that an early proof already covered ([#693](https://github.com/aztec-labs-eng/aztec-node/pull/693))

@@ -14,7 +14,7 @@ import {
   type ServerCircuitProver,
   makeProvingJobId,
 } from '@aztec-labs/stdlib/interfaces/server';
-import { ProvingRequestType } from '@aztec-labs/stdlib/proofs';
+import { type EpochZkvmProofInputs, type EpochZkvmProofResult, ProvingRequestType } from '@aztec-labs/stdlib/proofs';
 import { createHash } from 'node:crypto';
 
 import { InlineProofStore, type ProofStore } from './proof_store/index.js';
@@ -363,6 +363,20 @@ export class BrokerCircuitProverFacade implements ServerCircuitProver {
     // 2. Retrieve the jobs that should be ready.
     // We have a list of jobs that we have been told are ready, so we go ahead and ask for their results
     await this.retrieveJobsThatShouldBeReady();
+  }
+
+  public proveEpochZkvm(
+    inputs: EpochZkvmProofInputs,
+    signal?: AbortSignal,
+    epochNumber?: EpochNumber,
+  ): Promise<EpochZkvmProofResult> {
+    return this.enqueueJob(
+      this.generateId(ProvingRequestType.EPOCH_ZKVM_PROOF, inputs, epochNumber),
+      ProvingRequestType.EPOCH_ZKVM_PROOF,
+      inputs,
+      epochNumber,
+      signal,
+    );
   }
 
   protected generateId(

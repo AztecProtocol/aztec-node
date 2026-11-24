@@ -1,11 +1,13 @@
+import { Buffer } from 'buffer';
 import { times } from '@aztec-labs/foundation/collection';
-import {
-  type ProvingJob,
-  type ProvingJobId,
-  type ProvingJobProducer,
-  type ProvingJobStatus,
-  type ServerCircuitProver,
+import type {
+  ProvingJob,
+  ProvingJobId,
+  ProvingJobProducer,
+  ProvingJobStatus,
+  ServerCircuitProver,
 } from '@aztec-labs/stdlib/interfaces/server';
+import { type EpochZkvmProofInputs, EpochZkvmProofResult } from '@aztec-labs/stdlib/proofs';
 
 import { InlineProofStore, type ProofStore } from '../proving_broker/proof_store/index.js';
 import { ProvingAgent } from '../proving_broker/proving_agent.js';
@@ -58,4 +60,9 @@ export class TestBroker implements ProvingJobProducer {
   }
 }
 
-export class MockProver implements ServerCircuitProver {}
+/** A prover that returns a fake proof of the digest the input expects, without running anything. */
+export class MockProver implements ServerCircuitProver {
+  public proveEpochZkvm(inputs: EpochZkvmProofInputs): Promise<EpochZkvmProofResult> {
+    return Promise.resolve(new EpochZkvmProofResult(Buffer.alloc(0), inputs.expectedDigest, 0));
+  }
+}

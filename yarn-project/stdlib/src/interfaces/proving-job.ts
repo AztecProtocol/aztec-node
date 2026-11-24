@@ -2,22 +2,38 @@ import { EpochNumber, EpochNumberSchema } from '@aztec-labs/foundation/branded-t
 import type { ZodFor } from '@aztec-labs/foundation/schemas';
 import { z } from 'zod';
 
+import { EpochZkvmProofInputs, EpochZkvmProofResult } from '../proofs/epoch_zkvm_job.js';
 import { ProvingRequestType, ProvingRequestTypeSchema } from '../proofs/proving_request_type.js';
 
-export const ProvingJobInputs = z.object({ type: ProvingRequestTypeSchema, inputs: z.never() });
+export const ProvingJobInputs = z.discriminatedUnion('type', [
+  z.object({ type: z.literal(ProvingRequestType.EPOCH_ZKVM_PROOF), inputs: EpochZkvmProofInputs.schema }),
+]);
 export type ProvingJobInputs = z.infer<typeof ProvingJobInputs>;
 
-export type ProvingJobInputsMap = { [T in ProvingRequestType]: { toBuffer(): Buffer } };
+export type ProvingJobInputsMap = {
+  [ProvingRequestType.EPOCH_ZKVM_PROOF]: EpochZkvmProofInputs;
+};
 
 export function getProvingJobInputClassFor(type: ProvingRequestType): {
   fromBuffer(buffer: Buffer): { toBuffer(): Buffer };
 } {
-  throw new Error(`Cannot find circuit inputs class for proving type ${type}`);
+  switch (type) {
+    case ProvingRequestType.EPOCH_ZKVM_PROOF:
+      return EpochZkvmProofInputs;
+    default: {
+      const _exhaustive: never = type;
+      throw new Error(`Cannot find circuit inputs class for proving type ${type}`);
+    }
+  }
 }
 
-export const ProvingJobResult = z.object({ type: ProvingRequestTypeSchema, result: z.never() });
+export const ProvingJobResult = z.discriminatedUnion('type', [
+  z.object({ type: z.literal(ProvingRequestType.EPOCH_ZKVM_PROOF), result: EpochZkvmProofResult.schema }),
+]);
 export type ProvingJobResult = z.infer<typeof ProvingJobResult>;
-export type ProvingJobResultsMap = { [T in ProvingRequestType]: never };
+export type ProvingJobResultsMap = {
+  [ProvingRequestType.EPOCH_ZKVM_PROOF]: EpochZkvmProofResult;
+};
 
 export const ProvingJobId = z.string();
 
