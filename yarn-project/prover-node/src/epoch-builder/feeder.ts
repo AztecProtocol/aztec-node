@@ -1,5 +1,6 @@
 import type { BlockNumber, CheckpointNumber, EpochNumber } from '@aztec-labs/foundation/branded-types';
 import { Fr } from '@aztec-labs/foundation/curves/bn254';
+import type { EthAddress } from '@aztec-labs/foundation/eth-address';
 import { type Logger, createLogger } from '@aztec-labs/foundation/log';
 import { type PromiseWithResolvers, promiseWithResolvers } from '@aztec-labs/foundation/promise';
 import { SerialQueue } from '@aztec-labs/foundation/queue';
@@ -45,6 +46,8 @@ export interface EpochInputFeederConfig {
   binary: string;
   /** The fork key the builder's contract reads are registered under. Must not collide with the node's wsdb fork ids. */
   cdbForkId?: number;
+  /** The prover id the epoch program commits to. Defaults to the first checkpoint's coinbase. */
+  proverId?: EthAddress;
 }
 
 export interface EpochInputFeederDeps {
@@ -514,7 +517,7 @@ export class EpochInputFeeder {
             version: field(first.version),
             vkTreeRoot: field(getVKTreeRoot()),
             protocolContractsHash: field(await ProtocolContractsList.hash()),
-            proverId: field(checkpoint.header.coinbase.toField()),
+            proverId: field((this.config.proverId ?? checkpoint.header.coinbase).toField()),
           },
           protocolContracts: ProtocolContractsList.derivedAddresses.map(a => field(a.toField())),
           previousBlock: blockHeader(previous),

@@ -62,8 +62,11 @@ export type SessionManagerDeps = {
   >;
   proverFactory: EpochProverFactory;
   proverId: EthAddress;
-  /** Read to tell whether this prover already holds a full-epoch proof of an epoch the proven tip covers. */
-  rollupContract: Pick<RollupContract, 'getHasSubmittedFullEpochProof'>;
+  /**
+   * Read to tell whether this prover already holds a full-epoch proof of an epoch the proven tip covers, and to
+   * rebuild the digest of the epoch program's output that a proof must commit.
+   */
+  rollupContract: Pick<RollupContract, 'getHasSubmittedFullEpochProof' | 'getEpochOutputDigest'>;
   publishingService: ProofPublishingService;
   metrics: ProverNodeJobMetrics;
   dateProvider: DateProvider;
@@ -484,6 +487,7 @@ export class SessionManager {
       proverFactory: this.deps.proverFactory,
       proverId: this.deps.proverId,
       publishingService: this.deps.publishingService,
+      rollupContract: this.deps.rollupContract,
       l2BlockSource: this.deps.l2BlockSource,
       metrics: this.deps.metrics,
       dateProvider: this.deps.dateProvider,

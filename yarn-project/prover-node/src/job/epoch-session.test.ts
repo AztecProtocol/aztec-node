@@ -1,7 +1,9 @@
 import { computeEpochBlobOpening, verifyEpochBlobOpening } from '@aztec-labs/blob-lib';
 import { ARCHIVE_HEIGHT } from '@aztec-labs/constants';
+import type { RollupContract } from '@aztec-labs/ethereum/contracts';
 import { makeTuple } from '@aztec-labs/foundation/array';
 import { BlockNumber, CheckpointNumber, EpochNumber } from '@aztec-labs/foundation/branded-types';
+import { Buffer32 } from '@aztec-labs/foundation/buffer';
 import { times } from '@aztec-labs/foundation/collection';
 import { Fr } from '@aztec-labs/foundation/curves/bn254';
 import { EthAddress } from '@aztec-labs/foundation/eth-address';
@@ -17,6 +19,7 @@ import { BlockHeader } from '@aztec-labs/stdlib/tx';
 import { getTelemetryClient } from '@aztec-labs/telemetry-client';
 import { mock } from 'jest-mock-extended';
 
+import { StaleEpochSessionError } from '../epoch-builder/feeder.js';
 import { ProverNodeJobMetrics } from '../metrics.js';
 import type { ProofPublishingService, PublishCandidate, PublishOutcome } from '../proof-publishing-service.js';
 import { CheckpointProver } from './checkpoint-prover.js';
@@ -33,6 +36,7 @@ describe('EpochSession', () => {
   let proverFactory: ReturnType<typeof mock<EpochProverFactory>>;
   let publishingService: ReturnType<typeof mock<Pick<ProofPublishingService, 'submit' | 'withdraw'>>>;
   let l2BlockSource: ReturnType<typeof mock<Pick<L2BlockSource, 'getCheckpoint'>>>;
+  let rollupContract: ReturnType<typeof mock<Pick<RollupContract, 'getEpochOutputDigest'>>>;
   let zkvmProver: ReturnType<typeof mock<EpochZkvmProver>>;
   let metrics: ProverNodeJobMetrics;
   let dateProvider: DateProvider;
@@ -58,6 +62,7 @@ describe('EpochSession', () => {
     });
     publishingService = mock<Pick<ProofPublishingService, 'submit' | 'withdraw'>>();
     l2BlockSource = mock<Pick<L2BlockSource, 'getCheckpoint'>>();
+    rollupContract = mock<Pick<RollupContract, 'getEpochOutputDigest'>>();
 
     const telemetry = getTelemetryClient();
     metrics = new ProverNodeJobMetrics(telemetry.getMeter('test'), telemetry.getTracer('test'));
@@ -419,6 +424,56 @@ describe('EpochSession', () => {
     });
   });
 
+  describe('epoch program proofs', () => {
+    const programDigest = Buffer32.random();
+
+    function makeProgramSession(l1Digest: Buffer32 | Error) {
+      if (l1Digest instanceof Error) {
+        rollupContract.getEpochOutputDigest.mockRejectedValue(l1Digest);
+      } else {
+        rollupContract.getEpochOutputDigest.mockResolvedValue(l1Digest);
+      }
+      return makeSession({
+        hooks: { topTreeProveOverride: () => Promise.resolve({ ...synthProof, digest: programDigest }) },
+      });
+    }
+
+    it('submits the proof when L1 rebuilds the digest the program committed', async () => {
+      publishingService.submit.mockResolvedValue('published');
+      const session = makeProgramSession(programDigest);
+      await expect(session.start()).resolves.toBe('completed');
+      expect(publishingService.submit).toHaveBeenCalledTimes(1);
+    });
+
+    it('fails without submitting when L1 rebuilds another digest', async () => {
+      const session = makeProgramSession(Buffer32.random());
+      await expect(session.start()).resolves.toBe('failed');
+      expect(session.hasFailed()).toBe(true);
+      expect(publishingService.submit).not.toHaveBeenCalled();
+    });
+
+    it('fails without submitting when L1 rejects the submission outright', async () => {
+      const session = makeProgramSession(new Error('Rollup__InvalidArchive'));
+      await expect(session.start()).resolves.toBe('failed');
+      expect(publishingService.submit).not.toHaveBeenCalled();
+    });
+
+    it('does not ask L1 for a digest when the proof has none', async () => {
+      publishingService.submit.mockResolvedValue('published');
+      await expect(makeSession().start()).resolves.toBe('completed');
+      expect(rollupContract.getEpochOutputDigest).not.toHaveBeenCalled();
+    });
+
+    it('ends "stopped", not "failed", when the epoch input builder no longer holds the checkpoints', async () => {
+      const session = makeSession({
+        hooks: { topTreeProveOverride: () => Promise.reject(new StaleEpochSessionError('epoch aborted')) },
+      });
+      await expect(session.start()).resolves.toBe('stopped');
+      expect(session.hasFailed()).toBe(false);
+      expect(publishingService.submit).not.toHaveBeenCalled();
+    });
+  });
+
   // ---------------- hooks ----------------
 
   describe('hooks', () => {
@@ -498,6 +553,7 @@ describe('EpochSession', () => {
       proverFactory,
       proverId: EthAddress.ZERO,
       publishingService,
+      rollupContract,
       l2BlockSource,
       metrics,
       dateProvider,
@@ -538,9 +594,7 @@ function makeStubProver(
   opts: { executionError?: Error; isFailed?: boolean; isCancelled?: boolean } = {},
 ): CheckpointProver {
   const id = CheckpointProver.idFor(checkpoint);
-  // By default whenExecuted never resolves in these tests; the prove override
-  // bypasses any path that would actually await it.
-  const executed: Promise<never> = opts.executionError ? Promise.reject(opts.executionError) : new Promise(() => {});
+  const executed: Promise<void> = opts.executionError ? Promise.reject(opts.executionError) : Promise.resolve();
   // Suppress unhandled-rejection noise — tests that need the rejection observe it
   // explicitly via the proveOverride hook.
   executed.catch(() => {});

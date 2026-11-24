@@ -22,6 +22,37 @@ import { type Hex, type TransactionReceipt, encodeFunctionData, formatEther, for
 
 import { type EstimatedSubmitProofStats, ProverNodePublisherMetrics } from './metrics.js';
 
+function getEpochProofArgs(publicInputs: EpochProofPublicInputs) {
+  return {
+    previousArchive: publicInputs.previousArchiveRoot.toString(),
+    endArchive: publicInputs.endArchiveRoot.toString(),
+    outHash: publicInputs.outHash.toString(),
+    previousInboxRollingHash: publicInputs.previousInboxRollingHash.toString(),
+    endInboxRollingHash: publicInputs.endInboxRollingHash.toString(),
+    proverId: EthAddress.fromField(publicInputs.proverId).toString(),
+  };
+}
+
+/**
+ * The arguments of the rollup's `getEpochOutputDigest` view for a proof submission of the given range: the ones the
+ * submission sends, with the headers of every checkpoint of the range.
+ */
+export function getEpochOutputDigestArgs(args: {
+  fromCheckpoint: CheckpointNumber;
+  toCheckpoint: CheckpointNumber;
+  publicInputs: EpochProofPublicInputs;
+  blobOpening: EpochBlobOpening;
+  headers: CheckpointHeader[];
+}) {
+  return [
+    BigInt(args.fromCheckpoint),
+    BigInt(args.toCheckpoint),
+    getEpochProofArgs(args.publicInputs),
+    args.headers.map(header => header.toViem()),
+    getEpochBlobOpeningInputs(args.blobOpening),
+  ] as const;
+}
+
 /** Arguments to the submitEpochProof method of the rollup contract */
 export type L1SubmitEpochProofArgs = {
   epochSize: number;
@@ -427,17 +458,6 @@ export class ProverNodePublisher {
     }
   }
 
-  private getEpochProofArgs(publicInputs: EpochProofPublicInputs) {
-    return {
-      previousArchive: publicInputs.previousArchiveRoot.toString(),
-      endArchive: publicInputs.endArchiveRoot.toString(),
-      outHash: publicInputs.outHash.toString(),
-      previousInboxRollingHash: publicInputs.previousInboxRollingHash.toString(),
-      endInboxRollingHash: publicInputs.endInboxRollingHash.toString(),
-      proverId: EthAddress.fromField(publicInputs.proverId).toString(),
-    };
-  }
-
   private getSubmitEpochProofArgs(
     args: {
       fromCheckpoint: CheckpointNumber;
@@ -456,7 +476,7 @@ export class ProverNodePublisher {
     return {
       start: BigInt(args.fromCheckpoint),
       end: BigInt(args.toCheckpoint),
-      args: this.getEpochProofArgs(args.publicInputs),
+      args: getEpochProofArgs(args.publicInputs),
       provenCheckpointFees: headers
         .slice(0, provenPrefixLength)
         .map(({ coinbase, accumulatedFees }) => ({ coinbase, accumulatedFees })),

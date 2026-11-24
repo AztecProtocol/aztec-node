@@ -1,9 +1,11 @@
+import type { RollupContract } from '@aztec-labs/ethereum/contracts';
 import {
   BlockNumber,
   type CheckpointNumber,
   type EpochNumber,
   type SlotNumber,
 } from '@aztec-labs/foundation/branded-types';
+import type { Buffer32 } from '@aztec-labs/foundation/buffer';
 import type { EthAddress } from '@aztec-labs/foundation/eth-address';
 import { type Logger, type LoggerBindings, createLogger } from '@aztec-labs/foundation/log';
 import { promiseWithResolvers } from '@aztec-labs/foundation/promise';
@@ -16,8 +18,10 @@ import { type EpochProvingJobState, EpochProvingJobTerminalState } from '@aztec-
 import { Attributes, type Traceable, type Tracer, trackSpan } from '@aztec-labs/telemetry-client';
 import * as crypto from 'node:crypto';
 
+import { StaleEpochSessionError } from '../epoch-builder/feeder.js';
 import type { ProverNodeJobMetrics } from '../metrics.js';
 import type { ProofPublishingService } from '../proof-publishing-service.js';
+import { getEpochOutputDigestArgs } from '../prover-node-publisher.js';
 import { CheckpointProver } from './checkpoint-prover.js';
 import { type EpochProof, TopTreeJob, type TopTreeJobHooks, type TopTreeProof } from './top-tree-job.js';
 
@@ -70,6 +74,8 @@ export type EpochSessionDeps = {
   proverFactory: EpochProverFactory;
   proverId: EthAddress;
   publishingService: Pick<ProofPublishingService, 'submit' | 'withdraw'>;
+  /** Rebuilds the digest an epoch proof must commit, to check a proof made by the epoch program before sending it. */
+  rollupContract?: Pick<RollupContract, 'getEpochOutputDigest'>;
   l2BlockSource: Pick<L2BlockSource, 'getCheckpoint'>;
   metrics: ProverNodeJobMetrics;
   dateProvider: DateProvider;
@@ -240,8 +246,11 @@ export class EpochSession implements Traceable {
       //    session's own, genuine failure — and, because every prover is healthy and un-cancelled, it is
       //    definitively NOT a prune. End in terminal 'failed' so the reconciler retains it (no pointless
       //    re-prove) and uploads a race-free post-mortem.
+      //  - the epoch input builder no longer holds the session's checkpoints (a stale session): end in 'stopped',
+      //    so the reconciler rebuilds the session.
       if (!this.isTerminal()) {
-        this.state = this.checkpoints.some(c => c.isFailed() || c.isCancelled()) ? 'stopped' : 'failed';
+        const retryable = err instanceof StaleEpochSessionError;
+        this.state = retryable || this.checkpoints.some(c => c.isFailed() || c.isCancelled()) ? 'stopped' : 'failed';
       }
     } finally {
       clearTimeout(this.deadlineTimeoutHandler);
@@ -355,6 +364,10 @@ export class EpochSession implements Traceable {
       0,
     );
 
+    if (proof.digest) {
+      await this.checkEpochOutputDigest(proof, proof.digest, fromCheckpoint, toCheckpoint);
+    }
+
     // Reflect the publish phase. Guard against a terminal state set concurrently by cancel() — the
     // post-submit isTerminal() check below relies on cancel still winning.
     if (!this.isTerminal()) {
@@ -417,6 +430,33 @@ export class EpochSession implements Traceable {
         return;
       case 'failed':
         throw new Error('Failed to submit epoch proof to L1');
+    }
+  }
+
+  /** Fails the session, with nothing submitted, unless L1 rebuilds the digest the epoch program committed. */
+  private async checkEpochOutputDigest(
+    proof: TopTreeProof,
+    programDigest: Buffer32,
+    fromCheckpoint: CheckpointNumber,
+    toCheckpoint: CheckpointNumber,
+  ): Promise<void> {
+    if (!this.deps.rollupContract) {
+      throw new Error('Cannot check the epoch output digest: the session has no rollup contract');
+    }
+    const l1Digest = await this.deps.rollupContract.getEpochOutputDigest(
+      getEpochOutputDigestArgs({
+        fromCheckpoint,
+        toCheckpoint,
+        publicInputs: proof.publicInputs,
+        blobOpening: proof.blobOpening,
+        headers: this.checkpoints.map(c => c.checkpoint.header),
+      }),
+    );
+    if (!l1Digest.equals(programDigest)) {
+      throw new Error(
+        `Epoch output digest mismatch for epoch ${this.spec.epochNumber} (checkpoints ${fromCheckpoint}..${toCheckpoint}): ` +
+          `the epoch program committed ${programDigest.toString()}, L1 rebuilds ${l1Digest.toString()}`,
+      );
     }
   }
 

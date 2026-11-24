@@ -184,6 +184,8 @@ export class TopTreeJob {
       await Promise.all(this.snapshot.map(j => j.whenExecuted()));
 
       const checkpointInputs: CheckpointZkvmInputs[] = this.snapshot.map(j => ({
+        checkpoint: j.checkpoint,
+        previousInboxRollingHash: j.previousInboxRollingHash,
         l2ToL1MsgsPerBlock: j.checkpoint.blocks.map(b => b.body.txEffects.map(tx => tx.l2ToL1Msgs)),
         blobFields: j.checkpoint.toBlobFields(),
         previousBlockHeader: j.previousBlockHeader,
@@ -204,7 +206,7 @@ export class TopTreeJob {
           checkpointCount: this.snapshot.length,
         },
       );
-      const { publicInputs, proof } = await (this.deps.hooks?.proveOverride
+      const { publicInputs, proof, digest } = await (this.deps.hooks?.proveOverride
         ? this.deps.hooks.proveOverride(defaultProve)
         : defaultProve());
       await this.deps.hooks?.afterProve?.();
@@ -216,7 +218,7 @@ export class TopTreeJob {
         totalElapsedMs: this.executionTimer.ms(),
       });
 
-      this.result.resolve({ publicInputs, proof, blobOpening });
+      this.result.resolve({ publicInputs, proof, digest, blobOpening });
     } catch (err) {
       // Cancel paths surface as TopTreeCancelledError; everything else propagates as-is.
       this.result.reject(err);

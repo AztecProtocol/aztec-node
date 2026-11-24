@@ -16,7 +16,7 @@ import {
 import { type TelemetryClient, getTelemetryClient } from '@aztec-labs/telemetry-client';
 
 import type { ProverClientConfig } from '../config.js';
-import { EpochZkvmProver } from '../orchestrator/epoch-zkvm-prover.js';
+import { type EpochInputSource, EpochZkvmProver } from '../orchestrator/epoch-zkvm-prover.js';
 import { BrokerCircuitProverFacade } from '../proving_broker/broker_prover_facade.js';
 import { InlineProofStore, type ProofStore, createProofStore } from '../proving_broker/proof_store/index.js';
 import { ProvingAgent } from '../proving_broker/proving_agent.js';
@@ -54,6 +54,7 @@ export class ProverClient implements EpochProverManager, EpochProverFactory {
     private agentClient?: ProvingJobConsumer,
     private telemetry: TelemetryClient = getTelemetryClient(),
     private log: Logger = createLogger('prover-client:tx-prover'),
+    private epochInputSource?: EpochInputSource,
   ) {}
 
   /**
@@ -82,7 +83,12 @@ export class ProverClient implements EpochProverManager, EpochProverFactory {
   }
 
   public createEpochZkvmProver(): EpochZkvmProver {
-    return new EpochZkvmProver();
+    return new EpochZkvmProver({
+      proverId: this.config.proverId,
+      facade: this.epochInputSource ? this.getFacade() : undefined,
+      inputSource: this.epochInputSource,
+      log: this.log,
+    });
   }
 
   public getProverId(): EthAddress {
@@ -142,10 +148,21 @@ export class ProverClient implements EpochProverManager, EpochProverFactory {
     worldState: ForkMerkleTreeOperations & ReadonlyWorldStateAccess,
     broker: ProvingJobBroker,
     telemetry: TelemetryClient = getTelemetryClient(),
+    epochInputSource?: EpochInputSource,
   ) {
     const proofStore = await createProofStore(config.proofStore);
     const failedProofStore = config.failedProofStore ? await createProofStore(config.failedProofStore) : undefined;
-    const prover = new ProverClient(config, worldState, broker, proofStore, failedProofStore, broker, telemetry);
+    const prover = new ProverClient(
+      config,
+      worldState,
+      broker,
+      proofStore,
+      failedProofStore,
+      broker,
+      telemetry,
+      undefined,
+      epochInputSource,
+    );
     await prover.start();
     return prover;
   }

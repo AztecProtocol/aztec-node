@@ -7,6 +7,7 @@ import { RollupContract } from '@aztec-labs/ethereum/contracts';
 import { L1TxUtils } from '@aztec-labs/ethereum/l1-tx-utils';
 import { PublisherManager } from '@aztec-labs/ethereum/publisher-manager';
 import { pick } from '@aztec-labs/foundation/collection';
+import type { EthAddress } from '@aztec-labs/foundation/eth-address';
 import { type Logger, createLogger } from '@aztec-labs/foundation/log';
 import { DateProvider } from '@aztec-labs/foundation/timer';
 import { KeystoreManager } from '@aztec-labs/node-keystore';
@@ -88,11 +89,17 @@ export async function createProverNode(
   // Now create the prover client configuration from this.
   const proverClientConfig: ProverClientConfig = { ...config, proverId };
 
-  const epochInputFeeder = await createEpochInputFeeder(config, archiver, worldStateSynchronizer, log);
+  const epochInputFeeder = await createEpochInputFeeder(config, proverId, archiver, worldStateSynchronizer, log);
 
   const broker = deps.broker ?? (await createAndStartProvingBroker(config, telemetry));
 
-  const prover = await createProverClient(proverClientConfig, worldStateSynchronizer, broker, telemetry);
+  const prover = await createProverClient(
+    proverClientConfig,
+    worldStateSynchronizer,
+    broker,
+    telemetry,
+    epochInputFeeder,
+  );
 
   const { l1RpcUrls: rpcUrls, l1ChainId: chainId } = config;
   const chain = createEthereumChain(rpcUrls, chainId);
@@ -188,6 +195,7 @@ export async function createProverNode(
 /** Creates and starts the epoch input feeder when the node's epoch proofs run through the epoch input builder. */
 async function createEpochInputFeeder(
   config: Pick<SpecificProverNodeConfig, 'proverNodeEpochProof' | 'proverNodeEpochBuilderBin'>,
+  proverId: EthAddress,
   archiver: Pick<Archiver, 'getL1Constants'> & ContractDataSource,
   worldState: Pick<WorldStateSynchronizer, 'getCommitted' | 'syncImmediate'>,
   log: Logger,
@@ -199,7 +207,7 @@ async function createEpochInputFeeder(
     throw new Error("PROVER_NODE_EPOCH_BUILDER_BIN must be set when PROVER_NODE_EPOCH_PROOF is 'zisk-execute'");
   }
   const feeder = new EpochInputFeeder(
-    { binary: config.proverNodeEpochBuilderBin },
+    { binary: config.proverNodeEpochBuilderBin, proverId },
     { worldState, contractDataSource: archiver, l1Constants: await archiver.getL1Constants(), log },
   );
   await feeder.start();
