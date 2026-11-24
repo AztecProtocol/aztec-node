@@ -24,8 +24,11 @@ export async function startProverBroker(
   services: NamespacedApiHandlers,
   userLog: LogFn,
 ): Promise<{ broker: ProvingJobBroker; config: ProverBrokerConfig }> {
-  if (options.node || options.sequencer || options.p2pBootstrap || options.txe) {
-    userLog(`Starting a prover broker with --node, --sequencer, --p2p-bootstrap, or --txe is not supported.`);
+  // --prover-node implies --node, so a broker next to a prover node is the in-process broker.
+  if ((options.node && !options.proverNode) || options.sequencer || options.p2pBootstrap || options.txe) {
+    userLog(
+      `Starting a prover broker with --node (without --prover-node), --sequencer, --p2p-bootstrap, or --txe is not supported.`,
+    );
     process.exit(1);
   }
 

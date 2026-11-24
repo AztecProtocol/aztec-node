@@ -32,6 +32,14 @@ setting it starts with the default of 30s rather than the value it was given.
 
 ## Unreleased
 
+### `aztec start --prover-node --prover-broker` starts the broker in the prover node's process
+
+The combination was refused with "Starting a prover broker with --node, --sequencer, ... is not supported", because `--prover-node` implies `--node`. It now starts a prover node with an in-process proving broker, as `--prover-node` with `--prover-broker-url` already worked against a remote one. A broker next to `--sequencer`, `--p2p-bootstrap` or `--txe`, or next to a plain `--node` without `--prover-node`, is still refused.
+
+A prover node that enqueues jobs into its own broker passes them by function call, so they do not pass through the RPC server's request body limit. Prover agents that connect to this broker still do.
+
+**Migration**: none. Nodes that run the broker as a separate process keep working.
+
 ### Prover nodes can run the epoch program in ZisK's emulator: `PROVER_NODE_EPOCH_PROOF`, `PROVER_NODE_EPOCH_BUILDER_BIN`
 
 `PROVER_NODE_EPOCH_PROOF` selects how a prover node produces an epoch proof: `mock` (the default) or `zisk-execute`. In `zisk-execute` mode the node feeds every checkpoint it gathers to the `aztec-epoch-builder` service, whose binary is set with `PROVER_NODE_EPOCH_BUILDER_BIN` (required in this mode), and the node fails to start without it. The default behaves as before.
