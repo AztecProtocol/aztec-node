@@ -53,6 +53,10 @@ const GetProvingJobResponse = z.object({
   time: z.number(),
 });
 
+const ProvingJobAbortedResponse = z.object({
+  aborted: z.literal(true),
+});
+
 export const ProvingJobProducerSchema: ApiSchemaFor<ProvingJobProducer> = {
   enqueueProvingJob: z.function({ input: z.tuple([ProvingJob]), output: ProvingJobStatus }),
   getProvingJobStatus: z.function({ input: z.tuple([ProvingJobId]), output: ProvingJobStatus }),
@@ -74,7 +78,7 @@ export const ProvingJobConsumerSchema: ApiSchemaFor<ProvingJobConsumer> = {
   }),
   reportProvingJobProgress: z.function({
     input: z.tuple([ProvingJobId, z.number(), optional(ProvingJobFilterSchema)]),
-    output: GetProvingJobResponse.optional(),
+    output: z.union([GetProvingJobResponse, ProvingJobAbortedResponse]).optional(),
   }),
   reportProvingJobSuccess: z.function({
     input: z.tuple([ProvingJobId, ProofUri, optional(ProvingJobFilterSchema)]),

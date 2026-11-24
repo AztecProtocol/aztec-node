@@ -80,6 +80,10 @@ export class ProvingJobController {
     });
   }
 
+  public isAborted(): boolean {
+    return this.abortController.signal.aborted;
+  }
+
   public getJobId(): ProvingJobId {
     return this.jobId;
   }

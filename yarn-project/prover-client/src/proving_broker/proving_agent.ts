@@ -129,7 +129,17 @@ export class ProvingAgent {
       const result = this.currentJobController.getResult();
 
       if (status === ProvingJobControllerStatus.RUNNING) {
-        maybeJob = await this.broker.reportProvingJobProgress(jobId, startedAt, this.getJobFilter());
+        if (this.currentJobController.isAborted()) {
+          // Winding down: the controller triggers this loop again when the prover returns.
+          return;
+        }
+        const progress = await this.broker.reportProvingJobProgress(jobId, startedAt, this.getJobFilter());
+        if (progress && 'aborted' in progress) {
+          this.log.info(`Job id=${jobId} was aborted by the broker, aborting the proof`);
+          this.currentJobController.abort();
+        } else {
+          maybeJob = progress;
+        }
       } else if (status === ProvingJobControllerStatus.DONE) {
         if (result) {
           maybeJob = await this.reportResult(jobId, proofType, result);

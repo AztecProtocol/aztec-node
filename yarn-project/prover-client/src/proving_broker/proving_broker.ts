@@ -7,6 +7,7 @@ import {
   type GetProvingJobResponse,
   type ProofUri,
   type ProvingJob,
+  type ProvingJobAbortedResponse,
   type ProvingJobBrokerDebug,
   type ProvingJobConsumer,
   type ProvingJobFilter,
@@ -241,7 +242,7 @@ export class ProvingBroker implements ProvingJobProducer, ProvingJobConsumer, Pr
     id: ProvingJobId,
     startedAt: number,
     filter?: ProvingJobFilter,
-  ): Promise<{ job: ProvingJob; time: number } | undefined> {
+  ): Promise<GetProvingJobResponse | ProvingJobAbortedResponse | undefined> {
     return this.#reportProvingJobProgress(id, startedAt, filter);
   }
 
@@ -608,16 +609,18 @@ export class ProvingBroker implements ProvingJobProducer, ProvingJobConsumer, Pr
     id: ProvingJobId,
     startedAt: number,
     filter?: ProvingJobFilter,
-  ): Promise<{ job: ProvingJob; time: number } | undefined> {
+  ): Promise<GetProvingJobResponse | ProvingJobAbortedResponse | undefined> {
     const job = this.jobsCache.get(id);
     if (!job) {
       this.logger.warn(`Proving job id=${id} does not exist`, { provingJobId: id });
       return await this.#getProvingJob(filter);
     }
 
-    if (this.resultsCache.has(id)) {
+    const result = this.resultsCache.get(id);
+    if (result) {
       this.logger.warn(`Proving job id=${id} has already been completed`, { provingJobId: id });
-      return await this.#getProvingJob(filter);
+      const next = await this.#getProvingJob(filter);
+      return next ?? (result.status === 'aborted' ? { aborted: true } : undefined);
     }
 
     const metadata = this.inProgress.get(id);

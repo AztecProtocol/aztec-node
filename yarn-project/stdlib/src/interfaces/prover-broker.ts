@@ -44,6 +44,11 @@ export type GetProvingJobResponse = {
   time: number;
 };
 
+/** Tells an agent that the job it reports progress on has been aborted, and no other job was available for it. */
+export type ProvingJobAbortedResponse = {
+  aborted: true;
+};
+
 /**
  * An interface for proving agents to request jobs and report results
  */
@@ -83,12 +88,14 @@ export interface ProvingJobConsumer {
    * @param id - The ID of the job to report progress for
    * @param startedAt - The unix epoch when the job was started
    * @param filter - Optional filter for the type of job to get
+   * @returns A new job to work on instead, an abort notice if the job was aborted and no other job is available, or
+   * undefined to keep working on the job.
    */
   reportProvingJobProgress(
     id: ProvingJobId,
     startedAt: number,
     filter?: ProvingJobFilter,
-  ): Promise<GetProvingJobResponse | undefined>;
+  ): Promise<GetProvingJobResponse | ProvingJobAbortedResponse | undefined>;
 }
 
 export interface ProvingJobBroker extends ProvingJobProducer, ProvingJobConsumer {}
