@@ -1,4 +1,3 @@
-import { Buffer } from 'buffer';
 import { EpochNumber } from '@aztec-labs/foundation/branded-types';
 import { Buffer32 } from '@aztec-labs/foundation/buffer';
 import { randomBytes } from '@aztec-labs/foundation/crypto/random';
@@ -7,6 +6,7 @@ import { retryFastUntil } from '@aztec-labs/foundation/retry';
 import { ProvingError } from '@aztec-labs/stdlib/errors';
 import type { ServerCircuitProver } from '@aztec-labs/stdlib/interfaces/server';
 import { EpochZkvmProofInputs, EpochZkvmProofResult } from '@aztec-labs/stdlib/proofs';
+import { Buffer } from 'buffer';
 
 import { TestBroker } from '../test/mock_prover.js';
 import { BrokerCircuitProverFacade } from './broker_prover_facade.js';

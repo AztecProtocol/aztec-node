@@ -1,4 +1,3 @@
-import { Buffer } from 'buffer';
 import { times } from '@aztec-labs/foundation/collection';
 import type {
   ProvingJob,
@@ -8,6 +7,7 @@ import type {
   ServerCircuitProver,
 } from '@aztec-labs/stdlib/interfaces/server';
 import { type EpochZkvmProofInputs, EpochZkvmProofResult } from '@aztec-labs/stdlib/proofs';
+import { Buffer } from 'buffer';
 
 import { InlineProofStore, type ProofStore } from '../proving_broker/proof_store/index.js';
 import { ProvingAgent } from '../proving_broker/proving_agent.js';

@@ -1,9 +1,9 @@
-import { Buffer } from 'buffer';
 import { Buffer32 } from '@aztec-labs/foundation/buffer';
 import { AbortError } from '@aztec-labs/foundation/error';
 import { retryFastUntil } from '@aztec-labs/foundation/retry';
 import { Timer } from '@aztec-labs/foundation/timer';
 import { EpochZkvmProofInputs } from '@aztec-labs/stdlib/proofs';
+import { Buffer } from 'buffer';
 import { existsSync } from 'fs';
 import { chmod, mkdtemp, readFile, rm, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
@@ -108,7 +108,10 @@ describe('ZiskExecuteProver', () => {
 
     const proving = prover.proveEpochZkvm(inputs, controller.signal);
     const assertion = expect(proving).rejects.toThrow(AbortError);
-    await retryFastUntil(async () => existsSync(pidFile) && (await readFile(pidFile, 'utf-8')).trim() !== '', 'the emulator starts');
+    await retryFastUntil(
+      async () => existsSync(pidFile) && (await readFile(pidFile, 'utf-8')).trim() !== '',
+      'the emulator starts',
+    );
     controller.abort();
     await assertion;
 

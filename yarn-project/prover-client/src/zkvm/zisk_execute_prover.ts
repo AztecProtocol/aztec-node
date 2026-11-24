@@ -1,4 +1,3 @@
-import { Buffer } from 'buffer';
 import { Buffer32 } from '@aztec-labs/foundation/buffer';
 import { AbortError } from '@aztec-labs/foundation/error';
 import { type Logger, type LoggerBindings, createLogger } from '@aztec-labs/foundation/log';
@@ -6,6 +5,7 @@ import { Timer } from '@aztec-labs/foundation/timer';
 import { ProvingError } from '@aztec-labs/stdlib/errors';
 import type { ServerCircuitProver } from '@aztec-labs/stdlib/interfaces/server';
 import { type EpochZkvmProofInputs, EpochZkvmProofResult } from '@aztec-labs/stdlib/proofs';
+import { Buffer } from 'buffer';
 import { spawn } from 'child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
