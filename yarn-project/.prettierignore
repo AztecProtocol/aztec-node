@@ -1,6 +1,7 @@
 .yarn
 node_modules/
 dest/
+prover-node/src/epoch-builder/generated
 noir-contracts.js/**/*.json
 noir-contracts.js/src
 noir-test-contracts.js/**/*.json

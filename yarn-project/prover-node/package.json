@@ -5,6 +5,7 @@
   "exports": {
     ".": "./dest/index.js",
     "./config": "./dest/config.js",
+    "./epoch-builder": "./dest/epoch-builder/index.js",
     "./test": "./dest/test/index.js"
   },
   "inherits": [
@@ -55,6 +56,7 @@
     ]
   },
   "dependencies": {
+    "@aztec-foundation/ipc-runtime": "0.1.0-dummy",
     "@aztec-foundation/l1-artifacts": "0.1.0-dummy",
     "@aztec-labs/archiver": "workspace:^",
     "@aztec-labs/bb-prover": "workspace:^",
@@ -74,6 +76,7 @@
     "@aztec-labs/stdlib": "workspace:^",
     "@aztec-labs/telemetry-client": "workspace:^",
     "@aztec-labs/world-state": "workspace:^",
+    "msgpackr": "^1.11.2",
     "source-map-support": "^0.5.21",
     "tslib": "^2.4.0",
     "viem": "2.57.1"

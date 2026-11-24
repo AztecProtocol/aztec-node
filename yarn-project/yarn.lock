@@ -2000,6 +2000,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@aztec-labs/prover-node@workspace:prover-node"
   dependencies:
+    "@aztec-foundation/ipc-runtime": "npm:0.1.0-dummy"
     "@aztec-foundation/l1-artifacts": "npm:0.1.0-dummy"
     "@aztec-labs/archiver": "workspace:^"
     "@aztec-labs/bb-prover": "workspace:^"
@@ -2026,6 +2027,7 @@ __metadata:
     "@typescript/native-preview": "npm:7.0.0-dev.20260113.1"
     jest: "npm:^30.0.0"
     jest-mock-extended: "npm:^4.0.0"
+    msgpackr: "npm:^1.11.2"
     source-map-support: "npm:^0.5.21"
     ts-node: "npm:^10.9.1"
     tslib: "npm:^2.4.0"
