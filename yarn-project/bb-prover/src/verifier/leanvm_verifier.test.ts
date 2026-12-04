@@ -1,11 +1,16 @@
+import { times } from '@aztec-labs/foundation/collection';
 import { Fr } from '@aztec-labs/foundation/curves/bn254';
 import {
+  LEANVM_KEY_PREFIX_V1,
   LEANVM_TX_PROOF_VERSION,
   LeanVmTxProof,
   encodeLeanVmStatementV1a,
+  encodeLeanVmStatementV2,
   leanVmStatementFromKernel,
+  leanVmStatementV2FromKernel,
 } from '@aztec-labs/stdlib/proofs';
 import { Tx } from '@aztec-labs/stdlib/tx';
+import { Buffer } from 'buffer';
 import { mkdtempSync, readFileSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { dirname, join } from 'path';
@@ -33,6 +38,28 @@ function txWithStatement(mutateStatement?: (stmt: Buffer) => void): Tx {
     base.publicFunctionCalldata,
     proof,
   );
+}
+
+/** A tx carrying a v2 statement built from its own kernel public inputs; `mutateTx` then changes the tx only. */
+function txWithV2Statement(mutateTx?: (tx: Tx) => void): Tx {
+  const base = Tx.random();
+  const end = base.data.forRollup!.end;
+  end.nullifiers[0] = new Fr(41n);
+  end.nullifiers[1] = new Fr(42n);
+  const stmt = encodeLeanVmStatementV2(
+    leanVmStatementV2FromKernel(base.data, { anchorHash: 1n, kernelId: 2n }, LEANVM_KEY_PREFIX_V1),
+  );
+  const proof = new LeanVmTxProof(LEANVM_TX_PROOF_VERSION, 1, PROGRAM_ID, stmt, Buffer.alloc(1000, 1));
+  const tx = new Tx(
+    base.txHash,
+    base.data,
+    base.chonkProof,
+    base.contractClassLogFields,
+    base.publicFunctionCalldata,
+    proof,
+  );
+  mutateTx?.(tx);
+  return tx;
 }
 
 function mockNative(ok = true) {
@@ -79,6 +106,33 @@ describe('LeanVmVerifier (mock native verifier)', () => {
     const v = LeanVmVerifier.fromNative(native, [{ source: 'p.py', classes: [1] }], programsFile());
     expect((await v.verifyProof(Tx.random())).valid).toBe(false);
     expect((await v.verifyProof(txWithStatement(stmt => (stmt[0] ^= 1)))).valid).toBe(false);
+  });
+
+  it('accepts a v2 statement whose effect chains the node rebuilds from the tx', async () => {
+    const { native, calls } = mockNative(true);
+    const v = LeanVmVerifier.fromNative(native, [{ source: 'p.py', classes: [1] }], programsFile());
+    expect((await v.verifyProof(txWithV2Statement())).valid).toBe(true);
+    expect(calls).toHaveLength(1);
+  });
+
+  it('refuses a v2 statement when the tx carries other effects, before verifying the proof', async () => {
+    const { native, calls } = mockNative(true);
+    const v = LeanVmVerifier.fromNative(native, [{ source: 'p.py', classes: [1] }], programsFile());
+    const swapped = txWithV2Statement(tx => {
+      const n = tx.data.forRollup!.end.nullifiers;
+      [n[0], n[1]] = [n[1], n[0]];
+    });
+    const dropped = txWithV2Statement(tx => (tx.data.forRollup!.end.nullifiers[1] = Fr.ZERO));
+    expect((await v.verifyProof(swapped)).valid).toBe(false);
+    expect((await v.verifyProof(dropped)).valid).toBe(false);
+    expect(calls).toHaveLength(0);
+  });
+
+  it('refuses the fr1 key set with an addon that cannot switch keys', () => {
+    const { native } = mockNative(true);
+    expect(() =>
+      LeanVmVerifier.fromNative(native, [{ source: 'p.py', classes: [1] }], programsFile(), 'strict', 'fr1'),
+    ).toThrow('fr1');
   });
 
   it('refuses what the native verifier refuses', async () => {
@@ -141,7 +195,7 @@ const addon = process.env.LEANVM_VERIFIER_ADDON;
   });
 
   it('verifies concurrently off the event loop', async () => {
-    const results = await Promise.all(Array.from({ length: 8 }, () => verifier.verifyProof(tx(zk))));
+    const results = await Promise.all(times(8, () => verifier.verifyProof(tx(zk))));
     expect(results.every(r => r.valid)).toBe(true);
   });
 });

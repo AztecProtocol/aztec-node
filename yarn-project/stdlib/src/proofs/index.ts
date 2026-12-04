@@ -8,3 +8,4 @@ export * from './leanvm_merge_job.js';
 export * from './leanvm_tx_client_proof.js';
 export * from './leanvm_tx_proof.js';
 export * from './leanvm_statement.js';
+export * from './leanvm_statement_v2.js';
