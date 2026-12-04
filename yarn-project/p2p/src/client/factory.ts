@@ -144,6 +144,7 @@ export async function createP2PClient(
       telemetry,
       {
         maxPendingTxCount: config.maxPendingTxCount,
+        maxPendingTxBytes: config.maxPendingTxBytes,
         archivedTxLimit: config.archivedTxLimit,
         minTxPoolAgeMs: config.minTxPoolAgeMs,
         dropTransactionsProbability: config.dropTransactionsProbability,

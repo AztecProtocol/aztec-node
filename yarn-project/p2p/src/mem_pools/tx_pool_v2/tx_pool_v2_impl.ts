@@ -136,7 +136,10 @@ export class TxPoolV2Impl {
     this.#evictionManager.registerPreAddRule(new NullifierConflictRule());
     this.#evictionManager.registerPreAddRule(new FeePayerBalancePreAddRule());
     this.#evictionManager.registerPreAddRule(
-      new LowPriorityPreAddRule({ maxPoolSize: this.#config.maxPendingTxCount }),
+      new LowPriorityPreAddRule({
+        maxPoolSize: this.#config.maxPendingTxCount,
+        maxPoolBytes: this.#config.maxPendingTxBytes,
+      }),
     );
 
     // Post-event eviction rules (run after events to check ALL pending txs)
@@ -146,7 +149,12 @@ export class TxPoolV2Impl {
     this.#evictionManager.registerRule(new FeePayerBalanceEvictionRule(deps.worldStateSynchronizer));
     // LowPriorityEvictionRule handles cases where txs become pending via prepareForSlot (unprotect)
     // The pre-add rule handles the addPendingTxs case, but post-event is needed for unprotect
-    this.#evictionManager.registerRule(new LowPriorityEvictionRule({ maxPoolSize: this.#config.maxPendingTxCount }));
+    this.#evictionManager.registerRule(
+      new LowPriorityEvictionRule({
+        maxPoolSize: this.#config.maxPendingTxCount,
+        maxPoolBytes: this.#config.maxPendingTxBytes,
+      }),
+    );
   }
 
   // ============================================================================
@@ -994,6 +1002,9 @@ export class TxPoolV2Impl {
     if (config.maxPendingTxCount !== undefined) {
       this.#config.maxPendingTxCount = config.maxPendingTxCount;
     }
+    if (config.maxPendingTxBytes !== undefined) {
+      this.#config.maxPendingTxBytes = config.maxPendingTxBytes;
+    }
     if (config.archivedTxLimit !== undefined) {
       this.#config.archivedTxLimit = config.archivedTxLimit;
       this.#archive.updateLimit(config.archivedTxLimit);
@@ -1300,6 +1311,8 @@ export class TxPoolV2Impl {
       getPendingFeePayers: () => this.#indices.getPendingFeePayers(),
       getFeePayerPendingTxs: (feePayer: string) => this.#indices.getFeePayerPendingTxs(feePayer),
       getPendingTxCount: () => this.#indices.getPendingTxCount(),
+      getPendingTxBytes: () => this.#indices.getPendingTxBytes(),
+      getMetadata: (txHash: string) => this.#indices.getMetadata(txHash),
       getLowestPriorityPending: (limit: number) => this.#indices.getLowestPriorityPending(limit),
       deleteTxs: (txHashes: string[], reason?: string) => this.#evictTxs(txHashes, reason ?? 'unknown'),
     };
@@ -1326,6 +1339,7 @@ export class TxPoolV2Impl {
       },
       getFeePayerPendingTxs: (feePayer: string) => this.#indices.getFeePayerPendingTxs(feePayer),
       getPendingTxCount: () => this.#indices.getPendingTxCount(),
+      getPendingTxBytes: () => this.#indices.getPendingTxBytes(),
       iteratePendingByPriority: (order: 'asc' | 'desc') => this.#indices.iteratePendingByPriority(order),
     };
   }

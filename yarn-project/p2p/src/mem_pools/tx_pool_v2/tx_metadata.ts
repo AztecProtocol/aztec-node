@@ -78,6 +78,9 @@ export type TxMetaData = {
 
   /** Estimated memory footprint of this metadata object in bytes */
   readonly estimatedSizeBytes: number;
+
+  /** Serialized size of the whole tx, proofs included (for the pool's byte cap). 0 when unknown. */
+  readonly txSizeBytes?: number;
 };
 
 /** Transaction state derived from TxMetaData fields and pool protection status */
@@ -122,6 +125,7 @@ export async function buildTxMetaData(tx: Tx, allowedSetupCalls: boolean = true)
     allowedSetupCalls,
     receivedAt: 0,
     estimatedSizeBytes,
+    txSizeBytes: tx.getSize(),
     data: {
       getNonEmptyNullifiers: () => nullifierFrs,
       expirationTimestamp,
@@ -336,6 +340,7 @@ export function stubTxMetaData(
     expirationTimestamp?: bigint;
     anchorBlockHeaderHash?: string;
     allowedSetupCalls?: boolean;
+    txSizeBytes?: number;
     maxFeesPerGas?: GasFees;
   } = {},
 ): TxMetaData {
@@ -356,6 +361,7 @@ export function stubTxMetaData(
     allowedSetupCalls: overrides.allowedSetupCalls ?? true,
     receivedAt: 0,
     estimatedSizeBytes: 0,
+    txSizeBytes: overrides.txSizeBytes ?? 0,
     data: stubTxMetaValidationData({ expirationTimestamp, maxFeesPerGas: overrides.maxFeesPerGas }),
   };
 }
