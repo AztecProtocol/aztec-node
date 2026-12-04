@@ -38,6 +38,12 @@ A node can verify leanVM tx proofs instead of Chonk proofs. Set `LEANVM_VERIFIER
 
 **Migration:** none for a node that does not set `LEANVM_VERIFIER_ADDON`, apart from the larger tx size limit.
 
+### `P2P_MAX_PENDING_TX_BYTES`: byte cap on the pending tx pool
+
+New, default 0 (off). When set, the pool evicts its lowest-priority pending txs (and refuses lower-priority newcomers) to keep the pending txs' total serialized size under the cap, alongside `P2P_MAX_PENDING_TX_COUNT`. A leanVM tx is 0.3-0.4 MB, so a count of 1,000 alone could hold 400 MB.
+
+**Migration:** none.
+
 ### `BB_USE_BOOSTED` enables boosted bb for proof generation
 
 Set `BB_USE_BOOSTED=true` on the prover agent to use `BB_BOOSTED_BINARY_PATH` for rollup and AVM proof generation.

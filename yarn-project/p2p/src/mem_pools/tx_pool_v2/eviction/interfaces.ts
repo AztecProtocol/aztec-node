@@ -68,6 +68,9 @@ export interface PreAddPoolAccess {
   /** Get current count of pending transactions */
   getPendingTxCount(): number;
 
+  /** Total serialized bytes of pending transactions (absent: byte cap not enforced) */
+  getPendingTxBytes?(): number;
+
   /** Iterate pending tx hashes in priority order ('asc' yields the lowest priority first) */
   iteratePendingByPriority(order: 'asc' | 'desc'): Iterable<string>;
 }
@@ -177,6 +180,12 @@ export interface PoolOperations {
   /** Get current count of pending transactions */
   getPendingTxCount(): number;
 
+  /** Total serialized bytes of pending transactions (absent: byte cap not enforced) */
+  getPendingTxBytes?(): number;
+
+  /** Get metadata for a pending tx (absent: byte cap not enforced) */
+  getMetadata?(txHash: string): TxMetaData | undefined;
+
   /** Get the N lowest priority pending tx hashes */
   getLowestPriorityPending(limit: number): string[];
 
@@ -207,6 +216,8 @@ export interface EvictionRule {
 export interface EvictionConfig {
   /** Maximum number of pending transactions (0 = unlimited) */
   maxPendingTxCount?: number;
+  /** Maximum total serialized bytes of pending transactions (0 = unlimited) */
+  maxPendingTxBytes?: number;
 }
 
 /**

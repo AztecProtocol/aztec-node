@@ -278,6 +278,15 @@ export class TxPoolIndices {
     return undefined;
   }
 
+  /** Total serialized bytes of the pending txs (their `txSizeBytes`). */
+  getPendingTxBytes(): number {
+    let total = 0;
+    for (const entry of this.#pendingByPriority) {
+      total += this.#metadata.get(entry.txHash)?.txSizeBytes ?? 0;
+    }
+    return total;
+  }
+
   /** Gets all pending transactions */
   getPendingTxs(): TxMetaData[] {
     const result: TxMetaData[] = [];

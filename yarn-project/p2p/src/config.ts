@@ -197,6 +197,9 @@ export interface P2PConfig
   /** The maximum number of pending txs before evicting lower priority txs. */
   maxPendingTxCount: number;
 
+  /** The maximum total serialized bytes of pending txs before evicting lower priority txs (0 = no byte cap). */
+  maxPendingTxBytes: number;
+
   /** The node's seen message ID cache size */
   seenMessageCacheSize: number;
 
@@ -535,6 +538,13 @@ export const p2pConfigMappings: ConfigMappingsType<P2PConfig> = {
     // Worst case scenario: Uncompressed public/private tx is ~ 156kb
     // This implies we are using ~156MB of memory for pending pool
     ...numberConfigHelper(1_000),
+  },
+  maxPendingTxBytes: {
+    env: 'P2P_MAX_PENDING_TX_BYTES',
+    description:
+      'The maximum total serialized bytes of pending txs before evicting lower priority txs (0 = no byte cap). ' +
+      'A leanVM tx with its proof is 0.3-0.4 MB, so a count cap alone does not bound pool memory.',
+    ...numberConfigHelper(0),
   },
   seenMessageCacheSize: {
     env: 'P2P_SEEN_MSG_CACHE_SIZE',

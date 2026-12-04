@@ -44,6 +44,11 @@ export type TxPoolV2Events = {
 export type TxPoolV2Config = {
   /** Maximum number of pending transactions before low-priority eviction */
   maxPendingTxCount: number;
+  /**
+   * Maximum total serialized bytes of pending transactions before low-priority eviction (0 = disabled). leanVM txs
+   * are 0.3-0.4 MB each, so a count cap alone no longer bounds memory (integration plan N1).
+   */
+  maxPendingTxBytes: number;
   /** Maximum number of archived transactions to retain (0 = disabled) */
   archivedTxLimit: number;
   /** Minimum age (ms) a transaction must have been in the pool before it's eligible for block building */
@@ -68,6 +73,7 @@ export type TxPoolV2Config = {
  */
 export const DEFAULT_TX_POOL_V2_CONFIG: TxPoolV2Config = {
   maxPendingTxCount: 0, // 0 = disabled
+  maxPendingTxBytes: 0, // 0 = disabled
   archivedTxLimit: 0, // 0 = disabled
   minTxPoolAgeMs: 2_000,
   evictedTxCacheSize: 10_000,

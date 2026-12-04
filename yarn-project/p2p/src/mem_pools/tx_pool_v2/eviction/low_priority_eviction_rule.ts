@@ -12,9 +12,11 @@ export class LowPriorityEvictionRule implements EvictionRule {
 
   private log = createLogger('p2p:tx_pool_v2:low_priority_eviction_rule');
   private maxPoolSize: number;
+  private maxPoolBytes: number;
 
-  constructor(config: { maxPoolSize: number }) {
+  constructor(config: { maxPoolSize: number; maxPoolBytes?: number }) {
     this.maxPoolSize = config.maxPoolSize;
+    this.maxPoolBytes = config.maxPoolBytes ?? 0;
   }
 
   async evict(context: EvictionContext, pool: PoolOperations): Promise<EvictionResult> {
@@ -26,7 +28,7 @@ export class LowPriorityEvictionRule implements EvictionRule {
       };
     }
 
-    if (this.maxPoolSize === 0) {
+    if (this.maxPoolSize === 0 && this.maxPoolBytes === 0) {
       return {
         reason: 'low_priority',
         success: true,
@@ -36,8 +38,13 @@ export class LowPriorityEvictionRule implements EvictionRule {
 
     try {
       const currentTxCount = pool.getPendingTxCount();
+      const countToEvict = this.maxPoolSize > 0 ? Math.max(0, currentTxCount - this.maxPoolSize) : 0;
+      const bytesToEvict =
+        this.maxPoolBytes > 0 && pool.getPendingTxBytes && pool.getMetadata
+          ? pool.getPendingTxBytes() - this.maxPoolBytes
+          : 0;
 
-      if (currentTxCount <= this.maxPoolSize) {
+      if (countToEvict === 0 && bytesToEvict <= 0) {
         this.log.trace(
           `Not evicting low priority txs. Pending tx count below limit ${currentTxCount} <= ${this.maxPoolSize}`,
         );
@@ -48,9 +55,23 @@ export class LowPriorityEvictionRule implements EvictionRule {
         };
       }
 
-      this.log.info(`Evicting low priority txs. Pending tx count above limit: ${currentTxCount} > ${this.maxPoolSize}`);
-      const numberToEvict = currentTxCount - this.maxPoolSize;
-      const txsToEvict = pool.getLowestPriorityPending(numberToEvict);
+      this.log.info(
+        `Evicting low priority txs. Pending txs above limit: ${currentTxCount} (max ${this.maxPoolSize}), ` +
+          `${bytesToEvict} bytes over the byte cap ${this.maxPoolBytes}`,
+      );
+      let txsToEvict = pool.getLowestPriorityPending(countToEvict);
+      if (bytesToEvict > 0) {
+        // Keep taking the lowest-priority txs until enough bytes are freed (the count cap's picks count too).
+        let freed = txsToEvict.reduce((acc, h) => acc + (pool.getMetadata!(h)?.txSizeBytes ?? 0), 0);
+        const ordered = pool.getLowestPriorityPending(currentTxCount);
+        for (const h of ordered.slice(txsToEvict.length)) {
+          if (freed >= bytesToEvict) {
+            break;
+          }
+          txsToEvict = [...txsToEvict, h];
+          freed += pool.getMetadata!(h)?.txSizeBytes ?? 0;
+        }
+      }
 
       if (txsToEvict.length > 0) {
         if (context.event === EvictionEvent.TXS_ADDED) {
@@ -85,6 +106,9 @@ export class LowPriorityEvictionRule implements EvictionRule {
   updateConfig(config: EvictionConfig): void {
     if (config.maxPendingTxCount !== undefined) {
       this.maxPoolSize = config.maxPendingTxCount;
+    }
+    if (config.maxPendingTxBytes !== undefined) {
+      this.maxPoolBytes = config.maxPendingTxBytes;
     }
   }
 }
