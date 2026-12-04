@@ -43,6 +43,9 @@
       "path": "../telemetry-client"
     },
     {
+      "path": "../bb-prover"
+    },
+    {
       "path": "../world-state"
     }
   ],
