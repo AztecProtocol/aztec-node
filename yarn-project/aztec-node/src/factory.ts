@@ -1,5 +1,11 @@
 import { createArchiver } from '@aztec-labs/archiver';
-import { BBCircuitVerifier, QueuedIVCVerifier, SelfHealingChonkVerifier } from '@aztec-labs/bb-prover';
+import {
+  BBCircuitVerifier,
+  LeanVmVerifier,
+  QueuedIVCVerifier,
+  SelfHealingChonkVerifier,
+  leanVmVerifierConfigFromEnv,
+} from '@aztec-labs/bb-prover';
 import { TestCircuitVerifier } from '@aztec-labs/bb-prover/test';
 import { createBlobClientWithFileStores } from '@aztec-labs/blob-client/client';
 import { Blob, getKzg } from '@aztec-labs/blob-lib';
@@ -255,7 +261,14 @@ export async function createAztecNodeService(
     const useRealVerifiers = config.realProofs || config.debugForceTxProofVerification;
     let peerProofVerifier: ClientProtocolCircuitVerifier;
     let rpcProofVerifier: ClientProtocolCircuitVerifier;
-    if (useRealVerifiers) {
+    const leanVmConfig = leanVmVerifierConfigFromEnv();
+    if (leanVmConfig) {
+      // Integration plan N2b: leanVM client proofs instead of Chonk, on gossip and RPC alike.
+      const leanVmVerifier = LeanVmVerifier.new(leanVmConfig);
+      peerProofVerifier = leanVmVerifier;
+      rpcProofVerifier = leanVmVerifier;
+      log.info(`Verifying leanVM tx proofs (statement binding ${leanVmConfig.leanVmStatementBinding})`);
+    } else if (useRealVerifiers) {
       peerProofVerifier = await SelfHealingChonkVerifier.new(config, config.bbChonkVerifyMaxBatch, 'peer');
       const rpcVerifier = await BBCircuitVerifier.new(config);
       rpcProofVerifier = new QueuedIVCVerifier(rpcVerifier, config.numConcurrentIVCVerifiers);

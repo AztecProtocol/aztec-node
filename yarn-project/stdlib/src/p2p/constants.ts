@@ -1,4 +1,5 @@
-export const MAX_TX_SIZE_KB: number = 512;
+// 1 MB: a leanVM tx proof is 250-365 KB (heavy class up to ~0.4 MB) on top of the tx body and class logs (integration plan N1).
+export const MAX_TX_SIZE_KB: number = 1024;
 
 export const MAX_MESSAGE_SIZE_KB: number = 10 * 1024;
 

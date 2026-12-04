@@ -6,3 +6,5 @@ export * from './proving_request_type.js';
 export * from './epoch_zkvm_job.js';
 export * from './leanvm_merge_job.js';
 export * from './leanvm_tx_client_proof.js';
+export * from './leanvm_tx_proof.js';
+export * from './leanvm_statement.js';

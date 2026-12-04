@@ -1053,7 +1053,7 @@ export class TxPoolV2Impl {
     meta.receivedAt = this.#dateProvider.now();
 
     await this.#txsDB.set(txHashStr, tx.withoutProof().toBuffer());
-    await this.#proofsDB.set(txHashStr, tx.chonkProof.toBuffer());
+    await this.#proofsDB.set(txHashStr, tx.proofsToBuffer());
     await this.#deletedPool.clearSoftDeleted(txHashStr);
     this.#callbacks.onTxsAdded([tx], opts);
 

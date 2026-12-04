@@ -1,10 +1,10 @@
-import { getVKTreeRoot } from '@aztec-labs/noir-protocol-circuits-types/vk-tree';
-import { protocolContractsHash } from '@aztec-labs/protocol-contracts';
 import type { ChainConfig } from '@aztec-labs/stdlib/config';
 import { type AztecNode, createAztecNodeClient } from '@aztec-labs/stdlib/interfaces/client';
 import type { Tx, TxHash, TxValidator } from '@aztec-labs/stdlib/tx';
-import { type ComponentsVersions, getComponentsVersionsFromConfig } from '@aztec-labs/stdlib/versioning';
+import type { ComponentsVersions } from '@aztec-labs/stdlib/versioning';
 import { makeTracedFetch } from '@aztec-labs/telemetry-client';
+
+import { getVersions } from '../../versioning.js';
 
 export type TxSourceCollectionResult = { validTxs: Tx[]; invalidTxHashes: string[] };
 
@@ -56,6 +56,6 @@ export class NodeRpcTxSource implements TxSource {
 }
 
 export function createNodeRpcTxSources(urls: string[], txValidator: TxValidator, chainConfig: ChainConfig) {
-  const versions = getComponentsVersionsFromConfig(chainConfig, protocolContractsHash, getVKTreeRoot());
+  const versions = getVersions(chainConfig);
   return urls.map(url => NodeRpcTxSource.fromUrl(url, txValidator, versions));
 }
