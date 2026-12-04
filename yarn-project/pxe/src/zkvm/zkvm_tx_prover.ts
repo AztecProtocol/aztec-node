@@ -1,0 +1,171 @@
+import { type Logger, createLogger } from '@aztec-labs/foundation/log';
+import { Timer } from '@aztec-labs/foundation/timer';
+import {
+  LEANVM_TX_PROOF_VERSION,
+  type LeanVmStatementV1a,
+  LeanVmTxProof,
+  encodeLeanVmStatementV1a,
+  leanVmPublicInput,
+  leanVmStatementDigest,
+} from '@aztec-labs/stdlib/proofs';
+import type { BlockHeader, PrivateExecutionResult, TxExecutionRequest } from '@aztec-labs/stdlib/tx';
+import { Buffer } from 'buffer';
+
+/** A VM cell: an F128 element as an integer in [0, 2^128). A BN254 value is two cells (lo, hi). */
+export type ZkVmCell = bigint;
+
+/** Host-call (oracle) names of host-call ABI v0 (leanVM-bake docs/integration/S3-hostcall-abi.md). */
+export const ZKVM_ORACLES_V0 = [
+  'aztec_misc_getRandomField',
+  'aztec_utl_getKeyValidationRequestV2',
+  'aztec_utl_getContractInstance',
+  'aztec_utl_getBlockHeader',
+  'aztec_utl_getAuthWitness',
+  'aztec_utl_getNotes',
+  'aztec_prv_getHashPreimage',
+  'zkvm_getMembershipWitness',
+  'zkvm_getMasterNullifierSecretKey',
+  'zkvm_callContext',
+  'zkvm_input',
+] as const;
+
+/** A host-call name: one of {@link ZKVM_ORACLES_V0}, or prover advice (`zkvm_adv_*`). */
+export type ZkVmOracleName = (typeof ZKVM_ORACLES_V0)[number] | `zkvm_adv_${string}`;
+
+/** Answers the guest's host calls (hint_host) during execute. Synchronous in host-call ABI v0. */
+export interface ZkVmHostCallbacks {
+  /**
+   * Returns exactly `replyLen` cells for `oracle(args)`, or throws to abort execution. The package passes the name as
+   * a plain string; an implementation refuses names outside {@link ZkVmOracleName}.
+   */
+  call(oracle: string, args: ZkVmCell[], replyLen: number): ZkVmCell[];
+}
+
+/** Whether `name` is a host call of ABI v0. */
+export function isZkVmOracleName(name: string): name is ZkVmOracleName {
+  return name.startsWith('zkvm_adv_') || (ZKVM_ORACLES_V0 as readonly string[]).includes(name);
+}
+
+/** A program loaded by the zkVM package. */
+export interface ZkVmProgramHandle {
+  /** BLAKE3 program id (`zkvm_host::program_id`), 32 bytes. */
+  readonly programId: Uint8Array;
+}
+
+/**
+ * The `@aztec/zkvm` package API (PXE-bridge interface contract v0). Injected so the server entrypoint can pass the
+ * native build and the browser entrypoints the wasm build.
+ */
+export interface ZkVmModule {
+  /** Loads (compiles, caches by program id) a program. */
+  loadProgram(source: string | Uint8Array): Promise<ZkVmProgramHandle>;
+  /** Runs the program, answering host calls from `host`; returns the replay tape. */
+  execute(
+    p: ZkVmProgramHandle,
+    publicInput: [ZkVmCell, ZkVmCell],
+    host: ZkVmHostCallbacks,
+    side?: Record<string, ZkVmCell[]>,
+  ): { tape: Uint8Array; cycles: number };
+  /** Proves the program from a tape recorded by `execute`. */
+  prove(p: ZkVmProgramHandle, tape: Uint8Array, opts?: { logInvRate?: number }): Promise<Uint8Array>;
+  /** Verifies a proof against a program id and a serialized statement. */
+  verify(programId: Uint8Array, statement: Uint8Array, proof: Uint8Array): Promise<boolean>;
+}
+
+/**
+ * One tx's host session: answers host calls from the PXE's stores and node client. Built by the PXE oracle bridge
+ * (leanVM-bake bindings/zkvm-js/pxe-host). Because host calls are synchronous, `open` must prefetch
+ * everything the guest can ask for.
+ */
+export interface ZkVmTxHostSession extends ZkVmHostCallbacks {
+  /**
+   * The v1a statement the guest will commit to, computed host-side exactly as the guest does. Needed before execute,
+   * since its digest D is the VM public input.
+   */
+  statement(): LeanVmStatementV1a;
+}
+
+/** Opens a {@link ZkVmTxHostSession} per tx. */
+export interface ZkVmTxHostFactory {
+  /** Prepares the session for one tx (prefetches notes, witnesses, keys and code images). */
+  open(args: {
+    txRequest: TxExecutionRequest;
+    privateExecutionResult: PrivateExecutionResult;
+    anchorBlockHeader: BlockHeader;
+  }): Promise<ZkVmTxHostSession>;
+}
+
+/** Settings of a {@link ZkVmTxProver}. */
+export type ZkVmTxProverConfig = {
+  /** The tx program for `loadProgram`. */
+  program: string | Uint8Array;
+  /** ZK size class id the program was built for (1 = c20, 2 = c21: the node's default policy). */
+  sizeClass: number;
+  logInvRate?: number;
+  /** Verify the proof locally before returning it. */
+  verifyAfterProve?: boolean;
+};
+
+/** Result of {@link ZkVmTxProver.prove}. */
+export type ZkVmTxProofOutput = {
+  proof: LeanVmTxProof;
+  statement: LeanVmStatementV1a;
+  cycles: number;
+  timings: { execute: number; prove: number; verify?: number };
+};
+
+/** Proves a tx with one zkVM execute+prove of the tx program, replacing the private kernel loop. */
+export interface ZkVmTxProver {
+  /** Executes the tx program against `host` and proves it. */
+  prove(host: ZkVmTxHostSession): Promise<ZkVmTxProofOutput>;
+}
+
+/** {@link ZkVmTxProver} over the `@aztec/zkvm` package. */
+export class ZkVmPackageTxProver implements ZkVmTxProver {
+  private program?: Promise<ZkVmProgramHandle>;
+  private readonly log: Logger;
+
+  constructor(
+    private readonly zkvm: ZkVmModule,
+    private readonly config: ZkVmTxProverConfig,
+    log?: Logger,
+  ) {
+    this.log = log ?? createLogger('pxe:zkvm');
+  }
+
+  public async prove(host: ZkVmTxHostSession): Promise<ZkVmTxProofOutput> {
+    this.program ??= this.zkvm.loadProgram(this.config.program);
+    const program = await this.program;
+
+    const statement = host.statement();
+    const statementBytes = encodeLeanVmStatementV1a(statement);
+    const { D } = leanVmStatementDigest(statementBytes);
+
+    const executeTimer = new Timer();
+    const { tape, cycles } = this.zkvm.execute(program, leanVmPublicInput(D), host);
+    const execute = executeTimer.ms();
+
+    const proveTimer = new Timer();
+    const proofBytes = await this.zkvm.prove(program, tape, { logInvRate: this.config.logInvRate });
+    const prove = proveTimer.ms();
+
+    let verify: number | undefined;
+    if (this.config.verifyAfterProve) {
+      const verifyTimer = new Timer();
+      if (!(await this.zkvm.verify(program.programId, statementBytes, proofBytes))) {
+        throw new Error('zkVM tx proof failed local verification');
+      }
+      verify = verifyTimer.ms();
+    }
+
+    const proof = new LeanVmTxProof(
+      LEANVM_TX_PROOF_VERSION,
+      this.config.sizeClass,
+      Buffer.from(program.programId),
+      statementBytes,
+      Buffer.from(proofBytes),
+    );
+    this.log.debug(`zkVM tx proof done`, { cycles, execute, prove, verify, proofBytes: proofBytes.length });
+    return { proof, statement, cycles, timings: { execute, prove, verify } };
+  }
+}
