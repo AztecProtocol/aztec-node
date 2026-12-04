@@ -26,6 +26,7 @@ import { ContractClassLog, ContractClassLogFields } from '../logs/contract_class
 import { Gossipable } from '../p2p/gossipable.js';
 import { TopicType } from '../p2p/topic_type.js';
 import { ChonkProof } from '../proofs/chonk_proof.js';
+import { LeanVmTxProof } from '../proofs/leanvm_tx_proof.js';
 import type { TxStats } from '../stats/stats.js';
 import { HashedValues } from './hashed_values.js';
 import { PublicCallRequestWithCalldata } from './public_call_request_with_calldata.js';
@@ -84,6 +85,12 @@ export class Tx extends Gossipable {
      * the tx's public inputs (`this.data`)), in data_validator.ts.
      */
     public readonly publicFunctionCalldata: HashedValues[],
+    /**
+     * leanVM client proof (integration plan N1): program id, size class, TxStatement v1a and proof. Empty for a
+     * Chonk-proven tx. A node running the leanVM verifier checks this proof and that its statement agrees with
+     * `this.data`; `chonkProof` is then empty.
+     */
+    public readonly leanVmProof: LeanVmTxProof = LeanVmTxProof.empty(),
   ) {
     super();
   }
@@ -155,14 +162,15 @@ export class Tx extends Gossipable {
       reader.readObject(ChonkProof),
       reader.readVectorUint8Prefix(ContractClassLogFields),
       reader.readVectorUint8Prefix(HashedValues),
+      reader.readObject(LeanVmTxProof),
     );
   }
 
   /**
-   * Deserializes a Tx from separately-stored tx and proof buffers. The tx buffer is expected to carry an empty
-   * proof placeholder (as produced by `withoutProof().toBuffer()`), which is skipped in favor of the given proof.
-   * @param txBuffer - Serialized tx with an empty proof placeholder.
-   * @param proofBuffer - Serialized proof to attach.
+   * Deserializes a Tx from separately-stored tx and proof buffers. The tx buffer is expected to carry empty
+   * proof placeholders (as produced by `withoutProof().toBuffer()`), which are skipped in favor of the given proofs.
+   * @param txBuffer - Serialized tx with empty proof placeholders.
+   * @param proofBuffer - Serialized proofs to attach, as produced by {@link Tx.proofsToBuffer}.
    * @returns An instance of Tx carrying the given proof.
    */
   static fromBuffers(txBuffer: Buffer | BufferReader, proofBuffer: Buffer | BufferReader): Tx {
@@ -172,7 +180,22 @@ export class Tx extends Gossipable {
     reader.readObject(ChonkProof);
     const contractClassLogFields = reader.readVectorUint8Prefix(ContractClassLogFields);
     const publicFunctionCalldata = reader.readVectorUint8Prefix(HashedValues);
-    return new Tx(txHash, data, ChonkProof.fromBuffer(proofBuffer), contractClassLogFields, publicFunctionCalldata);
+    reader.readObject(LeanVmTxProof);
+    const proofs = BufferReader.asReader(proofBuffer);
+    const chonkProof = proofs.readObject(ChonkProof);
+    const leanVmProof = proofs.isEmpty() ? LeanVmTxProof.empty() : proofs.readObject(LeanVmTxProof);
+    return new Tx(txHash, data, chonkProof, contractClassLogFields, publicFunctionCalldata, leanVmProof);
+  }
+
+  /**
+   * Serializes this tx's proofs alone (the Chonk proof, then the leanVM proof), for stores that keep proofs apart
+   * from tx data. {@link Tx.fromBuffers} reads it back; a buffer holding only a Chonk proof (written before leanVM
+   * proofs existed) reads with an empty leanVM proof.
+   */
+  proofsToBuffer(): Buffer {
+    const sink = new BufferSink(64 * 1024 + this.leanVmProof.getSize());
+    serializeToSink(sink, this.chonkProof, this.leanVmProof);
+    return sink.toBuffer();
   }
 
   /**
@@ -188,6 +211,7 @@ export class Tx extends Gossipable {
     serializeToSink(sink, this.txHash, this.data, this.chonkProof);
     serializeArrayToSink(sink, this.contractClassLogFields, 1);
     serializeArrayToSink(sink, this.publicFunctionCalldata, 1);
+    serializeToSink(sink, this.leanVmProof);
   }
 
   static get schema(): ZodFor<Tx> {
@@ -199,6 +223,7 @@ export class Tx extends Gossipable {
         publicFunctionCalldata: z
           .array(HashedValues.schemaFor(MAX_FR_CALLDATA_TO_ALL_ENQUEUED_CALLS))
           .max(MAX_PUBLIC_FUNCTION_CALLDATA_PER_TX),
+        leanVmProof: LeanVmTxProof.schema.optional(),
       })
       .transform(Tx.create);
   }
@@ -210,18 +235,21 @@ export class Tx extends Gossipable {
     return new TxHash(hash);
   }
 
-  static async create(fields: Omit<FieldsOf<Tx>, 'txHash'>): Promise<Tx> {
+  static async create(
+    fields: Omit<FieldsOf<Tx>, 'txHash' | 'leanVmProof'> & { leanVmProof?: LeanVmTxProof },
+  ): Promise<Tx> {
     const txHash = await Tx.computeTxHash(fields);
     return Tx.from({ ...fields, txHash });
   }
 
-  static from(fields: FieldsOf<Tx>) {
+  static from(fields: Omit<FieldsOf<Tx>, 'leanVmProof'> & { leanVmProof?: LeanVmTxProof }) {
     return new Tx(
       fields.txHash,
       fields.data,
       fields.chonkProof,
       fields.contractClassLogFields,
       fields.publicFunctionCalldata,
+      fields.leanVmProof ?? LeanVmTxProof.empty(),
     );
   }
 
@@ -292,7 +320,7 @@ export class Tx extends Gossipable {
       classPublishedCount: this.data.getNonEmptyContractClassLogsHashes().length,
       contractClassLogSize: this.data.getEmittedContractClassLogsLength(),
 
-      proofSize: this.chonkProof.fields.length,
+      proofSize: this.leanVmProof.isEmpty() ? this.chonkProof.fields.length : this.leanVmProof.proof.length,
       size: this.getSize(),
 
       feePaymentMethod:
@@ -342,19 +370,34 @@ export class Tx extends Gossipable {
     const chonkProof = cloneProof ? ChonkProof.fromBuffer(tx.chonkProof.toBuffer()) : tx.chonkProof;
     const contractClassLogFields = tx.contractClassLogFields.map(p => p.clone());
     const publicFunctionCalldata = tx.publicFunctionCalldata.map(cd => HashedValues.fromBuffer(cd.toBuffer()));
-    const clonedTx = new Tx(tx.txHash, publicInputs, chonkProof, contractClassLogFields, publicFunctionCalldata);
+    const leanVmProof = cloneProof ? LeanVmTxProof.fromBuffer(tx.leanVmProof.toBuffer()) : tx.leanVmProof;
+    const clonedTx = new Tx(
+      tx.txHash,
+      publicInputs,
+      chonkProof,
+      contractClassLogFields,
+      publicFunctionCalldata,
+      leanVmProof,
+    );
 
     return clonedTx;
   }
 
   /**
-   * Returns a copy of this tx with its proof stripped (replaced by an empty {@link ChonkProof}). Used when archiving
+   * Returns a copy of this tx with its proofs stripped (replaced by an empty {@link ChonkProof} and {@link LeanVmTxProof}). Used when archiving
    * txs or shipping a pending tx over RPC where the proof is not needed. Note that {@link Tx.clone} with
    * `cloneProof = false` does not strip the proof; it shares the original.
    * @returns A new tx with an empty proof.
    */
   withoutProof(): Tx {
-    return new Tx(this.txHash, this.data, ChonkProof.empty(), this.contractClassLogFields, this.publicFunctionCalldata);
+    return new Tx(
+      this.txHash,
+      this.data,
+      ChonkProof.empty(),
+      this.contractClassLogFields,
+      this.publicFunctionCalldata,
+      LeanVmTxProof.empty(),
+    );
   }
 
   /**

@@ -1,5 +1,10 @@
 import { Archiver } from '@aztec-labs/archiver';
-import { BBCircuitVerifier, QueuedIVCVerifier, SelfHealingChonkVerifier } from '@aztec-labs/bb-prover';
+import {
+  BBCircuitVerifier,
+  QueuedIVCVerifier,
+  SelfHealingChonkVerifier,
+  leanVmVerifierConfigFromEnv,
+} from '@aztec-labs/bb-prover';
 import { TestCircuitVerifier } from '@aztec-labs/bb-prover/test';
 import type { BlobClientInterface } from '@aztec-labs/blob-client/client';
 import { ARCHIVE_HEIGHT, type L1_TO_L2_MSG_TREE_HEIGHT, type NOTE_HASH_TREE_HEIGHT } from '@aztec-labs/constants';
@@ -930,7 +935,8 @@ export class AztecNodeService implements AztecNode, AztecNodeAdmin, AztecNodeDeb
     if ('updateConfig' in archiver) {
       archiver.updateConfig(config);
     }
-    if (newConfig.realProofs !== this.config.realProofs) {
+    // A node on leanVM proofs keeps its LeanVmVerifier whatever realProofs says (integration plan N2b).
+    if (newConfig.realProofs !== this.config.realProofs && !leanVmVerifierConfigFromEnv()) {
       await Promise.all([tryStop(this.peerProofVerifier), tryStop(this.rpcProofVerifier)]);
       if (newConfig.realProofs) {
         this.peerProofVerifier = await SelfHealingChonkVerifier.new(newConfig, newConfig.bbChonkVerifyMaxBatch, 'peer');

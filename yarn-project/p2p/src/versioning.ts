@@ -11,12 +11,39 @@ import {
 } from '@aztec-labs/stdlib/versioning';
 import type { BaseENR, SignableENR } from '@nethermindeth/enr';
 import { Buffer } from 'buffer';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 
 import { AZTEC_ENR_CLIENT_VERSION_KEY, AZTEC_ENR_KEY } from './types/index.js';
 
+/**
+ * On a node verifying leanVM client proofs (integration plan N2b, `LEANVM_PROGRAMS_FILE` set), the commitment that
+ * takes the place of the circuits' VK tree root in the versions: SHA-256 over "leanvm-v1" and the sorted program ids
+ * the node accepts. So nodes on different proof systems or program sets get different gossip topics and ENR versions,
+ * and never penalise each other for proofs the other side cannot check. Every program must state its `expectedId`.
+ */
+export function getLeanVmProgramSetRoot(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const file = env.LEANVM_PROGRAMS_FILE;
+  if (!env.LEANVM_VERIFIER_ADDON || !file) {
+    return undefined;
+  }
+  const programs = JSON.parse(readFileSync(file, 'utf8')) as { expectedId?: string; source: string }[];
+  const ids = programs.map(p => {
+    if (!p.expectedId) {
+      throw new Error(`leanVM program ${p.source} needs an expectedId: the program set is part of the p2p version`);
+    }
+    return p.expectedId.replace(/^0x/, '').toLowerCase();
+  });
+  const h = createHash('sha256').update('leanvm-v1');
+  for (const id of [...new Set(ids)].sort()) {
+    h.update(Buffer.from(id, 'hex'));
+  }
+  return '0x' + h.digest('hex');
+}
+
 /** Returns the component versions based on config and this build. */
 export function getVersions(config: ChainConfig) {
-  return getComponentsVersionsFromConfig(config, protocolContractsHash, getVKTreeRoot());
+  return getComponentsVersionsFromConfig(config, protocolContractsHash, getLeanVmProgramSetRoot() ?? getVKTreeRoot());
 }
 
 /** Sets the aztec key on the ENR record with versioning info. */

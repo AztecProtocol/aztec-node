@@ -32,6 +32,12 @@ setting it starts with the default of 30s rather than the value it was given.
 
 ## Unreleased
 
+### leanVM client proofs: `LEANVM_VERIFIER_ADDON`, `LEANVM_PROGRAMS_FILE`, `LEANVM_STATEMENT_BINDING` (prototype)
+
+A node can verify leanVM tx proofs instead of Chonk proofs. Set `LEANVM_VERIFIER_ADDON` to the native addon built from leanVM-bake `crates/node_verifier_napi`, and `LEANVM_PROGRAMS_FILE` to a JSON list of the tx programs it accepts (`[{ "source": "tx.py", "classes": [1, 2], "expectedId": "0x..." }]`). `LEANVM_STATEMENT_BINDING` is `strict` (default) or `digest-only` (tests only). With these set, the program set replaces the VK tree root in the p2p version, so the node only peers with nodes accepting the same programs. The node refuses to start if any `BAKE_*` variable is set. The gossip and req/resp tx size limit rises from 512 KB to 1 MB.
+
+**Migration:** none for a node that does not set `LEANVM_VERIFIER_ADDON`, apart from the larger tx size limit.
+
 ### `BB_USE_BOOSTED` enables boosted bb for proof generation
 
 Set `BB_USE_BOOSTED=true` on the prover agent to use `BB_BOOSTED_BINARY_PATH` for rollup and AVM proof generation.
