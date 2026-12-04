@@ -1874,6 +1874,7 @@ __metadata:
   resolution: "@aztec-labs/p2p@workspace:p2p"
   dependencies:
     "@aztec-labs/archiver": "workspace:^"
+    "@aztec-labs/bb-prover": "workspace:^"
     "@aztec-labs/constants": "workspace:^"
     "@aztec-labs/epoch-cache": "workspace:^"
     "@aztec-labs/ethereum": "workspace:^"

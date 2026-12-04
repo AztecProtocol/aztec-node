@@ -1,3 +1,4 @@
+import { type LeanVmNativeVerifier, LeanVmVerifier, loadLeanVmNativeVerifier } from '@aztec-labs/bb-prover/verifier';
 import type { EpochCacheInterface } from '@aztec-labs/epoch-cache';
 import { makeMembershipLookup, makeProposerLookup } from '@aztec-labs/epoch-cache/test';
 import { BlockNumber, IndexWithinCheckpoint, SlotNumber } from '@aztec-labs/foundation/branded-types';
@@ -30,6 +31,12 @@ import {
   PeerErrorSeverity,
 } from '@aztec-labs/stdlib/p2p';
 import {
+  LEANVM_TX_PROOF_VERSION,
+  LeanVmTxProof,
+  encodeLeanVmStatementV1a,
+  leanVmStatementFromKernel,
+} from '@aztec-labs/stdlib/proofs';
+import {
   TEST_COORDINATION_SIGNATURE_CONTEXT,
   makeBlockHeader,
   makeBlockProposal,
@@ -43,6 +50,7 @@ import {
   TX_ERROR_INCORRECT_VK_TREE_ROOT,
   TX_ERROR_INVALID_EXPIRATION_TIMESTAMP,
   TX_ERROR_INVALID_PROOF,
+  Tx,
   TxArray,
   TxHash,
   TxHashArray,
@@ -54,8 +62,13 @@ import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals
 import type { Message, PeerId } from '@libp2p/interface';
 import { TopicValidatorResult } from '@libp2p/interface';
 import { multiaddr } from '@multiformats/multiaddr';
+import { Buffer } from 'buffer';
 import EventEmitter from 'events';
+import { mkdtempSync, readFileSync, writeFileSync } from 'fs';
 import { type MockProxy, mock } from 'jest-mock-extended';
+import { tmpdir } from 'os';
+import { dirname, join } from 'path';
+import { fileURLToPath } from 'url';
 
 import { type P2PConfig, p2pConfigMappings } from '../../config.js';
 import {
@@ -72,6 +85,7 @@ import {
   type TransactionValidator,
   computeGossipMinFees,
   createFirstStageTxValidationsForGossipedTransactions,
+  createSecondStageTxValidationsForGossipedTransactions,
 } from '../../msg_validators/tx_validator/factory.js';
 import type { PubSubLibp2p } from '../../util.js';
 import type { PeerManagerInterface } from '../peer-manager/interface.js';
@@ -453,6 +467,153 @@ describe('LibP2PService', () => {
         source: 'gossip',
       });
       expect(txReportSpy).toHaveBeenCalledWith('test-msg-id', MOCK_PEER_ID, TopicValidatorResult.Accept);
+    });
+
+    describe('leanVM proof verification', () => {
+      const PROGRAM_ID = Buffer.alloc(32, 0xaa);
+      const VALID_PROOF = Buffer.alloc(1000, 1);
+
+      /** A native verifier that accepts exactly `VALID_PROOF` for `PROGRAM_ID`, as a real one accepts one proof. */
+      const mockNative: LeanVmNativeVerifier = {
+        loadProgram: () => PROGRAM_ID,
+        programIds: () => [PROGRAM_ID],
+        statementDigest: () => [Buffer.alloc(32), Buffer.alloc(32)],
+        verify: (programId, _statement, proof) =>
+          Promise.resolve(
+            programId.equals(PROGRAM_ID) && proof.equals(VALID_PROOF)
+              ? { ok: true, digest: Buffer.alloc(32), durationMs: 1 }
+              : { ok: false, error: 'proof does not verify', durationMs: 1 },
+          ),
+      };
+
+      function programsDir(): string {
+        const dir = mkdtempSync(join(tmpdir(), 'leanvm-gossip-'));
+        writeFileSync(join(dir, 'p.py'), 'unused by the mock');
+        return dir;
+      }
+
+      /** A tx carrying a leanVM proof whose statement is built from its own kernel public inputs (strict binding). */
+      async function leanVmTx(proof: Buffer): Promise<Tx> {
+        // Statement v1a covers private-only txs.
+        const base = await mockTx(1, {
+          numberOfNonRevertiblePublicCallRequests: 0,
+          numberOfRevertiblePublicCallRequests: 0,
+        });
+        base.data.forRollup!.end.noteHashes[0] = new Fr(42n);
+        const stmt = encodeLeanVmStatementV1a(
+          leanVmStatementFromKernel(base.data, { anchorHeaderHash: 1n, kernelId: 2n, classRegistryPublicDataRoot: 3n }),
+        );
+        const tx = new Tx(
+          base.txHash,
+          base.data,
+          base.chonkProof,
+          base.contractClassLogFields,
+          base.publicFunctionCalldata,
+          new LeanVmTxProof(LEANVM_TX_PROOF_VERSION, 1, PROGRAM_ID, stmt, proof),
+        );
+        await tx.recomputeHash();
+        return tx;
+      }
+
+      let validators: Record<string, TransactionValidator>;
+
+      beforeEach(() => {
+        const verifier = LeanVmVerifier.fromNative(mockNative, [{ source: 'p.py', classes: [1] }], programsDir());
+        validators = createSecondStageTxValidationsForGossipedTransactions(verifier);
+        txService.secondStageValidatorsOverride = validators;
+      });
+
+      it('accepts and propagates a tx whose leanVM proof verifies', async () => {
+        const tx = await leanVmTx(VALID_PROOF);
+        txPool.addPendingTxs.mockResolvedValue({ accepted: [tx.getTxHash()], ignored: [], rejected: [] });
+
+        await txService.handleGossipedTx(tx.toBuffer(), 'test-msg-id', txPeerId);
+
+        expect(txReportSpy).toHaveBeenCalledWith('test-msg-id', MOCK_PEER_ID, TopicValidatorResult.Accept);
+        expect(txPool.addPendingTxs).toHaveBeenCalled();
+        expect(txPeerManager.penalizePeer).not.toHaveBeenCalled();
+      });
+
+      it('rejects a tampered leanVM proof with TX_ERROR_INVALID_PROOF and penalizes the peer', async () => {
+        const tampered = Buffer.from(VALID_PROOF);
+        tampered[tampered.length >> 1] ^= 0x10;
+        const tx = await leanVmTx(tampered);
+
+        await expect(validators.proofValidator.validator.validateTx(tx)).resolves.toEqual({
+          result: 'invalid',
+          reason: [TX_ERROR_INVALID_PROOF],
+        });
+
+        await txService.handleGossipedTx(tx.toBuffer(), 'test-msg-id', txPeerId);
+
+        expect(txReportSpy).toHaveBeenCalledWith('test-msg-id', MOCK_PEER_ID, TopicValidatorResult.Reject);
+        expect(txPeerManager.penalizePeer).toHaveBeenCalledWith(txPeerId, PeerErrorSeverity.LowToleranceError);
+        expect(txPool.addPendingTxs).not.toHaveBeenCalled();
+      });
+
+      it('rejects a tx whose leanVM statement disagrees with its public inputs, and penalizes the peer', async () => {
+        const tx = await leanVmTx(VALID_PROOF);
+        // Flip a byte of the first note hash (head is 26 cells, then the note hash count, then the hash).
+        tx.leanVmProof.statement[27 * 16] ^= 1;
+
+        await txService.handleGossipedTx(tx.toBuffer(), 'test-msg-id', txPeerId);
+
+        expect(txReportSpy).toHaveBeenCalledWith('test-msg-id', MOCK_PEER_ID, TopicValidatorResult.Reject);
+        expect(txPeerManager.penalizePeer).toHaveBeenCalledWith(txPeerId, PeerErrorSeverity.LowToleranceError);
+        expect(txPool.addPendingTxs).not.toHaveBeenCalled();
+      });
+
+      // The real native verifier on the real txA proof, when LEANVM_VERIFIER_ADDON points at a build of leanVM-bake
+      // `node_verifier_napi` and LEANVM_ALLOW_ANY_PROOF=1 (the fixture proofs carry no size class). Digest-only binding:
+      // txA's values are full 256-bit BLAKE3, so they cannot match a kernel's Fr values.
+      const addon = process.env.LEANVM_VERIFIER_ADDON;
+      (addon ? describe : describe.skip)('with the native addon and the real txA proof', () => {
+        const fixtures = join(dirname(fileURLToPath(import.meta.url)), '../../../../stdlib/src/proofs/fixtures/leanvm');
+        let programId: Buffer;
+        let stmt: Buffer;
+        let zk: Buffer;
+
+        beforeEach(() => {
+          stmt = readFileSync(join(fixtures, 'txA.stmt'));
+          zk = readFileSync(join(fixtures, 'txA.zk.proof'));
+          const native = loadLeanVmNativeVerifier(addon!);
+          programId = native.loadProgram(readFileSync(join(fixtures, 'txA.py'), 'utf8'), 0, []);
+          const verifier = LeanVmVerifier.fromNative(
+            native,
+            [{ source: 'txA.py', classes: [] }],
+            fixtures,
+            'digest-only',
+          );
+          txService.secondStageValidatorsOverride = createSecondStageTxValidationsForGossipedTransactions(verifier);
+        });
+
+        async function realTx(proof: Buffer): Promise<Tx> {
+          const base = await mockTx();
+          return new Tx(
+            base.txHash,
+            base.data,
+            base.chonkProof,
+            base.contractClassLogFields,
+            base.publicFunctionCalldata,
+            new LeanVmTxProof(LEANVM_TX_PROOF_VERSION, 0, programId, stmt, proof),
+          );
+        }
+
+        it('accepts the valid proof and rejects a flipped proof byte with a peer penalty', async () => {
+          const good = await realTx(zk);
+          txPool.addPendingTxs.mockResolvedValue({ accepted: [good.getTxHash()], ignored: [], rejected: [] });
+          await txService.handleGossipedTx(good.toBuffer(), 'good-msg', txPeerId);
+          expect(txReportSpy).toHaveBeenCalledWith('good-msg', MOCK_PEER_ID, TopicValidatorResult.Accept);
+          expect(txPeerManager.penalizePeer).not.toHaveBeenCalled();
+
+          const badProof = Buffer.from(zk);
+          badProof[zk.length >> 1] ^= 0x10;
+          const bad = await realTx(badProof);
+          await txService.handleGossipedTx(bad.toBuffer(), 'bad-msg', txPeerId);
+          expect(txReportSpy).toHaveBeenCalledWith('bad-msg', MOCK_PEER_ID, TopicValidatorResult.Reject);
+          expect(txPeerManager.penalizePeer).toHaveBeenCalledWith(txPeerId, PeerErrorSeverity.LowToleranceError);
+        });
+      });
     });
 
     describe('local next-block fee policy', () => {
@@ -2504,6 +2665,9 @@ class TestLibP2PService extends LibP2PService {
   /** First-stage validators to run instead of the test flags, used to exercise real validators end to end. */
   public firstStageValidatorsOverride?: Record<string, TransactionValidator<GossipValidationFailure>>;
 
+  /** Second-stage validators to run instead of the test flags, used to exercise a real proof verifier end to end. */
+  public secondStageValidatorsOverride?: Record<string, TransactionValidator>;
+
   /** Exposed epoch cache for test configuration. */
   public testEpochCache: MockProxy<EpochCacheInterface>;
 
@@ -2601,6 +2765,9 @@ class TestLibP2PService extends LibP2PService {
 
   /** Override to use test flag for second-stage validators. Returns a failing validator when secondStageValidationPasses is false. */
   protected override createSecondStageMessageValidators(): Record<string, TransactionValidator> {
+    if (this.secondStageValidatorsOverride) {
+      return this.secondStageValidatorsOverride;
+    }
     if (this.secondStageValidationPasses) {
       return {};
     }
