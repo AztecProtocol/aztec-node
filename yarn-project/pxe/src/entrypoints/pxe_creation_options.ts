@@ -6,6 +6,7 @@ import type { AztecNodeDebug, PrivateKernelProver } from '@aztec-labs/stdlib/int
 
 import type { ExecutionHooks } from '../hooks/index.js';
 import type { PreloadedContractsProvider } from '../pxe.js';
+import type { ZkVmCreationOptions } from '../zkvm/create_zkvm_backend.js';
 
 export type PXECreationOptions = {
   loggers?: { store?: Logger; pxe?: Logger; prover?: Logger };
@@ -24,6 +25,11 @@ export type PXECreationOptions = {
    * enabled; omitted in prod-like setups.
    */
   nodeDebug?: AztecNodeDebug;
+  /**
+   * zkVM tx proving (used when `config.proverBackend` is `zkvm`). The kernel prover above is still used for
+   * kernel simulation.
+   */
+  zkvm?: ZkVmCreationOptions;
 };
 
 /** Checks if the given value implements the PrivateKernelProver interface via duck-typing. */

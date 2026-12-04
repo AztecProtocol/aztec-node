@@ -19,7 +19,25 @@ export * from '../hooks/index.js';
 export interface KernelProverConfig {
   /** Whether we are running with real proofs */
   proverEnabled?: boolean;
+  /**
+   * Which backend proves a tx in `proveTx`: `chonk` runs the private kernel loop (bb ChonkProof); `zkvm` runs one
+   * leanVM execute+prove of the tx program and attaches a LeanVmTxProof. Simulation always uses the kernel path.
+   */
+  proverBackend?: ProverBackend;
+  /** zkVM backend: the tx program (a path or URL for `loadProgram`). Required when `proverBackend` is `zkvm`. */
+  zkvmTxProgram?: string;
+  /** zkVM backend: ZK size class id the tx program was built for (leanVM-bake `zk_class::CLASSES`, 1 = c20). */
+  zkvmSizeClass?: number;
+  /** zkVM backend: log2 of the inverse FRI rate passed to prove (package default when unset). */
+  zkvmLogInvRate?: number;
+  /** zkVM backend: verify the proof locally before returning it. */
+  zkvmVerifyAfterProve?: boolean;
 }
+
+/** Tx proving backends of the PXE. */
+export const PROVER_BACKENDS = ['chonk', 'zkvm'] as const;
+/** A tx proving backend of the PXE. */
+export type ProverBackend = (typeof PROVER_BACKENDS)[number];
 
 /**
  * Configuration settings for the block synchronizer.
@@ -81,6 +99,30 @@ export const pxeConfigMappings: ConfigMappingsType<PXEConfig> = {
     env: 'PXE_PROVER_ENABLED',
     description: 'Enable real proofs',
     ...booleanConfigHelper(true),
+  },
+  proverBackend: {
+    env: 'PXE_PROVER_BACKEND',
+    description: 'Tx proving backend: chonk (private kernel loop) or zkvm (leanVM tx program, prototype)',
+    ...enumConfigHelper([...PROVER_BACKENDS], 'chonk'),
+  },
+  zkvmTxProgram: {
+    env: 'PXE_ZKVM_TX_PROGRAM',
+    description: 'zkVM backend: path or URL of the leanVM tx program',
+  },
+  zkvmSizeClass: {
+    env: 'PXE_ZKVM_SIZE_CLASS',
+    description: 'zkVM backend: ZK size class id of the tx program',
+    ...numberConfigHelper(1),
+  },
+  zkvmLogInvRate: {
+    env: 'PXE_ZKVM_LOG_INV_RATE',
+    description: 'zkVM backend: log2 inverse FRI rate (package default when unset)',
+    parseEnv: (val: string) => Number(val),
+  },
+  zkvmVerifyAfterProve: {
+    env: 'PXE_ZKVM_VERIFY_AFTER_PROVE',
+    description: 'zkVM backend: verify the proof locally before returning it',
+    ...booleanConfigHelper(false),
   },
   syncChainTip: {
     env: 'PXE_SYNC_CHAIN_TIP',

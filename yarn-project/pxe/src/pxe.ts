@@ -39,6 +39,7 @@ import type {
 } from '@aztec-labs/stdlib/kernel';
 import { computeAddressSecret } from '@aztec-labs/stdlib/keys';
 import { deriveEcdhSharedSecretPoint, protectFromForgery } from '@aztec-labs/stdlib/logs';
+import { ChonkProof } from '@aztec-labs/stdlib/proofs';
 import {
   BlockHeader,
   type ContractOverrides,
@@ -96,6 +97,7 @@ import {
 import { RecipientTaggingStore } from './storage/tagging_store/recipient_tagging_store.js';
 import { SenderTaggingStore } from './storage/tagging_store/sender_tagging_store.js';
 import { persistSenderTaggingIndexRangesForTx } from './tagging/index.js';
+import { type ZkVmBackend, proveTxWithZkVm } from './zkvm/prove_tx_zkvm.js';
 
 export type PackedPrivateEvent = InTx & {
   packedEvent: Fr[];
@@ -210,6 +212,8 @@ export type PXECreateArgs = {
   loggerOrSuffix?: string | Logger;
   /** Optional hooks to observe and influence contract execution. */
   hooks?: ExecutionHooks;
+  /** zkVM tx prover and host bridge; required when `config.proverBackend` is `zkvm`. */
+  zkvm?: ZkVmBackend;
 };
 
 /** A source from which PXE derives the messaging secrets it scans for to discover incoming private logs. */
@@ -280,6 +284,7 @@ export class PXE {
     private operationQueue: OperationQueue,
     public debug: PXEDebugUtils,
     private hooks: ExecutionHooks | undefined,
+    private zkvm: ZkVmBackend | undefined,
   ) {}
 
   /**
@@ -300,7 +305,11 @@ export class PXE {
     config,
     loggerOrSuffix,
     hooks,
+    zkvm,
   }: PXECreateArgs) {
+    if (config.proverBackend === 'zkvm' && !zkvm) {
+      throw new Error(`PXE proverBackend 'zkvm' needs a zkVM tx prover and host factory`);
+    }
     // Extract bindings from the logger, or use empty bindings if a string suffix is provided.
     const bindings: LoggerBindings | undefined =
       loggerOrSuffix && typeof loggerOrSuffix !== 'string' ? loggerOrSuffix.getBindings() : undefined;
@@ -418,6 +427,7 @@ export class PXE {
       operationQueue,
       debugUtils,
       hooks,
+      config.proverBackend === 'zkvm' ? zkvm : undefined,
     );
 
     debugUtils.setPXEHelpers(
@@ -818,6 +828,53 @@ export class PXE {
   }
 
   /**
+   * zkVM backend of `#proveTx`: one execute+prove of the tx program instead of the private kernel loop. The kernel
+   * tail public inputs are rebuilt from the proven v1a statement (S1 map) and checked against it, so `Tx.data` is what
+   * the proof binds. The Tx carries the proof as `leanVmProof`; its `chonkProof` is empty.
+   */
+  async #proveTxWithZkVm(
+    { changeSetId, syncTime, anchorBlockHeader, recording, totalMs }: SyncedOperationContext,
+    txRequest: TxExecutionRequest,
+    privateExecutionResult: PrivateExecutionResult,
+  ): Promise<TxProvingResult> {
+    const {
+      publicInputs,
+      proof,
+      stubbed,
+      cycles,
+      timings: zkvmTimings,
+    } = await proveTxWithZkVm(this.zkvm!, { txRequest, privateExecutionResult, anchorBlockHeader });
+    const totalTime = totalMs();
+    const proving = zkvmTimings.execute + zkvmTimings.prove + (zkvmTimings.verify ?? 0);
+    const timings: ProvingTimings = {
+      total: totalTime,
+      sync: syncTime,
+      proving,
+      perFunction: [],
+      unaccounted: totalTime - (syncTime + proving),
+    };
+    this.log.debug(`zkVM proving completed in ${totalTime}ms`, { timings, zkvmTimings, cycles, stubbed });
+
+    const txProvingResult = new TxProvingResult(
+      privateExecutionResult,
+      publicInputs,
+      ChonkProof.empty(),
+      { timings, nodeRPCCalls: recording.stats() },
+      proof,
+    );
+    await persistSenderTaggingIndexRangesForTx(
+      this.senderTaggingStore,
+      this.caches.siloedTags,
+      privateExecutionResult.entrypoint.taggingIndexRanges,
+      publicInputs,
+      () => txProvingResult.getTxHash(),
+      changeSetId,
+      this.log,
+    );
+    return txProvingResult;
+  }
+
+  /**
    * Proves `privateExecutionResult`, the private execution of `txRequest`, within an already-open operation, and stages
    * the sender tagging indices the tx uses.
    */
@@ -826,6 +883,13 @@ export class PXE {
     txRequest: TxExecutionRequest,
     privateExecutionResult: PrivateExecutionResult,
   ): Promise<TxProvingResult> {
+    if (this.zkvm) {
+      return this.#proveTxWithZkVm(
+        { changeSetId, syncTime, anchorBlockHeader, recording, totalMs },
+        txRequest,
+        privateExecutionResult,
+      );
+    }
     const {
       publicInputs,
       chonkProof,
