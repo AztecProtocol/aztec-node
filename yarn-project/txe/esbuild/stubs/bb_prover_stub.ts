@@ -23,3 +23,18 @@ export class SelfHealingChonkVerifier {
     throwStub('SelfHealingChonkVerifier');
   }
 }
+
+export class LeanVmVerifier {
+  static new(..._args: unknown[]): never {
+    return throwStub('LeanVmVerifier');
+  }
+
+  static fromNative(..._args: unknown[]): never {
+    return throwStub('LeanVmVerifier');
+  }
+}
+
+/** The bundled TXE never verifies leanVM proofs, so it reads as a node without leanVM configured. */
+export function leanVmVerifierConfigFromEnv(): undefined {
+  return undefined;
+}
