@@ -4,6 +4,7 @@ import { z } from 'zod';
 
 import { PrivateKernelTailCircuitPublicInputs } from '../kernel/private_kernel_tail_circuit_public_inputs.js';
 import { ChonkProof } from '../proofs/chonk_proof.js';
+import { LeanVmTxProof } from '../proofs/leanvm_tx_proof.js';
 import type { OffchainEffect } from './offchain_effect.js';
 import {
   PrivateExecutionResult,
@@ -20,6 +21,8 @@ export class TxProvingResult {
     public publicInputs: PrivateKernelTailCircuitPublicInputs,
     public chonkProof: ChonkProof,
     public stats?: ProvingStats,
+    /** leanVM client proof when the tx was proven on the zkVM backend; `chonkProof` is then empty. */
+    public leanVmProof: LeanVmTxProof = LeanVmTxProof.empty(),
   ) {}
 
   getTxHash(): Promise<TxHash> {
@@ -33,6 +36,7 @@ export class TxProvingResult {
     return await Tx.create({
       data: this.publicInputs,
       chonkProof: this.chonkProof,
+      leanVmProof: this.leanVmProof,
       contractClassLogFields: contractClassLogs,
       publicFunctionCalldata: this.privateExecutionResult.publicFunctionCalldata,
     });
@@ -48,13 +52,20 @@ export class TxProvingResult {
         privateExecutionResult: PrivateExecutionResult.schema,
         publicInputs: PrivateKernelTailCircuitPublicInputs.schema,
         chonkProof: ChonkProof.schema,
+        leanVmProof: LeanVmTxProof.schema.optional(),
         timings: optional(ProvingTimingsSchema),
       })
       .transform(TxProvingResult.from);
   }
 
-  static from(fields: FieldsOf<TxProvingResult>) {
-    return new TxProvingResult(fields.privateExecutionResult, fields.publicInputs, fields.chonkProof);
+  static from(fields: Omit<FieldsOf<TxProvingResult>, 'leanVmProof'> & { leanVmProof?: LeanVmTxProof }) {
+    return new TxProvingResult(
+      fields.privateExecutionResult,
+      fields.publicInputs,
+      fields.chonkProof,
+      undefined,
+      fields.leanVmProof,
+    );
   }
 
   static async random() {
