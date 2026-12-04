@@ -1,8 +1,18 @@
+import { getEnv } from '@aztec-labs/foundation/config/env';
 import { createLogger } from '@aztec-labs/foundation/log';
 import { Timer } from '@aztec-labs/foundation/timer';
 import type { ClientProtocolCircuitVerifier, IVCProofVerificationResult } from '@aztec-labs/stdlib/interfaces/server';
-import { parseLeanVmStatementV1a, statementMatchesKernel } from '@aztec-labs/stdlib/proofs';
+import {
+  LEANVM_KEY_PREFIX_FR1,
+  LEANVM_KEY_PREFIX_V1,
+  isLeanVmStatementV2,
+  parseLeanVmStatementV1a,
+  parseLeanVmStatementV2,
+  statementMatchesKernel,
+  statementV2MatchesKernel,
+} from '@aztec-labs/stdlib/proofs';
 import type { Tx } from '@aztec-labs/stdlib/tx';
+import { Buffer } from 'buffer';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import * as path from 'node:path';
@@ -16,6 +26,8 @@ export interface LeanVmNativeVerifier {
   loadProgram(source: string, minLog: number, classes: number[]): Buffer;
   programIds(): Buffer[];
   statementDigest(statement: Buffer): Buffer[];
+  /** Hash v2 statements with the pq1-fr keys. Absent from addons that predate statement v2. */
+  useFr1Keys?(on: boolean): void;
   verify(
     programId: Buffer,
     statement: Buffer,
@@ -46,6 +58,8 @@ export interface LeanVmVerifierConfig {
    * BLAKE3 values cannot equal a BN254 `Fr`. Never on a network: the proof then says nothing about `tx.data`.
    */
   leanVmStatementBinding?: 'strict' | 'digest-only';
+  /** Key set of v2 statements: `v1` (`aztec-pq/v1/`, default) or `fr1` (`aztec-pq/fr1/`, pq1-fr programs). */
+  leanVmKeys?: 'v1' | 'fr1';
 }
 
 export function loadLeanVmNativeVerifier(addonPath: string): LeanVmNativeVerifier {
@@ -59,8 +73,9 @@ export function loadLeanVmNativeVerifier(addonPath: string): LeanVmNativeVerifie
 /**
  * Verifies a tx's leanVM proof for the node (integration plan N2b).
  *
- * In order, a tx is refused when: it carries no leanVM proof; its statement is not a v1a encoding; the statement
- * disagrees with the tx's kernel public inputs (strict binding); the program id is not one this node loaded; or the
+ * In order, a tx is refused when: it carries no leanVM proof; its statement is not a v1a or v2 encoding; the statement
+ * disagrees with the tx's kernel public inputs (strict binding; for v2 the node rebuilds all 12 effect chains from the
+ * tx); the program id is not one this node loaded; or the
  * proof does not verify against the digest of the statement under the program's size-class policy (all in the native
  * verifier, which computes the digest itself).
  */
@@ -71,6 +86,7 @@ export class LeanVmVerifier implements ClientProtocolCircuitVerifier {
   private constructor(
     private readonly native: LeanVmNativeVerifier,
     private readonly binding: 'strict' | 'digest-only',
+    private readonly keyPrefix: string,
   ) {}
 
   /** Load the addon and the configured programs. Throws when a program fails to load or its id is unexpected. */
@@ -82,6 +98,7 @@ export class LeanVmVerifier implements ClientProtocolCircuitVerifier {
       programs,
       path.dirname(config.leanVmProgramsFile),
       config.leanVmStatementBinding,
+      config.leanVmKeys,
     );
   }
 
@@ -91,8 +108,15 @@ export class LeanVmVerifier implements ClientProtocolCircuitVerifier {
     programs: LeanVmProgramConfig[],
     baseDir = '.',
     binding: 'strict' | 'digest-only' = 'strict',
+    keys: 'v1' | 'fr1' = 'v1',
   ): LeanVmVerifier {
-    const verifier = new LeanVmVerifier(native, binding);
+    if (keys === 'fr1') {
+      if (!native.useFr1Keys) {
+        throw new Error('the leanVM addon predates statement v2 and cannot use the fr1 keys');
+      }
+      native.useFr1Keys(true);
+    }
+    const verifier = new LeanVmVerifier(native, binding, keys === 'fr1' ? LEANVM_KEY_PREFIX_FR1 : LEANVM_KEY_PREFIX_V1);
     if (programs.length === 0) {
       throw new Error('LeanVmVerifier needs at least one tx program');
     }
@@ -126,7 +150,9 @@ export class LeanVmVerifier implements ClientProtocolCircuitVerifier {
     if (this.binding === 'strict') {
       let mismatches: string[];
       try {
-        mismatches = statementMatchesKernel(parseLeanVmStatementV1a(p.statement), tx.data);
+        mismatches = isLeanVmStatementV2(p.statement)
+          ? statementV2MatchesKernel(parseLeanVmStatementV2(p.statement), tx.data, this.keyPrefix)
+          : statementMatchesKernel(parseLeanVmStatementV1a(p.statement), tx.data);
       } catch (err) {
         return refuse(`statement does not parse: ${(err as Error).message}`);
       }
@@ -153,7 +179,9 @@ export class LeanVmVerifier implements ClientProtocolCircuitVerifier {
  * proofs (`LEANVM_VERIFIER_ADDON` unset). Prototype wiring: these move into the node's config mappings once the
  * proof system is chosen by protocol version rather than by operator.
  */
-export function leanVmVerifierConfigFromEnv(env: NodeJS.ProcessEnv = process.env): LeanVmVerifierConfig | undefined {
+export function leanVmVerifierConfigFromEnv(
+  env: Record<string, string | undefined> = getEnv(),
+): LeanVmVerifierConfig | undefined {
   const addon = env.LEANVM_VERIFIER_ADDON;
   if (!addon) {
     return undefined;
@@ -166,5 +194,14 @@ export function leanVmVerifierConfigFromEnv(env: NodeJS.ProcessEnv = process.env
   if (binding !== 'strict' && binding !== 'digest-only') {
     throw new Error(`LEANVM_STATEMENT_BINDING must be strict or digest-only, got ${binding}`);
   }
-  return { leanVmVerifierAddonPath: addon, leanVmProgramsFile: programs, leanVmStatementBinding: binding };
+  const keys = env.LEANVM_KEYS ?? 'v1';
+  if (keys !== 'v1' && keys !== 'fr1') {
+    throw new Error(`LEANVM_KEYS must be v1 or fr1, got ${keys}`);
+  }
+  return {
+    leanVmVerifierAddonPath: addon,
+    leanVmProgramsFile: programs,
+    leanVmStatementBinding: binding,
+    leanVmKeys: keys,
+  };
 }
