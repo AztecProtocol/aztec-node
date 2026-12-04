@@ -1,3 +1,5 @@
+import { unique } from '@aztec-labs/foundation/collection';
+import { getEnv } from '@aztec-labs/foundation/config/env';
 import type { Logger } from '@aztec-labs/foundation/log';
 import { getVKTreeRoot } from '@aztec-labs/noir-protocol-circuits-types/vk-tree';
 import { protocolContractsHash } from '@aztec-labs/protocol-contracts';
@@ -22,7 +24,7 @@ import { AZTEC_ENR_CLIENT_VERSION_KEY, AZTEC_ENR_KEY } from './types/index.js';
  * the node accepts. So nodes on different proof systems or program sets get different gossip topics and ENR versions,
  * and never penalise each other for proofs the other side cannot check. Every program must state its `expectedId`.
  */
-export function getLeanVmProgramSetRoot(env: NodeJS.ProcessEnv = process.env): string | undefined {
+export function getLeanVmProgramSetRoot(env: Record<string, string | undefined> = getEnv()): string | undefined {
   const file = env.LEANVM_PROGRAMS_FILE;
   if (!env.LEANVM_VERIFIER_ADDON || !file) {
     return undefined;
@@ -35,7 +37,7 @@ export function getLeanVmProgramSetRoot(env: NodeJS.ProcessEnv = process.env): s
     return p.expectedId.replace(/^0x/, '').toLowerCase();
   });
   const h = createHash('sha256').update('leanvm-v1');
-  for (const id of [...new Set(ids)].sort()) {
+  for (const id of unique(ids).sort()) {
     h.update(Buffer.from(id, 'hex'));
   }
   return '0x' + h.digest('hex');
