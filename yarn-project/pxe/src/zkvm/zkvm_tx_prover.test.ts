@@ -32,10 +32,16 @@ const statement: LeanVmStatementV1a = {
 };
 
 /** A fake zkVM that accepts only the public input matching the host's statement, like the guest's final check. */
-function fakeZkVm(programId: Uint8Array): ZkVmModule {
+function fakeZkVm(
+  programId: Uint8Array,
+  calls: { load: unknown[]; prove: unknown[] } = { load: [], prove: [] },
+): ZkVmModule {
   const expected = leanVmPublicInput(leanVmStatementDigest(encodeLeanVmStatementV1a(statement)).D);
   return {
-    loadProgram: () => Promise.resolve({ programId }),
+    loadProgram: (_src, opts) => {
+      calls.load.push(opts);
+      return Promise.resolve({ programId });
+    },
     execute: (_p, publicInput, host) => {
       if (publicInput[0] !== expected[0] || publicInput[1] !== expected[1]) {
         throw new Error('public input mismatch');
@@ -43,7 +49,10 @@ function fakeZkVm(programId: Uint8Array): ZkVmModule {
       const reply = host.call('get_note', [1n], 2);
       return { tape: Uint8Array.from(reply.map(Number)), cycles: 42 };
     },
-    prove: (_p, tape) => Promise.resolve(Uint8Array.from([...tape, 0xaa])),
+    prove: (_p, tape, opts) => {
+      calls.prove.push(opts);
+      return Promise.resolve(Uint8Array.from([...tape, 0xaa]));
+    },
     verify: () => Promise.resolve(true),
   };
 }
@@ -67,5 +76,29 @@ describe('ZkVmPackageTxProver', () => {
     expect([...proof.proof]).toEqual([3, 4, 0xaa]);
     expect(parseLeanVmStatementV1a(proof.statement)).toEqual(statement);
     expect(LeanVmTxProof.fromBuffer(proof.toBuffer()).equals(proof)).toBe(true);
+  });
+
+  it('loads the size-class build and proves with zero knowledge in the class', async () => {
+    const calls = { load: [] as unknown[], prove: [] as unknown[] };
+    const host: ZkVmTxHostSession = { call: () => [3n, 4n], statement: () => statement };
+    const prover = new ZkVmPackageTxProver(fakeZkVm(new Uint8Array(32), calls), {
+      program: 'tx.py',
+      sizeClass: 1,
+      minLog: 13,
+      logInvRate: 1,
+    });
+    await prover.prove(host);
+    expect(calls.load).toEqual([{ minLog: 13, classed: true }]);
+    expect(calls.prove).toEqual([{ logInvRate: 1, zk: true, sizeClass: 1 }]);
+  });
+
+  it('size class 0 is an unclassed plain proof of the plain build', async () => {
+    const calls = { load: [] as unknown[], prove: [] as unknown[] };
+    const host: ZkVmTxHostSession = { call: () => [3n, 4n], statement: () => statement };
+    const prover = new ZkVmPackageTxProver(fakeZkVm(new Uint8Array(32), calls), { program: 'tx.py', sizeClass: 0 });
+    const { proof } = await prover.prove(host);
+    expect(calls.load).toEqual([{ minLog: 0, classed: false }]);
+    expect(calls.prove).toEqual([{ logInvRate: undefined }]);
+    expect(proof.sizeClass).toBe(0);
   });
 });

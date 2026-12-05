@@ -57,8 +57,12 @@ export interface ZkVmProgramHandle {
  * native build and the browser entrypoints the wasm build.
  */
 export interface ZkVmModule {
-  /** Loads (compiles, caches by program id) a program. */
-  loadProgram(source: string | Uint8Array): Promise<ZkVmProgramHandle>;
+  /**
+   * Loads (compiles, caches by program id) a program. `minLog` pads the bytecode to at least 2^minLog instructions;
+   * `classed` is the size-class build (the class filler gadget in the padding), the program a size-class proof runs
+   * and the one a node loads for a program with size classes.
+   */
+  loadProgram(source: string | Uint8Array, opts?: { minLog?: number; classed?: boolean }): Promise<ZkVmProgramHandle>;
   /** Runs the program, answering host calls from `host`; returns the replay tape. */
   execute(
     p: ZkVmProgramHandle,
@@ -66,8 +70,15 @@ export interface ZkVmModule {
     host: ZkVmHostCallbacks,
     side?: Record<string, ZkVmCell[]>,
   ): { tape: Uint8Array; cycles: number };
-  /** Proves the program from a tape recorded by `execute`. */
-  prove(p: ZkVmProgramHandle, tape: Uint8Array, opts?: { logInvRate?: number }): Promise<Uint8Array>;
+  /**
+   * Proves the program from a tape recorded by `execute`. `zk`: a zero-knowledge proof; `sizeClass`: in that size
+   * class (an id or a name; needs `zk` and a program loaded `classed`).
+   */
+  prove(
+    p: ZkVmProgramHandle,
+    tape: Uint8Array,
+    opts?: { logInvRate?: number; zk?: boolean; sizeClass?: number | string },
+  ): Promise<Uint8Array>;
   /** Verifies a proof against a program id and a serialized statement. */
   verify(programId: Uint8Array, statement: Uint8Array, proof: Uint8Array): Promise<boolean>;
 }
@@ -99,8 +110,14 @@ export interface ZkVmTxHostFactory {
 export type ZkVmTxProverConfig = {
   /** The tx program for `loadProgram`. */
   program: string | Uint8Array;
-  /** ZK size class id the program was built for (1 = c20, 2 = c21: the node's default policy). */
+  /**
+   * ZK size class the tx is proved in (1 = c20, 2 = c21: the node's default policy): the program is loaded as the
+   * size-class build and proved with zero knowledge in that class. 0: an unclassed plain proof, which only nodes
+   * with `LEANVM_ALLOW_ANY_PROOF=1` (devnets, tests) accept.
+   */
   sizeClass: number;
+  /** Bytecode padding (log2 of the least instruction count) the node's programs file gives this program. */
+  minLog?: number;
   logInvRate?: number;
   /** Verify the proof locally before returning it. */
   verifyAfterProve?: boolean;
@@ -134,7 +151,8 @@ export class ZkVmPackageTxProver implements ZkVmTxProver {
   }
 
   public async prove(host: ZkVmTxHostSession): Promise<ZkVmTxProofOutput> {
-    this.program ??= this.zkvm.loadProgram(this.config.program);
+    const classed = this.config.sizeClass > 0;
+    this.program ??= this.zkvm.loadProgram(this.config.program, { minLog: this.config.minLog ?? 0, classed });
     const program = await this.program;
 
     const statement = host.statement();
@@ -146,7 +164,13 @@ export class ZkVmPackageTxProver implements ZkVmTxProver {
     const execute = executeTimer.ms();
 
     const proveTimer = new Timer();
-    const proofBytes = await this.zkvm.prove(program, tape, { logInvRate: this.config.logInvRate });
+    const proofBytes = await this.zkvm.prove(
+      program,
+      tape,
+      classed
+        ? { logInvRate: this.config.logInvRate, zk: true, sizeClass: this.config.sizeClass }
+        : { logInvRate: this.config.logInvRate },
+    );
     const prove = proveTimer.ms();
 
     let verify: number | undefined;

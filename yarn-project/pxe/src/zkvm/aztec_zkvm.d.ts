@@ -21,13 +21,20 @@ declare module '@aztec/zkvm' {
     readonly programId: Uint8Array;
   }
 
-  export function loadProgram(source: string | Uint8Array): Promise<ProgramHandle>;
+  export function loadProgram(
+    source: string | Uint8Array,
+    opts?: { minLog?: number; classed?: boolean },
+  ): Promise<ProgramHandle>;
   export function execute(
     p: ProgramHandle,
     publicInput: [Cell, Cell],
     host: HostCallbacks,
     side?: Streams,
   ): { tape: Uint8Array; cycles: number };
-  export function prove(p: ProgramHandle, tape: Uint8Array, opts?: { logInvRate?: number }): Promise<Uint8Array>;
+  export function prove(
+    p: ProgramHandle,
+    tape: Uint8Array,
+    opts?: { logInvRate?: number; zk?: boolean; sizeClass?: number | string },
+  ): Promise<Uint8Array>;
   export function verify(programId: Uint8Array, statement: Uint8Array, proof: Uint8Array): Promise<boolean>;
 }

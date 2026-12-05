@@ -29,8 +29,13 @@ export interface KernelProverConfig {
    * passed to `loadProgram` as text. Required when `proverBackend` is `zkvm` unless the entrypoint is given the source.
    */
   zkvmTxProgram?: string;
-  /** zkVM backend: ZK size class id the tx program was built for (leanVM-bake `zk_class::CLASSES`, 1 = c20). */
+  /**
+   * zkVM backend: the ZK size class the tx is proved in (leanVM-bake `zk_class::CLASSES`, 1 = c20, 2 = c21; the node's
+   * default policy admits these). 0: an unclassed plain proof, for nodes with `LEANVM_ALLOW_ANY_PROOF=1` only.
+   */
   zkvmSizeClass?: number;
+  /** zkVM backend: the tx program's bytecode padding, log2 (the node's programs file `minLog` for it). */
+  zkvmMinLog?: number;
   /** zkVM backend: log2 of the inverse FRI rate passed to prove (package default when unset). */
   zkvmLogInvRate?: number;
   /** zkVM backend: verify the proof locally before returning it. */
@@ -125,8 +130,13 @@ export const pxeConfigMappings: ConfigMappingsType<PXEConfig> = {
   },
   zkvmSizeClass: {
     env: 'PXE_ZKVM_SIZE_CLASS',
-    description: 'zkVM backend: ZK size class id of the tx program',
+    description: 'zkVM backend: ZK size class id the tx is proved in (1 = c20, 2 = c21; 0 = unclassed plain proof)',
     ...numberConfigHelper(1),
+  },
+  zkvmMinLog: {
+    env: 'PXE_ZKVM_MIN_LOG',
+    description: "zkVM backend: the tx program's bytecode padding, log2 (the node programs file's minLog)",
+    ...numberConfigHelper(0),
   },
   zkvmLogInvRate: {
     env: 'PXE_ZKVM_LOG_INV_RATE',
