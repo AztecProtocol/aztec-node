@@ -285,8 +285,6 @@ async function selectorTable(artifact: ContractArtifact) {
       PxeHostHandler: new (services: unknown) => ZkVmHostCallbacks & { calls: [string, number][] };
       fixtureServices: (f: unknown) => unknown;
       loadFixture: (src: string) => unknown;
-      genpyWorld?: (f: unknown) => { txRequestCapsule: Fr[] };
-      genpyChain?: (f: unknown) => { chainId: Fr; version: Fr };
     };
     const statementBytes = readFileSync(`${TX}.stmt`);
     const statement = parseLeanVmStatementV1a(statementBytes);
@@ -570,12 +568,14 @@ async function selectorTable(artifact: ContractArtifact) {
     // nullifier; the nonces NOTE_HASH_NONCE(NULL_NR[0], k) are written for run.sh to check against pq1fr.py. The PXE's
     // own simulated tx (per.firstNullifier) has another origin and salt (the accounts and the request are the
     // wallet's), so it is recorded, not compared. ZKVM_PQ1_NULL0=strict asserts the agreement.
-    if (p2.genpyWorld && p2.genpyChain) {
-      const fx = p2.loadFixture(fixture);
-      const req = p2.genpyWorld(fx).txRequestCapsule;
-      const chain = p2.genpyChain(fx);
+    {
+      // gen.py's tx request as the fixture host serves it (zkvm_input)
+      const services = p2.fixtureServices(p2.loadFixture(fixture)) as {
+        txRequest: { getTxRequest(): { origin: bigint; chainId: bigint; version: bigint; salt: bigint } };
+      };
+      const req = services.txRequest.getTxRequest();
       const tsNull0 = await computeProtocolNullifier(
-        await pq1frHashAsync('PROTOCOL_NULLIFIER', [req[0], chain.chainId, chain.version, req[4]]),
+        await pq1frHashAsync('PROTOCOL_NULLIFIER', [req.origin, req.chainId, req.version, req.salt]),
       );
       const provedNull0 = new Fr(statement.nullifiers[0]);
       const nonces = await Promise.all(statement.noteHashes.map((_, k) => computeNoteHashNonce(tsNull0, k)));
