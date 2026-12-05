@@ -1,5 +1,4 @@
 use crate::messages::delivery::{OnchainDeliveryMode, ResolvedMessagingSecretStrategy};
-use crate::oracle::random::random;
 use crate::protocol::address::AztecAddress;
 
 /// Resolves the messaging secret strategy for a message to `recipient`.
@@ -8,25 +7,14 @@ use crate::protocol::address::AztecAddress;
 /// from a registered handshake is reused without asking the wallet. PXE applies the wallet's messaging secret
 /// strategy (performing app-siloing as needed) and returns the ready-to-use [`ResolvedMessagingSecretStrategy`].
 ///
-/// An invalid recipient has no shared secret to derive. Unconstrained delivery returns a random secret (an
-/// undiscoverable tag) rather than letting a malformed recipient abort the send; constrained delivery instead fails,
-/// since it cannot be served and must not silently emit an undiscoverable tag.
+/// Under pq1-fr every address is a valid recipient: an address is a hash, not the x-coordinate of an address point,
+/// and messaging secrets come from ML-KEM handshakes and tagging keys rather than from the address.
 pub(crate) unconstrained fn resolve_messaging_secret_strategy(
     sender: AztecAddress,
     recipient: AztecAddress,
     mode: OnchainDeliveryMode,
 ) -> ResolvedMessagingSecretStrategy {
-    if recipient.is_valid() {
-        resolve_messaging_secret_strategy_oracle(sender, recipient, mode)
-    } else if mode == OnchainDeliveryMode::onchain_constrained() {
-        // Constrained delivery to an invalid recipient cannot be served, so fail.
-        panic(
-            "Cannot resolve a constrained messaging secret for an invalid recipient",
-        )
-    } else {
-        // Unconstrained is best-effort: a random secret yields an undiscoverable tag instead of failing the send.
-        ResolvedMessagingSecretStrategy::unconstrained_secret(random())
-    }
+    resolve_messaging_secret_strategy_oracle(sender, recipient, mode)
 }
 
 #[oracle(aztec_prv_resolveMessagingSecretStrategy)]
@@ -43,7 +31,7 @@ mod test {
     use std::test::OracleMock;
 
     global VALID_RECIPIENT: AztecAddress = AztecAddress::from_field(8);
-    global INVALID_RECIPIENT: AztecAddress = AztecAddress::from_field(3);
+    global NOT_A_CURVE_X: AztecAddress = AztecAddress::from_field(3);
 
     #[test]
     unconstrained fn asks_the_wallet_for_a_valid_recipient() {
@@ -59,30 +47,16 @@ mod test {
     }
 
     #[test]
-    unconstrained fn uses_a_random_secret_for_an_invalid_recipient_when_unconstrained() {
-        let random_secret = 999;
-        let _ = OracleMock::mock("aztec_misc_getRandomField").returns(random_secret);
-        let resolve_oracle = OracleMock::mock("aztec_prv_resolveMessagingSecretStrategy").returns(
-            ResolvedMessagingSecretStrategy::non_interactive_handshake(),
-        );
+    unconstrained fn asks_the_wallet_for_a_recipient_that_is_not_a_curve_x() {
+        let resolved_secret = ResolvedMessagingSecretStrategy::recipient_tsk(456);
+        let resolve_oracle = OracleMock::mock("aztec_prv_resolveMessagingSecretStrategy").returns(resolved_secret);
 
         let resolved = resolve_messaging_secret_strategy(
             AztecAddress::from_field(1),
-            INVALID_RECIPIENT,
-            OnchainDeliveryMode::onchain_unconstrained(),
-        );
-        assert_eq(resolved, ResolvedMessagingSecretStrategy::unconstrained_secret(random_secret));
-
-        // An invalid recipient must short-circuit to the random secret without consulting the wallet.
-        assert_eq(resolve_oracle.times_called(), 0);
-    }
-
-    #[test(should_fail_with = "Cannot resolve a constrained messaging secret for an invalid recipient")]
-    unconstrained fn fails_for_an_invalid_recipient_when_constrained() {
-        let _ = resolve_messaging_secret_strategy(
-            AztecAddress::from_field(1),
-            INVALID_RECIPIENT,
+            NOT_A_CURVE_X,
             OnchainDeliveryMode::onchain_constrained(),
         );
+        assert_eq(resolved, resolved_secret);
+        assert_eq(resolve_oracle.times_called(), 1);
     }
 }

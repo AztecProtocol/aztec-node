@@ -4,11 +4,11 @@ use crate::sync::discovered_handshakes::origin_block_numbers;
 
 use aztec::{
     messages::delivery::handshake::{
-        AppSiloedHandshakeSecrets, forgery_protected_eph_pk, GET_APP_SILOED_SECRETS_SELECTOR,
+        AppSiloedHandshakeSecrets, GET_APP_SILOED_SECRETS_SELECTOR,
         GET_NON_INTERACTIVE_HANDSHAKES_SELECTOR, INTERACTIVE_HANDSHAKE_SELECTOR, MAX_HANDSHAKES_PER_PAGE,
         NON_INTERACTIVE_HANDSHAKE_SELECTOR, VALIDATE_HANDSHAKE_SELECTOR,
     },
-    oracle::shared_secret::get_shared_secret,
+    messages::encryption::pq1_notes::pq1_handshake_app_secret,
     protocol::{
         address::AztecAddress,
         constants::{DOM_SEP__NON_INTERACTIVE_HANDSHAKE_LOG_TAG, PRIVATE_LOG_SIZE_IN_FIELDS},
@@ -473,17 +473,11 @@ unconstrained fn non_interactive_handshake_is_discovered_by_recipient() {
     assert_eq(discovered.items.len(), 1);
     assert_eq(discovered.total_count, 1);
 
-    // The recipient derives the same app-siloed secret from the discovered eph_pk via ECDH, applying the forgery
-    // protection to the ephemeral key before the shared-secret oracle the same way the discovery path does.
+    // The recipient derives the same app-siloed secret by decapsulating the discovered ML-KEM ciphertext, the same
+    // way the discovery path does.
     let handshake = discovered.items.get(0);
-    let recipient_point = recipient.to_address_point().unwrap().inner;
-    let recipient_secret = env.utility_context_at(sender, |_| {
-        get_shared_secret(
-            recipient,
-            forgery_protected_eph_pk(handshake.eph_pk, recipient_point),
-            sender,
-        )
-    });
+    let recipient_secret =
+        env.utility_context_at(sender, |_| pq1_handshake_app_secret(recipient, handshake.h_ct, handshake.ct, sender));
     assert_eq(recipient_secret.unwrap(), returned_secrets.shared);
 
     // The custom sync hook falls through to `do_sync_state_without_handshake_discovery`, so default note discovery
@@ -558,8 +552,8 @@ unconstrained fn multiple_senders_discovered_for_same_recipient() {
 
     assert_eq(discovered.items.len(), 2);
     assert(
-        discovered.items.get(0).eph_pk.x != discovered.items.get(1).eph_pk.x,
-        "distinct senders should produce distinct ephemeral public keys",
+        discovered.items.get(0).h_ct != discovered.items.get(1).h_ct,
+        "distinct senders should produce distinct ciphertexts",
     );
 }
 
@@ -614,7 +608,7 @@ unconstrained fn rescan_after_cursor_retraction_does_not_duplicate_handshakes() 
     // With no cursor the rescan covers the full range again; re-recording the surviving handshake is a no-op.
     let after_rescan = env.execute_utility([recipient], registry.get_non_interactive_handshakes(recipient, 0));
     assert_eq(after_rescan.items.len(), 1);
-    assert_eq(after_rescan.items.get(0).eph_pk.x, after_first.items.get(0).eph_pk.x);
+    assert_eq(after_rescan.items.get(0).h_ct, after_first.items.get(0).h_ct);
 }
 
 #[test]

@@ -28,8 +28,9 @@
 //! [`compute_handshake_sequence_nullifier`]), and the messaging secret itself for a recipient-tsk sequence (see
 //! [`compute_recipient_tsk_sequence_nullifier`]).
 //!
-//! The handshake registry also keeps a recipient from forging a second handshake with the same messaging secret (see
-//! [`protect_from_forgery`](crate::messages::delivery::handshake::protect_from_forgery)).
+//! The handshake registry also keeps a recipient from forging a second handshake with the same messaging secret: the
+//! pq1-fr pair secret binds the ML-KEM ciphertext hash (see
+//! [`pq1_pair_secret`](crate::messages::encryption::pq1_notes::pq1_pair_secret)).
 
 use crate::context::PrivateContext;
 use crate::keys::getters::get_public_keys;

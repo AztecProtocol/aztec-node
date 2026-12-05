@@ -34,7 +34,7 @@ pub struct RecipientSignature {
 }
 
 impl RecipientSignature {
-    /// Verifies that `recipient` authorized a handshake using ephemeral key `eph_pk.x` on this chain.
+    /// Verifies that `recipient` authorized a handshake with ciphertext hash `h_ct` on this chain.
     ///
     /// # Panics
     /// If the returned public keys do not derive `recipient`'s address, `mspk_x` is not on the curve, the signing
@@ -47,7 +47,7 @@ impl RecipientSignature {
         chain_id: Field,
         version: Field,
         registry: AztecAddress,
-        eph_pk_x: Field,
+        h_ct: Field,
     ) {
         // Bind the returned keys to the recipient's address.
         assert_eq(
@@ -66,10 +66,10 @@ impl RecipientSignature {
         );
 
         // At this point `mspk` is proven to be the recipient's message-signing key, so a valid signature over the
-        // recomputed message can only come from the recipient. The message commits to the ephemeral key and chain
+        // recomputed message can only come from the recipient. The message commits to the ciphertext hash and chain
         // context, never to the sender, so the recipient authorizes without learning who initiated it.
         let message = poseidon2_hash_with_separator(
-            [chain_id, version, registry.to_field(), eph_pk_x],
+            [chain_id, version, registry.to_field(), h_ct],
             DOM_SEP__INTERACTIVE_HANDSHAKE_SIGNATURE,
         );
         assert(schnorr::verify_signature(mspk, self.signature, message), "invalid recipient handshake signature");

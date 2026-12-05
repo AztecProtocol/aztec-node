@@ -11,7 +11,10 @@ use aztec::{
         discovery::{
             ComputeNoteHash, ComputeNoteNullifier, CustomMessageHandler, do_sync_state_without_handshake_discovery,
         },
-        encryption::aes128,
+        encryption::pq1_notes::{
+            MLKEM768_CIPHERTEXT_SIZE_IN_FIELDS, PQ1_HANDSHAKE_LOG_DATA, PQ1_HANDSHAKE_LOG_LEN, PQ1_HANDSHAKE_LOGS,
+            PQ1_KEY_PQ_CT,
+        },
         processing::{
             log_retrieval_request::{LogRetrievalRequest, LogSource},
             log_retrieval_response::LogRetrievalResponse,
@@ -22,10 +25,9 @@ use aztec::{
     protocol::{
         address::AztecAddress,
         constants::DOM_SEP__NON_INTERACTIVE_HANDSHAKE_LOG_TAG,
-        hash::{compute_log_tag, sha256_to_field},
+        hash::{compute_log_tag, pq1::pq1_fr_hash_len, sha256_to_field},
         traits::ToField,
     },
-    utils::point::point_from_x_coord_and_sign,
 };
 
 /// Ephemeral-array slot used by [`get_handshake_logs_in_range`] to batch a single log-retrieval request to the oracle.
@@ -64,20 +66,43 @@ pub(crate) unconstrained fn handshake_registry_sync(
         let logs = get_handshake_logs_in_range(contract_address, tag, from_block, Option::some(next_block));
 
         // Record all valid handshakes
-        logs.for_each(|_i, log| {
-            let ciphertext = aztec::utils::array::subbvec(log.log_payload, 0);
-
-            let _ = aes128::decrypt_with_ecdh_secret(ciphertext, scope, contract_address)
-                .and_then(|pt| {
-                    point_from_x_coord_and_sign(pt.get(0), true).map(|pk| DiscoveredHandshake { eph_pk: pk })
-                })
-                .map(|h| record_discovered_handshake(
-                    contract_address,
-                    scope,
-                    h,
-                    BlockReference { block_number: log.block_number, block_hash: log.block_hash },
-                ));
-        });
+        // pq1-fr: a handshake is PQ1_HANDSHAKE_LOGS logs `[j, H_ct, ct chunk j]` (one tx, so one scan). Reassemble each
+        // H_ct group, keep it only if H_PQ_CT(ct) == H_ct, and record it once.
+        let n = logs.len();
+        for a in 0..n {
+            let first = logs.get(a);
+            if is_handshake_log(first) & (first.log_payload.get(0) == 0) {
+                let h_ct = first.log_payload.get(1);
+                let mut ct = [0; MLKEM768_CIPHERTEXT_SIZE_IN_FIELDS];
+                let mut found: u32 = 0;
+                for b in 0..n {
+                    let part = logs.get(b);
+                    if is_handshake_log(part) & (part.log_payload.get(1) == h_ct) & (part.tx_hash == first.tx_hash) {
+                        let j = part.log_payload.get(0);
+                        if j.lt(PQ1_HANDSHAKE_LOGS as Field) {
+                            let j = j as u32;
+                            found |= 1 << j;
+                            for i in 0..PQ1_HANDSHAKE_LOG_DATA {
+                                let k = PQ1_HANDSHAKE_LOG_DATA * j + i;
+                                if k < MLKEM768_CIPHERTEXT_SIZE_IN_FIELDS {
+                                    ct[k] = part.log_payload.get(2 + i);
+                                }
+                            }
+                        }
+                    }
+                }
+                let complete = found == (1 << PQ1_HANDSHAKE_LOGS) - 1;
+                let hash = pq1_fr_hash_len(PQ1_KEY_PQ_CT[0], PQ1_KEY_PQ_CT[1], ct, MLKEM768_CIPHERTEXT_SIZE_IN_FIELDS);
+                if complete & (hash == h_ct) {
+                    record_discovered_handshake(
+                        contract_address,
+                        scope,
+                        DiscoveredHandshake { h_ct, ct },
+                        BlockReference { block_number: first.block_number, block_hash: first.block_hash },
+                    );
+                }
+            }
+        }
 
         cursor.advance(anchor_block_header);
     }
@@ -96,6 +121,10 @@ pub(crate) unconstrained fn handshake_registry_sync(
 ///
 /// Thin wrapper around [`message_processing::get_logs_by_tag`] that batches a single request and unwraps the single
 /// matching response array.
+unconstrained fn is_handshake_log(log: LogRetrievalResponse) -> bool {
+    log.log_payload.len() == PQ1_HANDSHAKE_LOG_LEN
+}
+
 unconstrained fn get_handshake_logs_in_range(
     contract_address: AztecAddress,
     tag: Field,
