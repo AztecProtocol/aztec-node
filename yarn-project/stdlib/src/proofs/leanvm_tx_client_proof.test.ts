@@ -1,3 +1,4 @@
+import { Buffer } from 'buffer';
 import { Buffer32 } from '@aztec-labs/foundation/buffer';
 
 import { LeanVmClientProof, LeanVmTxStatement } from './leanvm_merge_job.js';
@@ -58,6 +59,22 @@ describe('leanVM client proofs from the node transaction', () => {
     expect(() =>
       leanVmClientProofFromTx({ leanVmProof: { ...tx.leanVmProof, programId: Buffer.alloc(32, 7) } }, library),
     ).toThrow(/not in the aggregate's library/);
+  });
+
+  it('builds a library from key indexes, which may skip other roles, and refuses repeats', () => {
+    const a = Buffer.alloc(32, 1);
+    const b = Buffer.alloc(32, 2);
+    const lib = LeanVmProgramLibrary.fromIndexed([
+      { index: 0, id: a },
+      { index: 3, id: b },
+    ]);
+    expect(lib.indexOf(b)).toBe(3);
+    expect(lib.indexOf(Buffer.alloc(32, 9))).toBeUndefined();
+    expect(lib.equals(LeanVmProgramLibrary.fromHexList(`${a.toString('hex')}`))).toBe(false);
+    expect(LeanVmProgramLibrary.fromIndexed([{ index: 0, id: a }]).equals(LeanVmProgramLibrary.fromHexList(a.toString('hex')))).toBe(true);
+    expect(() => LeanVmProgramLibrary.fromIndexed([{ index: 0, id: a }, { index: 1, id: a }])).toThrow('repeats');
+    expect(() => LeanVmProgramLibrary.fromIndexed([{ index: 0, id: a }, { index: 0, id: b }])).toThrow('repeats');
+    expect(() => LeanVmProgramLibrary.fromIndexed([{ index: 255, id: a }])).toThrow('0 to 254');
   });
 
   it('keeps the stub field without a library', () => {

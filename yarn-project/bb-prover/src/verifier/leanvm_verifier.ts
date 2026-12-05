@@ -27,6 +27,11 @@ import * as path from 'node:path';
  */
 export interface LeanVmNativeVerifier {
   loadProgram(source: string, minLog: number, classes: number[]): Buffer;
+  /**
+   * Admit the aggregator library's client programs (a `BAKE_LIB` manifest), as the aggregator compiles them; returns
+   * each one's key index, name and id. Absent from addons that predate it.
+   */
+  loadLibrary?(manifest: string, classes: number[]): { index: number; name: string; id: Buffer }[];
   programIds(): Buffer[];
   statementDigest(statement: Buffer): Buffer[];
   /** Hash v2 statements with the pq1-fr keys. Absent from addons that predate statement v2. */
@@ -38,10 +43,15 @@ export interface LeanVmNativeVerifier {
   ): Promise<{ ok: boolean; digest?: Buffer; error?: string; durationMs: number }>;
 }
 
-/** One tx program a node accepts proofs of. */
+/**
+ * One tx program a node accepts proofs of, by its zkDSL `source`, or the client programs of the aggregator's library by
+ * its manifest (`library`): those are the programs whose proofs a prover node can merge.
+ */
 export interface LeanVmProgramConfig {
   /** Path to the program's zkDSL source (absolute, or relative to the programs file). */
-  source: string;
+  source?: string;
+  /** Path to the aggregator library's manifest (absolute, or relative to the programs file); instead of `source`. */
+  library?: string;
   /** Bytecode padding its size class needs (0 for none). */
   minLog?: number;
   /** Allowed size-class ids (1 = c20, 2 = c21). Empty admits any proof and needs LEANVM_ALLOW_ANY_PROOF=1. */
@@ -127,6 +137,20 @@ export class LeanVmVerifier implements ClientProtocolCircuitVerifier {
       throw new Error('LeanVmVerifier needs at least one tx program');
     }
     for (const p of programs) {
+      if (p.library !== undefined) {
+        if (!native.loadLibrary) {
+          throw new Error('the leanVM addon predates library programs');
+        }
+        for (const e of native.loadLibrary(path.resolve(baseDir, p.library), p.classes)) {
+          const id = e.id.toString('hex');
+          verifier.classesById.set(id, p.classes);
+          verifier.logger.info(`Accepting leanVM library program ${id}`, { name: e.name, index: e.index });
+        }
+        continue;
+      }
+      if (p.source === undefined) {
+        throw new Error('a leanVM program needs a source or a library');
+      }
       const source = readFileSync(path.resolve(baseDir, p.source), 'utf8');
       const id = native.loadProgram(source, p.minLog ?? 0, p.classes).toString('hex');
       if (p.expectedId && p.expectedId.replace(/^0x/, '').toLowerCase() !== id) {

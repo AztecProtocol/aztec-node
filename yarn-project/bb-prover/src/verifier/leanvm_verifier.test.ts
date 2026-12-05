@@ -178,6 +178,31 @@ describe('LeanVmVerifier (mock native verifier)', () => {
     expect(calls).toHaveLength(0);
   });
 
+  it("admits the aggregator library's client programs from a library entry", async () => {
+    const { native } = mockNative(true);
+    const libId = Buffer.alloc(32, 9);
+    const withLibrary: LeanVmNativeVerifier = {
+      ...native,
+      loadLibrary: () => [{ index: 3, name: 'client', id: libId }],
+    };
+    const v = LeanVmVerifier.fromNative(withLibrary, [{ library: 'lib/manifest', classes: [] }], programsFile());
+    const ok = txWithStatement();
+    const lp = ok.leanVmProof;
+    const libTx = new Tx(
+      ok.txHash,
+      ok.data,
+      ok.chonkProof,
+      ok.contractClassLogFields,
+      ok.publicFunctionCalldata,
+      new LeanVmTxProof(lp.version, 0, libId, lp.statement, lp.proof),
+    );
+    expect((await v.verifyProof(libTx)).valid).toBe(true);
+    expect((await v.verifyProof(ok)).valid).toBe(false);
+    expect(() => LeanVmVerifier.fromNative(native, [{ library: 'lib/manifest', classes: [] }], programsFile())).toThrow(
+      'predates library programs',
+    );
+  });
+
   it('refuses a tx with no leanVM proof or an unparseable statement', async () => {
     const { native } = mockNative(true);
     const v = LeanVmVerifier.fromNative(native, [{ source: 'p.py', classes: [1] }], programsFile());

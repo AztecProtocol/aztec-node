@@ -1,3 +1,4 @@
+import { Buffer } from 'buffer';
 import { Buffer32 } from '@aztec-labs/foundation/buffer';
 
 import { LeanVmClientProof, LeanVmTxStatement, getLeanVmClientProof } from './leanvm_merge_job.js';
@@ -49,6 +50,38 @@ export class LeanVmProgramLibrary {
       .filter(s => s.length > 0)
       .map(s => Buffer.from(s, 'hex'));
     return new LeanVmProgramLibrary(ids);
+  }
+
+  /**
+   * The library from each client program's key index and id, as the leanVM addon's `loadLibrary` reads the aggregator's
+   * manifest: indexes need not be dense (the key's library may hold programs of other roles).
+   */
+  static fromIndexed(entries: readonly { index: number; id: Buffer }[]): LeanVmProgramLibrary {
+    if (entries.length === 0) {
+      throw new Error('A leanVM program library holds 1 to 255 programs, got 0');
+    }
+    const lib = new LeanVmProgramLibrary([entries[0].id]);
+    lib.index.clear();
+    for (const { index, id } of entries) {
+      if (!Number.isInteger(index) || index < 0 || index > 254) {
+        throw new Error(`A leanVM library index is 0 to 254, got ${index}`);
+      }
+      if (id.length !== 32) {
+        throw new Error(`A leanVM program id is 32 bytes, got ${id.length}`);
+      }
+      if (lib.index.has(id.toString('hex')) || [...lib.index.values()].includes(index)) {
+        throw new Error(`A leanVM program library repeats program ${id.toString('hex')} or index ${index}`);
+      }
+      lib.index.set(id.toString('hex'), index);
+    }
+    return lib;
+  }
+
+  /** Whether both libraries give every program the same index. */
+  equals(other: LeanVmProgramLibrary): boolean {
+    return (
+      this.index.size === other.index.size && [...this.index].every(([id, i]) => other.index.get(id) === i)
+    );
   }
 
   /** The library index of `programId`, if it is one of the library's. */

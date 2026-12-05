@@ -65,6 +65,8 @@ export type SpecificProverNodeConfig = {
   proverNodeLeanVmAggInputBuilderBin?: string;
   proverNodeLeanVmTxProof?: boolean;
   proverNodeLeanVmProgramIds?: string;
+  /** The aggregator library's manifest; the program ids and key indexes are derived from it. */
+  proverNodeLeanVmLibraryManifest?: string;
   proverNodeLeanVmAggKeyDir?: string;
   proverNodeLeanVmVkTreeRoot?: string;
 };
@@ -182,6 +184,14 @@ export const specificProverNodeConfigMappings: ConfigMappingsType<SpecificProver
     description:
       "The leanVM client program ids (32-byte hex, comma-separated) in the aggregate key's library order. Required " +
       'with PROVER_NODE_LEANVM_TX_PROOF.',
+    defaultValue: undefined,
+  },
+  proverNodeLeanVmLibraryManifest: {
+    env: 'PROVER_NODE_LEANVM_LIBRARY_MANIFEST',
+    description:
+      "The aggregator library's manifest (the aggregation key's BAKE_LIB), from which the client program ids and their " +
+      'key indexes are derived with the leanVM addon (LEANVM_VERIFIER_ADDON). Replaces PROVER_NODE_LEANVM_PROGRAM_IDS; ' +
+      'with both set they must agree.',
     defaultValue: undefined,
   },
   proverNodeLeanVmAggKeyDir: {

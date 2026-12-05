@@ -44,6 +44,12 @@ New, default 0 (off). When set, the pool evicts its lowest-priority pending txs 
 
 **Migration:** none.
 
+### `PROVER_NODE_LEANVM_LIBRARY_MANIFEST` and `library` programs: one program list for nodes and the aggregator
+
+`PROVER_NODE_LEANVM_LIBRARY_MANIFEST` names the aggregator library's manifest (the aggregation key's `BAKE_LIB`). The prover node derives each client program's id and key index from it with the leanVM addon (`LEANVM_VERIFIER_ADDON`), as the aggregator compiles them, instead of a typed `PROVER_NODE_LEANVM_PROGRAM_IDS`; with both set they must agree. A `LEANVM_PROGRAMS_FILE` entry may likewise be `{ "library": "<manifest>", "classes": [] }`, so a node admits proofs of exactly the programs the prover node can merge. Library proofs carry no size class yet, so such an entry needs `LEANVM_ALLOW_ANY_PROOF=1` (devnets and tests).
+
+**Migration**: none; off by default.
+
 ### `PROVER_NODE_LEANVM_AGGREGATE` and `LEANVM_AGGREGATOR_BIN_PATH`: the prover node merges leanVM client proofs
 
 With `PROVER_NODE_EPOCH_PROOF=zkvm` and `PROVER_NODE_LEANVM_AGGREGATE=1`, the prover node merges each epoch's leanVM client proofs into one aggregate as its checkpoints arrive: every merge is a `LEANVM_MERGE` job at the broker, which prover agents run with the leanVM aggregator (`LEANVM_AGGREGATOR_BIN_PATH`, `LEANVM_AGGREGATOR_LIB`, `LEANVM_AGGREGATOR_THREADS`; each agent keeps one aggregator process). The epoch's input is then written by `PROVER_NODE_LEANVM_AGG_INPUT_BUILDER_BIN`. An agent without the aggregator configured fails `LEANVM_MERGE` jobs without retrying them.

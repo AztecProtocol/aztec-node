@@ -6,6 +6,7 @@ import { makeL1HttpTransport } from '@aztec-labs/ethereum/client';
 import { RollupContract } from '@aztec-labs/ethereum/contracts';
 import { L1TxUtils } from '@aztec-labs/ethereum/l1-tx-utils';
 import { PublisherManager } from '@aztec-labs/ethereum/publisher-manager';
+import { loadLeanVmNativeVerifier } from '@aztec-labs/bb-prover/verifier';
 import { pick } from '@aztec-labs/foundation/collection';
 import type { EthAddress } from '@aztec-labs/foundation/eth-address';
 import { type Logger, createLogger } from '@aztec-labs/foundation/log';
@@ -29,7 +30,7 @@ import type {
   Service,
   WorldStateSynchronizer,
 } from '@aztec-labs/stdlib/interfaces/server';
-import { LeanVmProgramLibrary, leanVmClientProofAccessor } from '@aztec-labs/stdlib/proofs';
+import { leanVmClientProofAccessor } from '@aztec-labs/stdlib/proofs';
 import { L1Metrics, type TelemetryClient, getTelemetryClient } from '@aztec-labs/telemetry-client';
 import { createPublicClient } from 'viem';
 
@@ -42,6 +43,7 @@ import {
   LeanVmNativeInputSource,
   binaryTranscoder,
 } from './leanvm-agg/index.js';
+import { leanVmProgramLibraryOf } from './leanvm_library.js';
 import { ProverNode } from './prover-node.js';
 import { ProverPublisherFactory } from './prover-publisher-factory.js';
 
@@ -98,9 +100,7 @@ export async function createProverNode(
   const proverClientConfig: ProverClientConfig = { ...config, proverId };
 
   const leanVmLibrary =
-    config.proverNodeLeanVmAggregate && config.proverNodeLeanVmTxProof
-      ? LeanVmProgramLibrary.fromHexList(config.proverNodeLeanVmProgramIds ?? '')
-      : undefined;
+    config.proverNodeLeanVmAggregate && config.proverNodeLeanVmTxProof ? leanVmProgramLibraryOf(config, loadLeanVmNativeVerifier) : undefined;
   const leanVmRoute = leanVmLibrary && {
     library: leanVmLibrary,
     aggKeyDir:
@@ -263,3 +263,4 @@ async function createEpochInputFeeder(
   await feeder.start();
   return feeder;
 }
+
