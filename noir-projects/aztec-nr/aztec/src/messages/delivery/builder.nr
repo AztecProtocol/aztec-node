@@ -60,6 +60,9 @@ impl MessageDelivery {
     /// token transfer) work well with this delivery option, since the sender would only be harming themselves by not
     /// delivering correctly.
     ///
+    /// Unavailable under pq1-fr: it encrypts to the recipient's address point, which a pq1-fr address does not have,
+    /// so the delivery fails.
+    ///
     /// ## Guarantees
     ///
     /// The sender of the message is free to both not deliver the message to the recipient at all (since no delivery
@@ -158,6 +161,10 @@ impl MessageDelivery {
     /// retrievable in the future without requiring any backups. The ciphertext will be decryptable by the recipient
     /// using the messaging secret that tags it, and the log will be tagged so that the recipient can efficiently find
     /// it.
+    ///
+    /// Under pq1-fr the messaging secret must be the recipient's tagging-key secret (recipient-tsk): handshake secrets
+    /// are refused, because nothing proves the handshake's ML-KEM encapsulation to the recipient. A send to a recipient
+    /// whose tagging key the sender cannot use fails.
     ///
     /// ## Sequences
     ///

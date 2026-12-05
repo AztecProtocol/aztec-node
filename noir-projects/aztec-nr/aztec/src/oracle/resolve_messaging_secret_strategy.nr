@@ -8,7 +8,9 @@ use crate::protocol::address::AztecAddress;
 /// strategy (performing app-siloing as needed) and returns the ready-to-use [`ResolvedMessagingSecretStrategy`].
 ///
 /// Under pq1-fr every address is a valid recipient: an address is a hash, not the x-coordinate of an address point,
-/// and messaging secrets come from ML-KEM handshakes and tagging keys rather than from the address.
+/// and messaging secrets come from ML-KEM handshakes and tagging keys rather than from the address. The pq1-fr form of
+/// an invalid recipient is one with no registered post-quantum key: for unconstrained delivery the PXE then resolves a
+/// random unconstrained secret instead of a handshake, so a recipient chosen by an attacker cannot make the send fail.
 pub(crate) unconstrained fn resolve_messaging_secret_strategy(
     sender: AztecAddress,
     recipient: AztecAddress,

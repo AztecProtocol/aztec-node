@@ -11,7 +11,9 @@
 //! kinds of sequences:
 //!
 //! - per `(sender, recipient, handshake secrets)`, anchored to the handshake registry by
-//!   [`constrain_preexisting_handshake_secrets`], or by the registry call that creates the handshake.
+//!   [`constrain_preexisting_handshake_secrets`], or by the registry call that creates the handshake. Under pq1-fr
+//!   these sequences are refused (`DeliveryMessagingSecret::constrain`): the registry does not prove its ML-KEM
+//!   encapsulation, so a handshake secret does not prove that the recipient can derive it.
 //! - per `(recipient, recipient-tsk messaging secret)`, anchored to the recipient's tagging key by
 //!   [`constrain_recipient_tsk_secret`]. Every sender to the recipient extends the same sequence.
 //!
@@ -29,8 +31,10 @@
 //! [`compute_recipient_tsk_sequence_nullifier`]).
 //!
 //! The handshake registry also keeps a recipient from forging a second handshake with the same messaging secret: the
-//! pq1-fr pair secret binds the ML-KEM ciphertext hash (see
-//! [`pq1_pair_secret`](crate::messages::encryption::pq1_notes::pq1_pair_secret)).
+//! recipient knows the ML-KEM key `K`, so it could replay an honest `(K, ct)` from another sender account, but every
+//! created handshake pushes
+//! [`pq1_handshake_nullifier`](crate::messages::encryption::pq1_notes::pq1_handshake_nullifier)`(S)`, so the replay
+//! fails as a duplicate nullifier.
 
 use crate::context::PrivateContext;
 use crate::keys::getters::get_public_keys;

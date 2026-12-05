@@ -123,14 +123,17 @@ pub(crate) global DOM_SEP__SALTED_MESSAGING_SECRET: u32 = 1976500292;
 
 /// Address-key (ECDH) encryption, which pq1-fr does not have.
 ///
-/// A pq1-fr address has no curve point to encrypt to. Use a messaging secret instead (on-chain delivery resolves one,
-/// see [`crate::messages::delivery`]).
+/// A pq1-fr address has no curve point to encrypt to, so offchain delivery (`MessageDelivery::offchain`), its only
+/// user, fails here at runtime. Use on-chain delivery, which resolves a messaging secret (see
+/// [`crate::messages::delivery`]).
 pub fn encrypt_with_ecdh_secret<let PlaintextLen: u32>(
     _plaintext: [Field; PlaintextLen],
     _recipient: AztecAddress,
     _contract_address: AztecAddress,
 ) -> [Field; MESSAGE_CIPHERTEXT_LEN] {
-    panic(f"pq1-fr has no address-key encryption: deliver the message under a messaging secret")
+    panic(
+        f"pq1-fr: offchain message delivery is unavailable (it encrypts to the recipient's address point, which a pq1-fr address does not have); deliver onchain",
+    )
 }
 
 /// Address-key (ECDH) decryption, which pq1-fr does not have: always returns [`Option::none`].
@@ -202,7 +205,7 @@ mod test {
         assert(decrypt_with_messaging_secret(BoundedVec::from_array(ciphertext), 8).is_none());
     }
 
-    #[test(should_fail_with = "pq1-fr has no address-key encryption")]
+    #[test(should_fail_with = "pq1-fr: offchain message delivery is unavailable")]
     unconstrained fn ecdh_encryption_is_refused() {
         let _ = encrypt_with_ecdh_secret([1], AztecAddress::from_field(1), AztecAddress::from_field(2));
     }

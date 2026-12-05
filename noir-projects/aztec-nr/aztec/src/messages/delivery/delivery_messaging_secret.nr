@@ -15,6 +15,16 @@ global UNCONSTRAINED_SECRET: u8 = 3;
 global NEW_INTERACTIVE_HANDSHAKE: u8 = 4;
 global RECIPIENT_TSK: u8 = 5;
 
+/// Whether a handshake secret can back constrained delivery. Off under pq1-fr: nothing proves the handshake's ML-KEM
+/// encapsulation to the recipient's key, so the index-0 send could not anchor a secret the recipient can derive. Proving
+/// ML-KEM-768 Encaps in-circuit, with the key bound to the recipient's `ivpk_m_hash`, would turn it back on.
+global CONSTRAINED_HANDSHAKES: bool = false;
+
+/// Whether interactive handshakes are available. Off under pq1-fr: the registry verifies a Grumpkin Schnorr signature
+/// under the recipient's `mspk_m`, which a pq1-fr address commits to only as a hash of a secret, so it cannot verify,
+/// and it would not be post-quantum anyway. Turning it on needs a post-quantum recipient signature.
+global INTERACTIVE_HANDSHAKES: bool = false;
+
 /// The messaging secret a delivery uses.
 ///
 /// Records how the secret was obtained and, for constrained delivery, how it is constrained.
@@ -61,6 +71,10 @@ impl DeliveryMessagingSecret {
         sender: AztecAddress,
         recipient: AztecAddress,
     ) -> Self {
+        assert(
+            INTERACTIVE_HANDSHAKES,
+            "pq1-fr: interactive handshakes are unavailable (the recipient signature is not post-quantum); use a non-interactive handshake",
+        );
         let secrets = create_interactive_handshake(
             context,
             STANDARD_HANDSHAKE_REGISTRY_ADDRESS,
@@ -107,6 +121,10 @@ impl DeliveryMessagingSecret {
         } else if (self.kind == EXISTING_HANDSHAKE)
             | (self.kind == NEW_NON_INTERACTIVE_HANDSHAKE)
             | (self.kind == NEW_INTERACTIVE_HANDSHAKE) {
+            assert(
+                CONSTRAINED_HANDSHAKES,
+                "pq1-fr: constrained delivery cannot use a handshake secret (ML-KEM encapsulation is not proven in-circuit); use recipient-tsk",
+            );
             let secrets = self.handshake_secrets();
             if self.kind == EXISTING_HANDSHAKE {
                 constrain_preexisting_handshake_secrets(
@@ -155,7 +173,7 @@ mod test {
     global SENDER: AztecAddress = AztecAddress::from_field(1);
     global RECIPIENT: AztecAddress = AztecAddress::from_field(8);
 
-    #[test]
+    #[test(should_fail_with = "pq1-fr: constrained delivery cannot use a handshake secret")]
     unconstrained fn existing_handshake_holds_and_constrains_its_secrets() {
         let env = TestEnvironment::new();
         let secrets = AppSiloedHandshakeSecrets { shared: 42, sender_only: 7 };
@@ -200,7 +218,7 @@ mod test {
         });
     }
 
-    #[test]
+    #[test(should_fail_with = "pq1-fr: constrained delivery cannot use a handshake secret")]
     unconstrained fn new_non_interactive_handshake_creates_and_constrains_the_newly_established_secrets() {
         let env = TestEnvironment::new();
         let secrets = AppSiloedHandshakeSecrets { shared: 7, sender_only: 9 };
@@ -217,7 +235,7 @@ mod test {
         });
     }
 
-    #[test]
+    #[test(should_fail_with = "pq1-fr: constrained delivery cannot use a handshake secret")]
     unconstrained fn new_interactive_handshake_creates_and_constrains_the_newly_established_secrets() {
         let env = TestEnvironment::new();
         let secrets = AppSiloedHandshakeSecrets { shared: 12, sender_only: 34 };
@@ -234,8 +252,8 @@ mod test {
         });
     }
 
-    // A newly established handshake secret is the source of truth, so its sequence must start at index 0.
-    #[test(should_fail_with = "newly established handshake secret must start at index 0")]
+    // pq1-fr refuses handshake secrets for constrained delivery before the index-0 check.
+    #[test(should_fail_with = "pq1-fr: constrained delivery cannot use a handshake secret")]
     unconstrained fn fresh_handshake_secret_must_start_at_index_zero() {
         let env = TestEnvironment::new();
         env.private_context(|context| {
@@ -253,7 +271,7 @@ mod test {
         });
     }
 
-    #[test(should_fail_with = "newly established handshake secret must start at index 0")]
+    #[test(should_fail_with = "pq1-fr: constrained delivery cannot use a handshake secret")]
     unconstrained fn fresh_interactive_handshake_secret_must_start_at_index_zero() {
         let env = TestEnvironment::new();
         env.private_context(|context| {
