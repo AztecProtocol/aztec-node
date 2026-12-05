@@ -16,7 +16,8 @@ import { PostQuantumPublicKey } from '../keys/post_quantum_public_key.js';
  * `S = H_PQ_PAIR(K_lo, K_hi, H_ct, recipient)`, `S_app = H_PQ_APP(S, app)`.
  * Handshake logs: 3 logs of `[j, H_ct, 13 ct Fields]`, each word masked with keystream word `15j + i` under
  * `H_PQ_HS_MASK(recipient)`; the registry pushes the nullifier `H_PQ_HS_NULLIFIER(S)`.
- * Message: `[salt, c_0..c_12, mac]`, `k = H_PQ_KEY(secret, salt)`, `c_j = w_j + ks_j`, `mac = H_PQ_MAC(k, c..)`.
+ * Message: `[salt, c_0..c_12, mac]`, `k = H_PQ_KEY(secret, salt)`, `c_j = w_j + ks_j`,
+ * `mac = H_PQ_MAC(k, c..) + ks_13` (the keystream word after `c_12`, so the published mac is near-uniform mod r).
  */
 export const PQ1FR_MLKEM_CIPHERTEXT_BYTES = 1088;
 export const PQ1FR_MLKEM_CIPHERTEXT_FIELDS = 36;
@@ -189,6 +190,11 @@ export function pq1frKeystream(k: Fr, j: number): Fr {
   return new Fr((lo + TWO_POW_128 * hi) % Fr.MODULUS);
 }
 
+/** The mac word's mask: keystream word 13, which continues the `c_0..c_12` keystream without reuse. */
+export function pq1frMacMask(k: Fr): Fr {
+  return pq1frKeystream(k, PQ1FR_MESSAGE_WORDS);
+}
+
 /** Encrypts `plaintext` (at most 12 Fields) under `secret` with `salt`: `[salt, c_0..c_12, mac]`. */
 export function pq1frEncrypt(secret: Fr, salt: Fr, plaintext: Fr[]): Fr[] {
   if (plaintext.length > PQ1FR_MESSAGE_PLAINTEXT_LEN) {
@@ -197,7 +203,7 @@ export function pq1frEncrypt(secret: Fr, salt: Fr, plaintext: Fr[]): Fr[] {
   const k = pq1frMessageKey(secret, salt);
   const words = [new Fr(plaintext.length), ...plaintext];
   const c = times(PQ1FR_MESSAGE_WORDS, j => (words[j] ?? Fr.ZERO).add(pq1frKeystream(k, j)));
-  return [salt, ...c, pq1frHash('PQ_MAC', [k, ...c])];
+  return [salt, ...c, pq1frHash('PQ_MAC', [k, ...c]).add(pq1frMacMask(k))];
 }
 
 /** Decrypts a {@link pq1frEncrypt} ciphertext; undefined on a wrong length, a MAC failure or a bad length word. */
@@ -207,7 +213,11 @@ export function pq1frDecrypt(secret: Fr, ciphertext: Fr[]): Fr[] | undefined {
   }
   const k = pq1frMessageKey(secret, ciphertext[0]);
   const c = ciphertext.slice(1, 1 + PQ1FR_MESSAGE_WORDS);
-  if (!pq1frHash('PQ_MAC', [k, ...c]).equals(ciphertext[PQ1FR_MESSAGE_CIPHERTEXT_LEN - 1])) {
+  if (
+    !pq1frHash('PQ_MAC', [k, ...c])
+      .add(pq1frMacMask(k))
+      .equals(ciphertext[PQ1FR_MESSAGE_CIPHERTEXT_LEN - 1])
+  ) {
     return undefined;
   }
   const words = c.map((cj, j) => cj.sub(pq1frKeystream(k, j)));

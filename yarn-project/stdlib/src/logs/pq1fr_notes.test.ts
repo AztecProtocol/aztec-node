@@ -28,6 +28,7 @@ import {
   pq1frHandshakeNullifier,
   pq1frIsCanonicalCiphertext,
   pq1frKeystream,
+  pq1frMacMask,
   pq1frMessageKey,
   pq1frPairSecret,
   pq1frRecipientTskSecret,
@@ -145,6 +146,7 @@ describe('pq1-fr notes v1', () => {
     const k = pq1frMessageKey(secret, salt);
     expect(k).toEqual(fr(V.message.k));
     expect(V.message.keystream.map((_: string, j: number) => pq1frKeystream(k, j))).toEqual(frs(V.message.keystream));
+    expect(pq1frMacMask(k)).toEqual(fr(V.message.mac_mask));
 
     const pt = frs(V.message.plaintext);
     const ct = pq1frEncrypt(secret, salt, pt);
@@ -167,5 +169,7 @@ describe('pq1-fr notes v1', () => {
       expect(pq1frDecrypt(secret, tampered)).toBeUndefined();
     }
     expect(pq1frDecrypt(secret, ct.slice(0, 14))).toBeUndefined();
+    const unmaskedMac = [...ct.slice(0, 14), fr(V.message.mac_unmasked)];
+    expect(pq1frDecrypt(secret, unmaskedMac)).toBeUndefined();
   });
 });

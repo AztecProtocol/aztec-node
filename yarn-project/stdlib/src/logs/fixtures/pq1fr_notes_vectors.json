@@ -287,9 +287,11 @@
    "0x0c401e0a48e995bed34717cd74c972f440fb822204e6cabf786b9624cfa3c469",
    "0x14f66379c81d544e9eb1704f92d8bd24d02ae0b9e9a6378a1177ab18cc4a6915",
    "0x00dcde21703f599fc18f2826f3eabda11e7c42183eb7658d8d9f1fad1e1003f5",
-   "0x1702497a9391f37f309ceb7d84c7f57b2bd305553c6760e3a3e1b8fdfa188a22"
+   "0x0c75f57a387297593f9d291910fb46bfa159f5cf51e33e17c54095bacadf8b4c"
   ],
-  "mac": "0x1702497a9391f37f309ceb7d84c7f57b2bd305553c6760e3a3e1b8fdfa188a22",
+  "mac": "0x0c75f57a387297593f9d291910fb46bfa159f5cf51e33e17c54095bacadf8b4c",
+  "mac_unmasked": "0x1702497a9391f37f309ceb7d84c7f57b2bd305553c6760e3a3e1b8fdfa188a22",
+  "mac_mask": "0x25d7fa7286124403c75083520db4a9a19dbad8c28f354dc56540d250c0c7012b",
   "full_plaintext": {
    "plaintext": [
     "0x0000000000000000000000000000000000000000000000000000000000000001",
@@ -320,7 +322,7 @@
     "0x0734ba96e153b1cdd67a2a7e736f3bd32f0ac6821d065f657f325963be8a1af3",
     "0x2d5614437af934da71323f5304307b0f76eda664c07f2c03c2270c9a697910d7",
     "0x0c86d3f0924cda0a539ba7fd9a95014ca842c995fb4a79194f714aa19ef1b647",
-    "0x13990833d083940008aed5ba86840ccfcc4986fccdf0344efa0aaf1c1d93c57a"
+    "0x0ab1c8409462f55c9261fcaf1d71963f6b02a89c6e1005351f33d0867807c976"
    ]
   },
   "empty_plaintext": {
@@ -339,9 +341,16 @@
     "0x0734ba96e153b1cdd67a2a7e736f3bd32f0ac6821d065f657f325963be8a1ae9",
     "0x2d5614437af934da71323f5304307b0f76eda664c07f2c03c2270c9a697910cc",
     "0x0c86d3f0924cda0a539ba7fd9a95014ca842c995fb4a79194f714aa19ef1b648",
-    "0x19c920884c0b53cab9e5a5c38dc257562aa074a27ed3ed82725cc1d1c4b5714f"
+    "0x10e1e0950feab5274398ccb824afe0c5c95996421ef3be689785e33c1f29754b"
    ]
   }
+ },
+ "distribution": {
+  "messages": 3000,
+  "uniform": 0.3387,
+  "c_words": 0.3388,
+  "mac_masked": 0.333,
+  "mac_unmasked": 0.0
  },
  "negatives": {
   "ok": true,
@@ -349,6 +358,7 @@
   "tampered_ct": true,
   "tampered_mac": true,
   "tampered_salt": true,
+  "unmasked_mac_refused": true,
   "wrong_tag_index": true,
   "wrong_recipient": true,
   "hs_recipient_recovers": true,
@@ -357,6 +367,8 @@
   "hs_tampered_log_fails": true,
   "hs_replay_same_nullifier": true,
   "noncanonical_tail_refused": true,
-  "noncanonical_wide_refused": true
+  "noncanonical_wide_refused": true,
+  "dist_c_words_uniform": true,
+  "dist_mac_uniform": true
  }
 }
