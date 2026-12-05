@@ -45,6 +45,18 @@ describe('LeanVmStatementV3 reference vectors', () => {
     }
   });
 
+  it('parses the VM corpus txs (S2, S3, canonical anchor) and re-encodes them byte for byte', () => {
+    for (const set of ['s2', 's3']) {
+      const v = VECTORS.corpus[set];
+      const buf = Buffer.from(v.statement, 'hex');
+      const s = parseLeanVmStatementV3(buf);
+      expect(encodeLeanVmStatementV3(s)).toEqual(buf);
+      expect(s.shape).toBe(0);
+      expect(s.chainId).toBe(31337n);
+      expect(s.effects.nullifiers[0]).toEqual(v.groups[2].items.map(BigInt));
+    }
+  });
+
   it('applies the decode rules', () => {
     const good = vectorStatement();
     const s = parseLeanVmStatementV3(good);
