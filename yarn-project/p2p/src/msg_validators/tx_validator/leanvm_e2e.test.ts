@@ -1,7 +1,9 @@
 // Node side of the zkVM end to end (PXE-bridge P3): the Tx the PXE's zkVM backend wrote (pxe zkvm_e2e.test.ts) through
 // the gossip proof validator with the real LeanVmVerifier, configured from the environment as the node factory does.
 // Skipped unless ZKVM_E2E_TX_BIN is set. Env: LEANVM_VERIFIER_ADDON, LEANVM_PROGRAMS_FILE, LEANVM_STATEMENT_BINDING,
-// LEANVM_ALLOW_ANY_PROOF=1 (v0 proofs carry no size class), ZKVM_E2E_EXPECT=accept|refuse (the untampered Tx).
+// LEANVM_KEYS, LEANVM_ALLOW_ANY_PROOF=1 only for a programs file with an empty class list (unclassed proofs),
+// ZKVM_E2E_EXPECT=accept|refuse (the untampered Tx), ZKVM_E2E_TX_BIN_WRONG_CLASS=<the same tx proved in a size class
+// the programs file does not list> (refused).
 import { Fr } from '@aztec-labs/foundation/curves/bn254';
 import { createLogger } from '@aztec-labs/foundation/log';
 import { LeanVmTxProof, parseLeanVmStatementV1a, statementMatchesKernel } from '@aztec-labs/stdlib/proofs';
@@ -122,6 +124,11 @@ function fieldDiff(tx: Tx): { field: string; statement: string; kernel: string; 
       return new LeanVmTxProof(p.version, p.sizeClass, p.programId, p.statement, proof);
     });
     expect(await validate('tamperedProofByte', tx)).toEqual({ result: 'invalid', reason: [TX_ERROR_INVALID_PROOF] });
+  });
+
+  (process.env.ZKVM_E2E_TX_BIN_WRONG_CLASS ? it : it.skip)('refuses a proof in another size class', async () => {
+    const tx = Tx.fromBuffer(readFileSync(process.env.ZKVM_E2E_TX_BIN_WRONG_CLASS!));
+    expect(await validate('wrongSizeClass', tx)).toEqual({ result: 'invalid', reason: [TX_ERROR_INVALID_PROOF] });
   });
 
   it('refuses one tampered statement byte', async () => {
