@@ -1,5 +1,6 @@
 import { DomainSeparator, type L1_TO_L2_MSG_TREE_HEIGHT } from '@aztec-labs/constants';
 import { poseidon2HashWithSeparator } from '@aztec-labs/foundation/crypto/poseidon';
+import { isPq1frSelected, pq1frHashAsync } from '@aztec-labs/foundation/crypto/pq1fr';
 import { sha256ToField } from '@aztec-labs/foundation/crypto/sha256';
 import { Fr } from '@aztec-labs/foundation/curves/bn254';
 import { BufferReader, serializeToBuffer } from '@aztec-labs/foundation/serialize';
@@ -96,9 +97,13 @@ export interface UnsiloedMessageNullifier {
  *
  * This is not a general-purpose utility: other contracts may derive the private content hash and hence the nullifier
  * differently. The result is unsiloed — callers silo it (with the consuming contract's address) before looking it up
- * in the nullifier tree.
+ * in the nullifier tree. Under pq1-fr it is `H_MESSAGE_NULLIFIER(message_hash, ...private_content)` (SPEC §7.1 generic
+ * rule, aztec-nr's pq1-fr `compute_l1_to_l2_message_nullifier`): no leaf index, which `message_hash` already binds.
  */
 export function computeFeeJuiceMessageNullifier(messageHash: Fr, privateContent: Fr[]): Promise<Fr> {
+  if (isPq1frSelected()) {
+    return pq1frHashAsync('MESSAGE_NULLIFIER', [messageHash, ...privateContent]);
+  }
   return poseidon2HashWithSeparator([messageHash, ...privateContent], DomainSeparator.MESSAGE_NULLIFIER);
 }
 

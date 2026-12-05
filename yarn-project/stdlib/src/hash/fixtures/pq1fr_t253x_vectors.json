@@ -11,7 +11,8 @@
     "CONSTRAINED_MSG_LOG_TAG": "9972589ee3eb7ca78f989676d5f6d2766ca6446871914222d5aa4cf8dc1985e6",
     "NON_INTERACTIVE_HANDSHAKE_LOG_TAG": "c7b19c16e7383869b0e77b86e87e8d1ebf2e0988fd75905d617bc29a1ae67303",
     "NOTE_COMPLETION_LOG_TAG": "83cd79dbb5518e27a2b63f8b5271c3cab4886f9eae3c030773389e34e738a91e",
-    "POST_QUANTUM_PUBLIC_KEY_REGISTRY_LOG_TAG": "53138a75de0885298f6bf85fe52aefdf52641222cb17241640e0d606848dc84a"
+    "POST_QUANTUM_PUBLIC_KEY_REGISTRY_LOG_TAG": "53138a75de0885298f6bf85fe52aefdf52641222cb17241640e0d606848dc84a",
+    "MESSAGE_NULLIFIER": "26f68c37d76623baabc36fd63d0511a6ed2b7afb859a9b0baccf294b6ac3124f"
   },
   "generic": [
     {
@@ -300,6 +301,85 @@
         "inner_raw_blake3": "ee9bb7ad70db222b2100f884fad171caf648e6ecfb856a7462dd0f6a8a1c5ce8",
         "inner": "0x85c1c8a6a0fdd62746a85fbece648f6ca71d1fa84f800212b22db70adb79bee",
         "protocol_nullifier": "0x1fc1767810f4e2843c54da222fb03108eadf3a7d6e36f9cfbb1bbb6736201594"
+      }
+    ]
+  },
+  "nullifiers": {
+    "source": "t253x/p3/scripts/msg_null_vectors.py: gen.py GEN_FR H_key (leanVM-bake bfa9d79ff5) == VM e_ref.py BLAKE3 (baa5709c8a); key == aztec-nr pq1_domains.nr PQ1_KEY_MESSAGE_NULLIFIER",
+    "message_nullifier": [
+      {
+        "name": "small",
+        "message_hash": "0x2a",
+        "secret": "0x7",
+        "contract": "0x1234",
+        "inner": "0x72c41bfc39b2eb0d3f31d170402f57b93bc25371e9be3aa9616ee22836c236f",
+        "siloed": "0x7f8207a4aaeb5341b4e1d1f785b687b780eca6434a33334f7987c2feb14681e"
+      },
+      {
+        "name": "asymmetric",
+        "message_hash": "0xf1f1e1d1c1b1a191817161514131211100f0e0d0c0b0a090807060504030201",
+        "secret": "0x100000000000000000000000000000000000000000000000deadbeef00000001",
+        "contract": "0xabcdef",
+        "inner": "0x936f47d3420ed456194e0ad8752ee8b0992072fda0ee1883b77cb511396aab3",
+        "siloed": "0x1c0373e98d0eab440d3514d320e85a9594962f3b9fac9f1e9e0dcb410222bd22"
+      },
+      {
+        "name": "swapped",
+        "message_hash": "0x100000000000000000000000000000000000000000000000deadbeef00000001",
+        "secret": "0xf1f1e1d1c1b1a191817161514131211100f0e0d0c0b0a090807060504030201",
+        "contract": "0xabcdef",
+        "inner": "0x80e46d49e6b6c68da5b16169f318867e507575b0aec18e091c51474f84a0ee1",
+        "siloed": "0x14619b8524ced00e88a9899935f05f10f115ed0e42cafbc15cf9ccd71d5443b2"
+      },
+      {
+        "name": "r-1",
+        "message_hash": "0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000",
+        "secret": "0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000",
+        "contract": "0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000",
+        "inner": "0x1c387de383e727a78c87e3f050f70b2bd335ef983096445907ed291fa0f9739a",
+        "siloed": "0xebe68f282a3959f0d675a5efc051817a1c713f209eeacc221e9e24aac58ecb0"
+      },
+      {
+        "name": "zero secret",
+        "message_hash": "0x55",
+        "secret": "0x0",
+        "contract": "0x5",
+        "inner": "0x88b335350b1c181e226b909a71d5a16c4124a1acfd8d6a80afdf92c43b2d664",
+        "siloed": "0xe6f39088ce2d2341b6af3db9e7cdb67ef609c9028a8cd16b5affa82d64e189e"
+      }
+    ],
+    "message_nullifier_n2": {
+      "message_hash": "0xf1f1e1d1c1b1a191817161514131211100f0e0d0c0b0a090807060504030201",
+      "private_content": ["0x100000000000000000000000000000000000000000000000deadbeef00000001", "0x7"],
+      "inner": "0x9b03292932d9398216d36587faa96ce0c17bb734d8aba9a0dc890da458e4e16"
+    },
+    "note_nullifier": [
+      {
+        "name": "small",
+        "note_hash": "0x99",
+        "nsk_m": "0x3",
+        "contract": "0x1234",
+        "nsk_app": "0x80aff50dbf66ce3fbceec3d4f550d32acc65670b48fea52d1de0e17527be701",
+        "inner": "0x140df1f0a6df692665cb570a3c649a4193d2882024171dc249a8883192618677",
+        "siloed": "0x1faf744332a80cf5194917bec6ab05dfa4f5f1acaf61054fe80f907df4344ed6"
+      },
+      {
+        "name": "asymmetric",
+        "note_hash": "0xf1f1e1d1c1b1a191817161514131211100f0e0d0c0b0a090807060504030201",
+        "nsk_m": "0x100000000000000000000000000000000000000000000000deadbeef00000001",
+        "contract": "0xabcdef",
+        "nsk_app": "0x80d89ec8ce851b13f372bf8a82f64ece688204130530f5b3a6fdc5085dcb122",
+        "inner": "0xb7edd62a1ccb65a21b4ec25f0d5b2eb153a33e45949a6520a8ec5dab691e543",
+        "siloed": "0xb361c70a9bfda2cb1a117c73fff0f89901aca7226cfeed3ba9240341367889"
+      },
+      {
+        "name": "r-1",
+        "note_hash": "0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000",
+        "nsk_m": "0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000",
+        "contract": "0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000",
+        "nsk_app": "0x57dd6a3467d0871cccb74f606d7239ce2605342885a095abe6f442990835152",
+        "inner": "0x1dba7c91a6a67634f92b1da24ec62b2922f50676f743998f832ffdb7822620dc",
+        "siloed": "0x140ad003cdaeb999ee106c8d43c3c4535f9ff8d1806a8082a496d903fab694db"
       }
     ]
   }

@@ -15,6 +15,7 @@ import { fileURLToPath } from 'url';
 import { FunctionSelector } from '../abi/function_selector.js';
 import { AztecAddress } from '../aztec-address/index.js';
 import { GasSettings } from '../gas/gas_settings.js';
+import { computeFeeJuiceMessageNullifier } from '../messaging/l1_to_l2_message.js';
 import { FunctionData } from '../tx/function_data.js';
 import { TxContext } from '../tx/tx_context.js';
 import { TxExecutionRequest } from '../tx/tx_execution_request.js';
@@ -26,8 +27,9 @@ import {
   computePrivateEventCommitment,
   computeSiloedPrivateInitializationNullifier,
   computeSiloedPublicInitializationNullifier,
+  siloNullifier,
 } from './hash.js';
-import { pq1frComputeAddress } from './pq1fr.js';
+import { pq1frComputeAddress, pq1frComputeAppNullifierSecretKey, pq1frComputeNoteNullifier } from './pq1fr.js';
 
 type Vectors = {
   noir_generic_keys: Record<string, string>;
@@ -35,6 +37,26 @@ type Vectors = {
   siloed_initialization_nullifiers: { kind: 'private' | 'public'; contract: string; init_hash?: string; out: string }[];
   public_calldata: { inputs: string[]; out: string }[];
   empty_lists: { domain: string; out: string }[];
+  nullifiers: {
+    message_nullifier: {
+      name: string;
+      message_hash: string;
+      secret: string;
+      contract: string;
+      inner: string;
+      siloed: string;
+    }[];
+    message_nullifier_n2: { message_hash: string; private_content: string[]; inner: string };
+    note_nullifier: {
+      name: string;
+      note_hash: string;
+      nsk_m: string;
+      contract: string;
+      nsk_app: string;
+      inner: string;
+      siloed: string;
+    }[];
+  };
   protocol_nullifier: {
     null_msg_sender: string;
     vectors: {
@@ -179,6 +201,37 @@ describe('pq1-fr separator domains, calldata, empty lists and the protocol nulli
       await y.toTxRequest().computeProtocolNullifier(),
     ];
     expect(nx.equals(ny)).toBe(false);
+  });
+
+  it('message nullifier: T253(H_MESSAGE_NULLIFIER(message_hash, ...private_content)), siloed after truncation', async () => {
+    setProtocolHashScheme('pq1fr');
+    for (const v of V.nullifiers.message_nullifier) {
+      const inner = await computeFeeJuiceMessageNullifier(fr(v.message_hash), [fr(v.secret)]);
+      expect([v.name, hex(inner)]).toEqual([v.name, big(v.inner)]);
+      expect([v.name, hex(await siloNullifier(addr(v.contract), inner))]).toEqual([v.name, big(v.siloed)]);
+    }
+    const n2 = V.nullifiers.message_nullifier_n2;
+    expect(hex(await computeFeeJuiceMessageNullifier(fr(n2.message_hash), n2.private_content.map(fr)))).toBe(
+      big(n2.inner),
+    );
+  });
+
+  it('message nullifier stays Poseidon2 by default', async () => {
+    const [m, c] = [new Fr(0x2a), new Fr(7)];
+    expect(await computeFeeJuiceMessageNullifier(m, [c])).toEqual(
+      await poseidon2HashWithSeparator([m, c], DomainSeparator.MESSAGE_NULLIFIER),
+    );
+  });
+
+  it('siloed note nullifier: SILOED_NULLIFIER(contract, T253(NOTE_NULLIFIER(note_hash, nsk_app)))', async () => {
+    setProtocolHashScheme('pq1fr');
+    for (const v of V.nullifiers.note_nullifier) {
+      const nskApp = pq1frComputeAppNullifierSecretKey(fr(v.nsk_m), addr(v.contract));
+      expect([v.name, hex(nskApp)]).toEqual([v.name, big(v.nsk_app)]);
+      const inner = pq1frComputeNoteNullifier(fr(v.note_hash), nskApp);
+      expect([v.name, hex(inner)]).toEqual([v.name, big(v.inner)]);
+      expect([v.name, hex(await siloNullifier(addr(v.contract), inner))]).toEqual([v.name, big(v.siloed)]);
+    }
   });
 
   it('NULL_MSG_SENDER (r - 1) is no pq1-fr address: every derived address is below 2^253', () => {

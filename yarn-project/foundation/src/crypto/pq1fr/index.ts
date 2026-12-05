@@ -93,6 +93,7 @@ export const PQ1FR_GENERIC_DOMAINS = {
   PUBLIC_INITIALIZATION_NULLIFIER: 1, // (address)
   EVENT_COMMITMENT: undefined, // (randomness, event_type_id, serialized event..)
   PRIVATE_CONTENT_HASH: undefined,
+  MESSAGE_NULLIFIER: undefined, // (message_hash, ...private_content): aztec-nr `compute_l1_to_l2_message_nullifier`
   // log tags, `compute_log_tag(raw_tag, sep)`: (raw_tag)
   EVENT_LOG_TAG: 1,
   UNCONSTRAINED_MSG_LOG_TAG: 1,
