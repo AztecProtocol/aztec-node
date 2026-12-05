@@ -147,7 +147,10 @@ describe('pq1-fr', () => {
   it('rejects non-canonical inputs and wrong arities', () => {
     expect(() => pq1frHashBigInt('SECRET_HASH', [Fr.MODULUS])).toThrow(/canonical/);
     expect(() => pq1frHashBigInt('SILOED_NULLIFIER', [1n])).toThrow(/takes 2/);
-    expect(() => pq1frHashBigInt('NOTE_HASH', [])).toThrow(/empty/);
+    // pq1fr.rs hashes an empty variable-length list (the keyed hash of no bytes), except FUNCTION_ARGS/RETURNS
+    expect(hex(pq1frHashBigInt('NOTE_HASH', []))).toBe(
+      '0x186681a62ac549dbf3f61274415e282cc82e1b9ace9fc733672ec1831850575d',
+    );
     expect(pq1frHashBigInt('FUNCTION_RETURNS', [])).toBe(0n);
   });
 

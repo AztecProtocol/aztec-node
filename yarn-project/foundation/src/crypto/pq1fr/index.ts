@@ -81,8 +81,50 @@ export const PQ1FR_DOMAINS = {
   PROTOCOL_CONTRACTS: 11, // the MAX_PROTOCOL_CONTRACTS derived addresses; slot i = magic address i + 1
 } as const satisfies Record<string, number | undefined>;
 
-/** A pq1-fr domain name. */
-export type Pq1frDomain = keyof typeof PQ1FR_DOMAINS;
+/**
+ * Domains named by the SPEC §7.1 generic rule: an Aztec `DOM_SEP__<NAME>` that the SPEC table does not list is domain
+ * `<NAME>`, with the Poseidon2 inputs minus the separator. Listed only where TS computes them; aztec-nr's pq1-fr build
+ * maps the same separators to the same names (`pq1_domains.nr`). Kept apart from {@link PQ1FR_DOMAINS}, which mirrors
+ * the SPEC table (`pq1fr.py` `DOMAINS`, `vectors.json`).
+ */
+export const PQ1FR_GENERIC_DOMAINS = {
+  PROTOCOL_NULLIFIER: 4, // (origin, chain_id, version, salt); docs/integration/pq1fr-protocol-nullifier.md
+  PRIVATE_INITIALIZATION_NULLIFIER: 2, // (address, init_hash)
+  PUBLIC_INITIALIZATION_NULLIFIER: 1, // (address)
+  EVENT_COMMITMENT: undefined, // (randomness, event_type_id, serialized event..)
+  PRIVATE_CONTENT_HASH: undefined,
+  // log tags, `compute_log_tag(raw_tag, sep)`: (raw_tag)
+  EVENT_LOG_TAG: 1,
+  UNCONSTRAINED_MSG_LOG_TAG: 1,
+  CONSTRAINED_MSG_LOG_TAG: 1,
+  NON_INTERACTIVE_HANDSHAKE_LOG_TAG: 1,
+  NOTE_COMPLETION_LOG_TAG: 1,
+  POST_QUANTUM_PUBLIC_KEY_REGISTRY_LOG_TAG: 1,
+} as const satisfies Record<string, number | undefined>;
+
+/** A pq1-fr domain name: the SPEC table's, or a generic one. */
+export type Pq1frDomain = keyof typeof PQ1FR_DOMAINS | keyof typeof PQ1FR_GENERIC_DOMAINS;
+
+/** The domain's arity (`undefined` = variable length), or `null` if `domain` is not a pq1-fr domain. */
+function domainArity(domain: string): number | undefined | null {
+  if (domain in PQ1FR_DOMAINS) {
+    return PQ1FR_DOMAINS[domain as keyof typeof PQ1FR_DOMAINS];
+  }
+  if (domain in PQ1FR_GENERIC_DOMAINS) {
+    return PQ1FR_GENERIC_DOMAINS[domain as keyof typeof PQ1FR_GENERIC_DOMAINS];
+  }
+  return null;
+}
+
+/** Whether `domain` is a generic log tag domain (`compute_log_tag`'s separators: one input, the raw tag). */
+export function isPq1frLogTagDomain(domain: string): domain is keyof typeof PQ1FR_GENERIC_DOMAINS {
+  return domain in PQ1FR_GENERIC_DOMAINS && domain.endsWith('_LOG_TAG');
+}
+
+/** Whether `domain` names a pq1-fr domain (table or generic). */
+export function isPq1frDomain(domain: string): domain is Pq1frDomain {
+  return domainArity(domain) !== null;
+}
 
 const EMPTY_IS_ZERO: ReadonlySet<Pq1frDomain> = new Set<Pq1frDomain>(['FUNCTION_ARGS', 'FUNCTION_RETURNS']);
 
@@ -109,7 +151,7 @@ const encoder = new TextEncoder();
 export function pq1frKey(domain: Pq1frDomain): Uint8Array {
   let key = keyCache.get(domain);
   if (!key) {
-    if (!(domain in PQ1FR_DOMAINS)) {
+    if (!isPq1frDomain(domain)) {
       throw new Error(`Unknown pq1-fr domain ${domain}`);
     }
     key = blake3(encoder.encode(PQ1FR_PREFIX + domain));
@@ -149,16 +191,19 @@ export function pq1frRaw(domain: Pq1frDomain, values: bigint[], dkLen = 32): Uin
   return blake3(msg, { key: pq1frKey(domain), dkLen });
 }
 
-/** `H_D` over bigints. Checks the domain's arity; an empty list hashes to 0 only for FUNCTION_ARGS/RETURNS. */
+/**
+ * `H_D` over bigints. Checks the domain's arity. An empty list (variable-length domains only) is 0 for
+ * FUNCTION_ARGS/RETURNS and otherwise the T253 of the keyed hash of the empty message, as pq1fr.rs `hash` does.
+ */
 export function pq1frHashBigInt(domain: Pq1frDomain, values: bigint[]): bigint {
-  const arity: number | undefined = PQ1FR_DOMAINS[domain];
+  const arity = domainArity(domain);
+  if (arity === null) {
+    throw new Error(`Unknown pq1-fr domain ${domain}`);
+  }
   if (arity !== undefined && values.length !== arity) {
     throw new Error(`pq1-fr domain ${domain} takes ${arity} values, got ${values.length}`);
   }
-  if (values.length === 0) {
-    if (!EMPTY_IS_ZERO.has(domain)) {
-      throw new Error(`pq1-fr domain ${domain} cannot hash an empty list`);
-    }
+  if (values.length === 0 && EMPTY_IS_ZERO.has(domain)) {
     return 0n;
   }
   return pq1frT253(pq1frRaw(domain, values));
