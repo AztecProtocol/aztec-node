@@ -6,9 +6,12 @@ import {
   type LeanVmReducedField,
   type LeanVmTxProof,
   leanVmStatementToKernel,
+  parseLeanVmStatementV3,
+  statementV3MatchesKernel,
 } from '@aztec-labs/stdlib/proofs';
 import type { BlockHeader, PrivateExecutionResult, TxExecutionRequest } from '@aztec-labs/stdlib/tx';
 
+import type { ZkVmPxeContext } from './pxe_host_api.js';
 import type { ZkVmTxHostFactory, ZkVmTxProofOutput, ZkVmTxProver } from './zkvm_tx_prover.js';
 
 /** What the PXE needs to prove txs on the zkVM backend. */
@@ -34,9 +37,11 @@ export type ZkVmTxProvingOutput = {
 };
 
 /**
- * Proves a tx on the zkVM: opens a host session over the PXE's stores, runs one execute+prove of the tx program, and
- * rebuilds the private kernel tail public inputs from the proven v1a statement (spec S1). The statement and the kernel
- * are built from the same values and checked with `statementMatchesKernel`, as the node does in strict binding.
+ * Proves a tx on the zkVM: opens a host session over the PXE's stores and runs one execute+prove of the tx program.
+ * For a v1a program the private kernel tail public inputs are rebuilt from the proven statement (spec S1), from the
+ * same values and checked with `statementMatchesKernel`, as the node does in strict binding. For a v3 program they are
+ * the host's, which the statement was built from, and are checked against the proven statement bytes with
+ * `statementV3MatchesKernel`, as the node does.
  */
 export async function proveTxWithZkVm(
   backend: ZkVmBackend,
@@ -44,11 +49,19 @@ export async function proveTxWithZkVm(
     txRequest: TxExecutionRequest;
     privateExecutionResult: PrivateExecutionResult;
     anchorBlockHeader: BlockHeader;
+    pxe?: ZkVmPxeContext;
   },
 ): Promise<ZkVmTxProvingOutput> {
   const host = await backend.hostFactory.open(args);
-  const { proof, statement, cycles, timings } = await backend.prover.prove(host);
-  const { publicInputs, stubbed, reduced } = leanVmStatementToKernel(statement, {
+  const { proof, proved, cycles, timings } = await backend.prover.prove(host);
+  if (proved.version === 'v3') {
+    const mismatches = statementV3MatchesKernel(parseLeanVmStatementV3(proof.statement), proved.publicInputs);
+    if (mismatches.length > 0) {
+      throw new Error(`zkVM v3 statement disagrees with the kernel public inputs: ${mismatches.join(', ')}`);
+    }
+    return { publicInputs: proved.publicInputs, proof, stubbed: [], reduced: [], cycles, timings };
+  }
+  const { publicInputs, stubbed, reduced } = leanVmStatementToKernel(proved.statement, {
     anchorBlockHeader: args.anchorBlockHeader,
     vkTreeRoot: getVKTreeRoot(),
     protocolContractsHash: backend.protocolContractsHash,

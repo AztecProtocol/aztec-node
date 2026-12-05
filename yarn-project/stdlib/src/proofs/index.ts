@@ -6,5 +6,7 @@ export * from './proving_request_type.js';
 export * from './leanvm_tx_proof.js';
 export * from './leanvm_statement.js';
 export * from './leanvm_statement_v2.js';
+export * from './leanvm_statement_v3.js';
+export * from './leanvm_statement_v3_digest.js';
 export * from './leanvm_statement_digest.js';
 export * from './leanvm_statement_to_kernel.js';

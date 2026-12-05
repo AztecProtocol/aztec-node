@@ -6,8 +6,10 @@ import {
   LeanVmTxProof,
   encodeLeanVmStatementV1a,
   encodeLeanVmStatementV2,
+  encodeLeanVmStatementV3,
   leanVmStatementFromKernel,
   leanVmStatementV2FromKernel,
+  leanVmStatementV3FromKernel,
 } from '@aztec-labs/stdlib/proofs';
 import { Tx } from '@aztec-labs/stdlib/tx';
 import { Buffer } from 'buffer';
@@ -16,7 +18,12 @@ import { tmpdir } from 'os';
 import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 
-import { type LeanVmNativeVerifier, LeanVmVerifier, loadLeanVmNativeVerifier } from './leanvm_verifier.js';
+import {
+  type LeanVmNativeVerifier,
+  LeanVmVerifier,
+  leanVmVerifierConfigFromEnv,
+  loadLeanVmNativeVerifier,
+} from './leanvm_verifier.js';
 
 const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), '../../../stdlib/src/proofs/fixtures/leanvm');
 const PROGRAM_ID = Buffer.alloc(32, 0xaa);
@@ -62,6 +69,32 @@ function txWithV2Statement(mutateTx?: (tx: Tx) => void): Tx {
   return tx;
 }
 
+/** A tx carrying a v3 statement built from its own kernel public inputs; `mutateTx` then changes the tx only. */
+function txWithV3Statement(mutateTx?: (tx: Tx) => void): Tx {
+  const base = Tx.random();
+  const end = base.data.forRollup!.end;
+  end.nullifiers[0] = new Fr(41n);
+  end.nullifiers[1] = new Fr(42n);
+  base.data.expirationTimestamp = 1_800_000_000n;
+  const stmt = encodeLeanVmStatementV3(
+    leanVmStatementV3FromKernel(
+      base.data,
+      times(25, i => BigInt(i + 1)),
+    ),
+  );
+  const proof = new LeanVmTxProof(LEANVM_TX_PROOF_VERSION, 1, PROGRAM_ID, stmt, Buffer.alloc(1000, 1));
+  const tx = new Tx(
+    base.txHash,
+    base.data,
+    base.chonkProof,
+    base.contractClassLogFields,
+    base.publicFunctionCalldata,
+    proof,
+  );
+  mutateTx?.(tx);
+  return tx;
+}
+
 function mockNative(ok = true) {
   const calls: Buffer[] = [];
   const native: LeanVmNativeVerifier = {
@@ -83,6 +116,24 @@ function programsFile(): string {
   writeFileSync(join(dir, 'p.py'), 'unused by the mock');
   return dir;
 }
+
+describe('leanVmVerifierConfigFromEnv', () => {
+  const base = { LEANVM_VERIFIER_ADDON: 'a.node', LEANVM_PROGRAMS_FILE: 'p.json' };
+
+  it('is strict by default and refuses digest-only without the test opt-in', () => {
+    expect(leanVmVerifierConfigFromEnv(base)?.leanVmStatementBinding).toBe('strict');
+    expect(() => leanVmVerifierConfigFromEnv({ ...base, LEANVM_STATEMENT_BINDING: 'digest-only' })).toThrow(
+      'LEANVM_ALLOW_DIGEST_ONLY',
+    );
+    const ok = leanVmVerifierConfigFromEnv({
+      ...base,
+      LEANVM_STATEMENT_BINDING: 'digest-only',
+      LEANVM_ALLOW_DIGEST_ONLY: '1',
+    });
+    expect(ok?.leanVmStatementBinding).toBe('digest-only');
+    expect(leanVmVerifierConfigFromEnv({})).toBeUndefined();
+  });
+});
 
 describe('LeanVmVerifier (mock native verifier)', () => {
   it('accepts a tx whose statement agrees with its public inputs and whose proof verifies', async () => {
@@ -126,6 +177,18 @@ describe('LeanVmVerifier (mock native verifier)', () => {
     expect((await v.verifyProof(swapped)).valid).toBe(false);
     expect((await v.verifyProof(dropped)).valid).toBe(false);
     expect(calls).toHaveLength(0);
+  });
+
+  it('binds a v3 statement item by item, before verifying the proof', async () => {
+    const { native, calls } = mockNative(true);
+    const v = LeanVmVerifier.fromNative(native, [{ source: 'p.py', classes: [1] }], programsFile());
+    expect((await v.verifyProof(txWithV3Statement())).valid).toBe(true);
+    const swapped = txWithV3Statement(tx => {
+      const n = tx.data.forRollup!.end.nullifiers;
+      [n[0], n[1]] = [n[1], n[0]];
+    });
+    expect((await v.verifyProof(swapped)).valid).toBe(false);
+    expect(calls).toHaveLength(1);
   });
 
   it('refuses the fr1 key set with an addon that cannot switch keys', () => {

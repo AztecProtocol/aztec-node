@@ -1,15 +1,24 @@
+import { toBigIntLE } from '@aztec-labs/foundation/bigint-buffer';
 import { type Logger, createLogger } from '@aztec-labs/foundation/log';
 import { Timer } from '@aztec-labs/foundation/timer';
+import type { PrivateKernelTailCircuitPublicInputs } from '@aztec-labs/stdlib/kernel';
 import {
   LEANVM_TX_PROOF_VERSION,
   type LeanVmStatementV1a,
+  type LeanVmStatementV3,
   LeanVmTxProof,
   encodeLeanVmStatementV1a,
+  encodeLeanVmStatementV3,
   leanVmPublicInput,
   leanVmStatementDigest,
+  leanVmStatementV3Digest,
+  leanVmStatementV3FromKernel,
 } from '@aztec-labs/stdlib/proofs';
 import type { BlockHeader, PrivateExecutionResult, TxExecutionRequest } from '@aztec-labs/stdlib/tx';
 import { Buffer } from 'buffer';
+
+import type { ZkVmStatementVersion } from '../config/index.js';
+import type { ZkVmPxeContext } from './pxe_host_api.js';
 
 /** A VM cell: an F128 element as an integer in [0, 2^128). A BN254 value is two cells (lo, hi). */
 export type ZkVmCell = bigint;
@@ -32,13 +41,14 @@ export const ZKVM_ORACLES_V0 = [
 /** A host-call name: one of {@link ZKVM_ORACLES_V0}, or prover advice (`zkvm_adv_*`). */
 export type ZkVmOracleName = (typeof ZKVM_ORACLES_V0)[number] | `zkvm_adv_${string}`;
 
-/** Answers the guest's host calls (hint_host) during execute. Synchronous in host-call ABI v0. */
+/** Answers the guest's host calls (hint_host) during execute. Synchronous (host-call ABI v0 to v3). */
 export interface ZkVmHostCallbacks {
   /**
    * Returns exactly `replyLen` cells for `oracle(args)`, or throws to abort execution. The package passes the name as
-   * a plain string; an implementation refuses names outside {@link ZkVmOracleName}.
+   * a plain string; an implementation refuses names outside {@link ZkVmOracleName}. `phase` (host-call ABI 3) is the
+   * execution phase asking: `ACVM` or `VM`.
    */
-  call(oracle: string, args: ZkVmCell[], replyLen: number): ZkVmCell[];
+  call(oracle: string, args: ZkVmCell[], replyLen: number, phase?: 'ACVM' | 'VM'): ZkVmCell[];
 }
 
 /** Whether `name` is a host call of ABI v0. */
@@ -91,10 +101,32 @@ export interface ZkVmModule {
 export interface ZkVmTxHostSession extends ZkVmHostCallbacks {
   /**
    * The v1a statement the guest will commit to, computed host-side exactly as the guest does. Needed before execute,
-   * since its digest D is the VM public input.
+   * since its digest D is the VM public input. Required for a program proved with statement version `v1a`.
    */
-  statement(): LeanVmStatementV1a;
+  statement?(): LeanVmStatementV1a;
+  /**
+   * For a rev 4 program (statement version `v3`): the tx's private kernel tail public inputs and the 25-Field block
+   * header, from which the v3 statement the guest commits to is built (`leanVmStatementV3FromKernel`).
+   */
+  statementV3?(): ZkVmStatementV3Input;
+  /**
+   * Prefetch for a session over async stores: runs `run` (an execute of the tx program against the given callbacks)
+   * until every host call is answered from prefetched data. The prover calls it before the execute it proves, which
+   * the session then answers synchronously.
+   */
+  prepare?(run: (host: ZkVmHostCallbacks) => unknown): Promise<unknown>;
 }
+
+/** What a host session gives for a v3 statement. */
+export type ZkVmStatementV3Input = {
+  publicInputs: PrivateKernelTailCircuitPublicInputs;
+  header: bigint[];
+};
+
+/** The statement a proof commits to, by version. A v3 statement carries the kernel public inputs it was built from. */
+export type ZkVmProvedStatement =
+  | { version: 'v1a'; statement: LeanVmStatementV1a }
+  | { version: 'v3'; statement: LeanVmStatementV3; publicInputs: PrivateKernelTailCircuitPublicInputs };
 
 /** Opens a {@link ZkVmTxHostSession} per tx. */
 export interface ZkVmTxHostFactory {
@@ -103,6 +135,8 @@ export interface ZkVmTxHostFactory {
     txRequest: TxExecutionRequest;
     privateExecutionResult: PrivateExecutionResult;
     anchorBlockHeader: BlockHeader;
+    /** The PXE's stores, key store and node client, for a host that answers from the PXE itself. */
+    pxe?: ZkVmPxeContext;
   }): Promise<ZkVmTxHostSession>;
 }
 
@@ -121,12 +155,14 @@ export type ZkVmTxProverConfig = {
   logInvRate?: number;
   /** Verify the proof locally before returning it. */
   verifyAfterProve?: boolean;
+  /** The TxStatement version the program commits to (default `v1a`). */
+  statementVersion?: ZkVmStatementVersion;
 };
 
 /** Result of {@link ZkVmTxProver.prove}. */
 export type ZkVmTxProofOutput = {
   proof: LeanVmTxProof;
-  statement: LeanVmStatementV1a;
+  proved: ZkVmProvedStatement;
   cycles: number;
   timings: { execute: number; prove: number; verify?: number };
 };
@@ -155,12 +191,13 @@ export class ZkVmPackageTxProver implements ZkVmTxProver {
     this.program ??= this.zkvm.loadProgram(this.config.program, { minLog: this.config.minLog ?? 0, classed });
     const program = await this.program;
 
-    const statement = host.statement();
-    const statementBytes = encodeLeanVmStatementV1a(statement);
-    const { D } = leanVmStatementDigest(statementBytes);
+    const { proved, statementBytes, publicInput } = this.statementOf(host);
 
     const executeTimer = new Timer();
-    const { tape, cycles } = this.zkvm.execute(program, leanVmPublicInput(D), host);
+    if (host.prepare) {
+      await host.prepare(callbacks => this.zkvm.execute(program, publicInput, callbacks));
+    }
+    const { tape, cycles } = this.zkvm.execute(program, publicInput, host);
     const execute = executeTimer.ms();
 
     const proveTimer = new Timer();
@@ -190,6 +227,37 @@ export class ZkVmPackageTxProver implements ZkVmTxProver {
       Buffer.from(proofBytes),
     );
     this.log.debug(`zkVM tx proof done`, { cycles, execute, prove, verify, proofBytes: proofBytes.length });
-    return { proof, statement, cycles, timings: { execute, prove, verify } };
+    return { proof, proved, cycles, timings: { execute, prove, verify } };
+  }
+
+  /** The statement the guest commits to, its bytes and its digest as the VM public input, by statement version. */
+  private statementOf(host: ZkVmTxHostSession): {
+    proved: ZkVmProvedStatement;
+    statementBytes: Buffer;
+    publicInput: [ZkVmCell, ZkVmCell];
+  } {
+    const version = this.config.statementVersion ?? 'v1a';
+    if (version === 'v3') {
+      if (!host.statementV3) {
+        throw new Error('zkVM statement version v3 needs a host session with statementV3()');
+      }
+      const { publicInputs, header } = host.statementV3();
+      const statement = leanVmStatementV3FromKernel(publicInputs, header);
+      const statementBytes = encodeLeanVmStatementV3(statement);
+      // Parses the bytes with the node's decode rules first, so a statement the node would refuse fails before proving.
+      const { D } = leanVmStatementV3Digest(statementBytes);
+      return {
+        proved: { version, statement, publicInputs },
+        statementBytes,
+        publicInput: leanVmPublicInput(toBigIntLE(D)),
+      };
+    }
+    if (!host.statement) {
+      throw new Error('zkVM statement version v1a needs a host session with statement()');
+    }
+    const statement = host.statement();
+    const statementBytes = encodeLeanVmStatementV1a(statement);
+    const { D } = leanVmStatementDigest(statementBytes);
+    return { proved: { version, statement }, statementBytes, publicInput: leanVmPublicInput(D) };
   }
 }

@@ -27,6 +27,24 @@ describe('LeanVmTxProof', () => {
     expect(LeanVmTxProof.fromBuffer(buf).equals(p)).toBe(true);
   });
 
+  it('carries the leanVM proof with its protocol version 5 header', () => {
+    // leanVM PROTOCOL_VERSION 5: every proof starts with PROOF_MAGIC "LVMp" and the version (u32 LE); the node's
+    // verifier refuses a proof without it (or naming another version) at decode.
+    for (const f of ['txA.zk.proof', 'txA.plain.proof']) {
+      const proof = LeanVmTxProof.fromBuffer(
+        new LeanVmTxProof(
+          LEANVM_TX_PROOF_VERSION,
+          0,
+          Buffer.alloc(32, 7),
+          readFileSync(join(FIXTURES, 'txA.stmt')),
+          readFileSync(join(FIXTURES, f)),
+        ).toBuffer(),
+      ).proof;
+      expect(proof.subarray(0, 4).toString('latin1')).toBe('LVMp');
+      expect(proof.readUInt32LE(4)).toBe(5);
+    }
+  });
+
   it('round-trips the empty placeholder', () => {
     const e = LeanVmTxProof.empty();
     expect(e.isEmpty()).toBe(true);

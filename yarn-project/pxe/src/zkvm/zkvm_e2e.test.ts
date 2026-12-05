@@ -74,6 +74,8 @@ const STAND_IN_VK_TREE_ROOT = new Fr(0x7e57n);
 
     const config = getConfigFromMappings<PXEConfig>(pxeConfigMappings);
     expect(config.proverBackend).toBe('zkvm');
+    // gen.py's programs commit to a v1a statement, which is what this host session gives.
+    expect(config.zkvmStatementVersion).toBe('v1a');
     log.info(`PXE config`, {
       proverBackend: config.proverBackend,
       zkvmTxProgram: config.zkvmTxProgram,

@@ -6,10 +6,13 @@ import {
   LEANVM_KEY_PREFIX_FR1,
   LEANVM_KEY_PREFIX_V1,
   isLeanVmStatementV2,
+  isLeanVmStatementV3,
   parseLeanVmStatementV1a,
   parseLeanVmStatementV2,
+  parseLeanVmStatementV3,
   statementMatchesKernel,
   statementV2MatchesKernel,
+  statementV3MatchesKernel,
 } from '@aztec-labs/stdlib/proofs';
 import type { Tx } from '@aztec-labs/stdlib/tx';
 import { Buffer } from 'buffer';
@@ -43,7 +46,10 @@ export interface LeanVmProgramConfig {
   minLog?: number;
   /** Allowed size-class ids (1 = c20, 2 = c21). Empty admits any proof and needs LEANVM_ALLOW_ANY_PROOF=1. */
   classes: number[];
-  /** Optional: the id the operator expects; loading fails if the compiled program's id differs. */
+  /**
+   * Optional: the id the operator expects; loading fails if the compiled program's id differs.
+   * Under a size-class policy (non-empty `classes`) this must be the classed program id (the id of the classed build).
+   */
   expectedId?: string;
 }
 
@@ -54,7 +60,7 @@ export interface LeanVmVerifierConfig {
   leanVmProgramsFile: string;
   /**
    * `strict` (default): the statement must agree with the tx's kernel public inputs (`statementMatchesKernel`).
-   * `digest-only`: skip that comparison. Only until client hashes are on pq1-fr (PLAN S2, V5), because full 256-bit
+   * `digest-only`: skip that comparison; from the environment it also needs `LEANVM_ALLOW_DIGEST_ONLY=1`. Only until client hashes are on pq1-fr (PLAN S2, V5), because full 256-bit
    * BLAKE3 values cannot equal a BN254 `Fr`. Never on a network: the proof then says nothing about `tx.data`.
    */
   leanVmStatementBinding?: 'strict' | 'digest-only';
@@ -73,7 +79,7 @@ export function loadLeanVmNativeVerifier(addonPath: string): LeanVmNativeVerifie
 /**
  * Verifies a tx's leanVM proof for the node (integration plan N2b).
  *
- * In order, a tx is refused when: it carries no leanVM proof; its statement is not a v1a or v2 encoding; the statement
+ * In order, a tx is refused when: it carries no leanVM proof; its statement is not a v1a, v2 or v3 encoding; the statement
  * disagrees with the tx's kernel public inputs (strict binding; for v2 the node rebuilds all 12 effect chains from the
  * tx); the program id is not one this node loaded; or the
  * proof does not verify against the digest of the statement under the program's size-class policy (all in the native
@@ -129,7 +135,9 @@ export class LeanVmVerifier implements ClientProtocolCircuitVerifier {
       verifier.logger.info(`Accepting leanVM tx program ${id}`, { source: p.source, classes: p.classes });
     }
     if (binding === 'digest-only') {
-      verifier.logger.warn('leanVM statement binding is digest-only: proofs are not checked against tx public inputs');
+      verifier.logger.error(
+        'leanVM statement binding is digest-only (TESTS ONLY): proofs are not checked against tx public inputs',
+      );
     }
     return verifier;
   }
@@ -150,9 +158,11 @@ export class LeanVmVerifier implements ClientProtocolCircuitVerifier {
     if (this.binding === 'strict') {
       let mismatches: string[];
       try {
-        mismatches = isLeanVmStatementV2(p.statement)
-          ? statementV2MatchesKernel(parseLeanVmStatementV2(p.statement), tx.data, this.keyPrefix)
-          : statementMatchesKernel(parseLeanVmStatementV1a(p.statement), tx.data);
+        mismatches = isLeanVmStatementV3(p.statement)
+          ? statementV3MatchesKernel(parseLeanVmStatementV3(p.statement), tx.data)
+          : isLeanVmStatementV2(p.statement)
+            ? statementV2MatchesKernel(parseLeanVmStatementV2(p.statement), tx.data, this.keyPrefix)
+            : statementMatchesKernel(parseLeanVmStatementV1a(p.statement), tx.data);
       } catch (err) {
         return refuse(`statement does not parse: ${(err as Error).message}`);
       }
@@ -193,6 +203,11 @@ export function leanVmVerifierConfigFromEnv(
   const binding = env.LEANVM_STATEMENT_BINDING ?? 'strict';
   if (binding !== 'strict' && binding !== 'digest-only') {
     throw new Error(`LEANVM_STATEMENT_BINDING must be strict or digest-only, got ${binding}`);
+  }
+  // Digest-only trusts the guest's own range checks for every statement value (a head value of x + r once verified),
+  // so a node refuses it unless a test explicitly opts in.
+  if (binding === 'digest-only' && env.LEANVM_ALLOW_DIGEST_ONLY !== '1') {
+    throw new Error('LEANVM_STATEMENT_BINDING=digest-only needs LEANVM_ALLOW_DIGEST_ONLY=1 (tests only)');
   }
   const keys = env.LEANVM_KEYS ?? 'v1';
   if (keys !== 'v1' && keys !== 'fr1') {
