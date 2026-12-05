@@ -7,7 +7,8 @@ import { gunzipSync } from 'node:zlib';
  * artifact's debug call stacks to decide which canonicality checks a decomposition makes redundant; it trusts them (an
  * open LOW of the compiler review). So the PXE turns it on only for artifacts it knows: every artifact the composed
  * program is built from must be one of the canonical pq1-fr rev 5 build's (r5-artifacts, leanVM-bake
- * `docs/integration/sel/r5-artifacts.SHA256SUMS`), by
+ * `docs/integration/sel/r5-artifacts.SHA256SUMS`) or rev 6 build's (p4-artifacts, `docs/integration/p4/STRIPPED_SHA256`),
+ * by
  *  - its stripped hash (`integration/aztec-nr-patches/sel/strip_hash.py`: per function the bytecode and the ABI), and
  *  - its whole-file sha256, because the stripped hash leaves out `debug_symbols` and `file_map`, which are exactly what
  *    the decomposition lowering reads.
@@ -120,6 +121,65 @@ export const R5_CANONICAL_ARTIFACTS: readonly CanonicalArtifact[] = [
   },
 ];
 
+/**
+ * The canonical pq1-fr rev 6 artifacts (r6 final v2: aztec-nr `pxe/p4-nr-s9` 9da261f850 = sel 0001..0009 + the P4
+ * series, nargo output, leanVM-bake `docs/integration/p4/STRIPPED_SHA256`). The compiler reads the nargo output
+ * (`target/raw`), so only that form is listed.
+ */
+export const R6_CANONICAL_ARTIFACTS: readonly CanonicalArtifact[] = [
+  {
+    name: 'auth_registry_contract-AuthRegistry',
+    form: 'raw',
+    sha256: '6a4ff7596a3ad1cf937c2f8e1250e9f722b5be0fe2bf483bb5831e1709274275',
+    stripped: '34e88c283cf4f7db9e159aa6dc046f551b6976bd03278efed95e7a59f288e492',
+  },
+  {
+    name: 'ecdsa_r_account_contract-EcdsaRAccount',
+    form: 'raw',
+    sha256: '76e1ccf99d2fd8c50d6b50bd3c8d9469369c3f357788409e628fb35e69ffc5aa',
+    stripped: '93a0ae48de638b2e8e17fee67cbf27a2ec264a84fbd78a0584fabc1ec1790035',
+  },
+  {
+    name: 'handshake_registry_contract-HandshakeRegistry',
+    form: 'raw',
+    sha256: '26929e9fa939ee30744028c4e39f5d1b17fa91bebc37f5a0ee0bdf9c465f848e',
+    stripped: 'd059e9329eaf8af9619902d234c8a2a8e3a40ec975857ae97d76b096842e3dac',
+  },
+  {
+    name: 'multi_call_entrypoint_contract-MultiCallEntrypoint',
+    form: 'raw',
+    sha256: 'dc3d5febea5cb6c956c3c71b8a7eeb0b19f9ed276b381800b7190018f53cff66',
+    stripped: '620b53710c694518399e89ab7cea9cd269d4d9e59996193149d2e88bca7f61dc',
+  },
+  {
+    name: 'post_quantum_public_key_registry_contract-PostQuantumPublicKeyRegistry',
+    form: 'raw',
+    sha256: '4ab777018fcf0a41c7f730b7302ff4ffd7b5b811f3f5bf0ac2b355ae0878ddd0',
+    stripped: '65b17052372e659899eab1210a160493ea94859d2c9efe6b6a4d4d66a0aba96e',
+  },
+  {
+    name: 'public_checks_contract-PublicChecks',
+    form: 'raw',
+    sha256: '7f62b5bfa5e24adbe0d142f7b944a1ffbb72f32dcffc6b05e168cb44abd7f53a',
+    stripped: '8973fb787f2567a657f2de65e2fe74289da40e4dd2ed5fff663b2d9bcc1d0a32',
+  },
+  {
+    name: 'schnorr_initializerless_account_contract-SchnorrInitializerlessAccount',
+    form: 'raw',
+    sha256: '27fcb71a7a88914c5334008bc00160a12b6087f9cab6d1eff011d229da63a9c2',
+    stripped: 'ea121088275915c25c868a371d649c3d1f02468454d2d155c1e0b5ad218a1bf8',
+  },
+  {
+    name: 'token_contract-Token',
+    form: 'raw',
+    sha256: '029e412a658b27ea90a7043747aa5c7251c2c500fb2a3265973275a13d77524f',
+    stripped: '92087f18a49c3af4163d8fb592bf897992d134524aa296e6ee79154281c0fc6c',
+  },
+];
+
+/** Every canonical build the guard accepts: rev 5 and rev 6. */
+export const CANONICAL_ARTIFACTS: readonly CanonicalArtifact[] = [...R5_CANONICAL_ARTIFACTS, ...R6_CANONICAL_ARTIFACTS];
+
 const PREFIX = '__aztec_nr_internals__';
 
 const sha256hex = (b: Uint8Array | string) => createHash('sha256').update(b).digest('hex');
@@ -183,11 +243,11 @@ export type CompiledTxDecDecision = { dec: boolean; artifacts: CompiledTxArtifac
 
 /**
  * The decomposition guard: `dec` is true only when every artifact's stripped hash AND whole-file sha256 are those of
- * one canonical r5 artifact. `bytes` is each artifact file as read.
+ * one canonical r5 or r6 artifact. `bytes` is each artifact file as read.
  */
 export function compiledTxDecDecision(
   files: { path: string; bytes: Uint8Array }[],
-  canonical: readonly CanonicalArtifact[] = R5_CANONICAL_ARTIFACTS,
+  canonical: readonly CanonicalArtifact[] = CANONICAL_ARTIFACTS,
 ): CompiledTxDecDecision {
   const artifacts = files.map(({ path, bytes }) => {
     const sha256 = sha256hex(bytes);
@@ -200,10 +260,10 @@ export function compiledTxDecDecision(
     return { dec: false, artifacts, reason: 'no artifacts' };
   }
   return off.length === 0
-    ? { dec: true, artifacts, reason: 'every artifact is a canonical r5 artifact (stripped hash and sha256)' }
+    ? { dec: true, artifacts, reason: 'every artifact is a canonical r5/r6 artifact (stripped hash and sha256)' }
     : {
         dec: false,
         artifacts,
-        reason: `not canonical r5 (N2L_DEC=0 forced): ${off.map(a => `${a.path} stripped ${a.stripped}`).join('; ')}`,
+        reason: `not canonical r5/r6 (N2L_DEC=0 forced): ${off.map(a => `${a.path} stripped ${a.stripped}`).join('; ')}`,
       };
 }

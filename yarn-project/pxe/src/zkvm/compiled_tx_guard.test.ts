@@ -8,6 +8,7 @@ import { gzipSync } from 'node:zlib';
 import {
   type CanonicalArtifact,
   R5_CANONICAL_ARTIFACTS,
+  R6_CANONICAL_ARTIFACTS,
   canonicalJson,
   compiledTxDecDecision,
   strippedArtifactHash,
@@ -86,5 +87,23 @@ describe('compiled-tx decomposition guard', () => {
     const d = compiledTxDecDecision(files);
     expect(d.reason).toMatch(/^every artifact/);
     expect(new Set(d.artifacts.map(a => a.canonical)).size).toBe(R5_CANONICAL_ARTIFACTS.length);
+  });
+
+  // Likewise R6_ARTIFACTS: the p4-artifacts directory (r6 final v2); the compiler reads its nargo output.
+  const r6 = process.env.R6_ARTIFACTS;
+  (r6 && existsSync(r6) ? it : it.skip)('matches every canonical r6 artifact on disk (nargo output)', () => {
+    const d = join(r6!, 'target', 'raw');
+    const files = readdirSync(d)
+      .filter(f => f.endsWith('.json'))
+      .map(f => ({ path: join(d, f), bytes: new Uint8Array(readFileSync(join(d, f))) }));
+    const decision = compiledTxDecDecision(files);
+    expect(decision.reason).toMatch(/^every artifact/);
+    expect(files.length).toBe(R6_CANONICAL_ARTIFACTS.length);
+    expect(decision.artifacts.map(a => a.stripped).sort()).toEqual(R6_CANONICAL_ARTIFACTS.map(a => a.stripped).sort());
+  });
+
+  it('keeps rev 5 artifacts off the rev 6 list and the reverse', () => {
+    const r5Hashes = new Set(R5_CANONICAL_ARTIFACTS.map(a => a.sha256));
+    expect(R6_CANONICAL_ARTIFACTS.some(a => r5Hashes.has(a.sha256))).toBe(false);
   });
 });

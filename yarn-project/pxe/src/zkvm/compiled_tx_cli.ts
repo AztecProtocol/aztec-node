@@ -34,7 +34,7 @@ function childEnv(extra: Record<string, string>): Record<string, string | undefi
 
 /**
  * Server-side {@link ZkVmTxComposer} over the `noir2lean` CLI: writes the PXE's interchange into a work directory and
- * runs `noir2lean compose`, with the decomposition guard's verdict (`N2L_DEC=0` unless every artifact is canonical r5)
+ * runs `noir2lean compose`, with the decomposition guard's verdict (`N2L_DEC=0` unless every artifact is canonical r5 or r6)
  * and the PXE's protocol contracts hash in the statement head (`N2L_STMT_PCH`).
  */
 export class Noir2LeanComposeCli implements ZkVmTxComposer {
