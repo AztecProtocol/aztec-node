@@ -1,6 +1,6 @@
 import { DomainSeparator } from '@aztec-labs/constants';
 import { poseidon2Hash, poseidon2HashWithSeparator } from '@aztec-labs/foundation/crypto/poseidon';
-import { isPq1frSelected, pq1frHashAsync } from '@aztec-labs/foundation/crypto/pq1fr';
+import { isPq1frLogTagDomain, isPq1frSelected, pq1frHashAsync } from '@aztec-labs/foundation/crypto/pq1fr';
 import { sha256ToField } from '@aztec-labs/foundation/crypto/sha256';
 import { Fr } from '@aztec-labs/foundation/curves/bn254';
 import type { EthAddress } from '@aztec-labs/foundation/eth-address';
@@ -134,10 +134,12 @@ export async function computeSiloedPrivateInitializationNullifier(
   contract: AztecAddress,
   initializationHash: Fr,
 ): Promise<Fr> {
-  const innerNullifier = await poseidon2HashWithSeparator(
-    [contract, initializationHash],
-    DomainSeparator.PRIVATE_INITIALIZATION_NULLIFIER,
-  );
+  const innerNullifier = isPq1frSelected()
+    ? await pq1frHashAsync('PRIVATE_INITIALIZATION_NULLIFIER', [contract, initializationHash])
+    : await poseidon2HashWithSeparator(
+        [contract, initializationHash],
+        DomainSeparator.PRIVATE_INITIALIZATION_NULLIFIER,
+      );
   return siloNullifier(contract, innerNullifier);
 }
 
@@ -149,7 +151,9 @@ export async function computeSiloedPrivateInitializationNullifier(
  * @returns The siloed public initialization nullifier.
  */
 export async function computeSiloedPublicInitializationNullifier(contract: AztecAddress): Promise<Fr> {
-  const innerNullifier = await poseidon2HashWithSeparator([contract], DomainSeparator.PUBLIC_INITIALIZATION_NULLIFIER);
+  const innerNullifier = isPq1frSelected()
+    ? await pq1frHashAsync('PUBLIC_INITIALIZATION_NULLIFIER', [contract])
+    : await poseidon2HashWithSeparator([contract], DomainSeparator.PUBLIC_INITIALIZATION_NULLIFIER);
   return siloNullifier(contract, innerNullifier);
 }
 
@@ -164,8 +168,18 @@ export function computeProtocolNullifier(protocolNullifierValue: Fr): Promise<Fr
   return siloNullifier(AztecAddress.NULL_MSG_SENDER, protocolNullifierValue);
 }
 
-/** Domain-separates a raw log tag with the given domain separator. */
+/**
+ * Domain-separates a raw log tag with the given domain separator. Under pq1-fr the separator names the domain (SPEC
+ * §7.1 generic rule, as aztec-nr's `compute_log_tag` maps it); a separator with no pq1-fr domain is refused.
+ */
 export function computeLogTag(rawTag: number | bigint | boolean | Fr | Buffer, domSep: DomainSeparator): Promise<Fr> {
+  if (isPq1frSelected()) {
+    const domain = DomainSeparator[domSep];
+    if (domain === undefined || !isPq1frLogTagDomain(domain)) {
+      return Promise.reject(new Error(`pq1-fr: separator ${domSep} has no pq1-fr log tag domain`));
+    }
+    return pq1frHashAsync(domain, [new Fr(rawTag)]);
+  }
   return poseidon2HashWithSeparator([new Fr(rawTag)], domSep);
 }
 
@@ -178,6 +192,9 @@ export function computeLogTag(rawTag: number | bigint | boolean | Fr | Buffer, d
  * @dev Must match the implementation in aztec-nr/aztec/src/event/event_interface.nr > compute_private_serialized_event_commitment
  */
 export function computePrivateEventCommitment(randomness: Fr, eventSelector: Fr, content: Fr[]): Promise<Fr> {
+  if (isPq1frSelected()) {
+    return pq1frHashAsync('EVENT_COMMITMENT', [randomness, eventSelector, ...content]);
+  }
   return poseidon2HashWithSeparator([randomness, eventSelector, ...content], DomainSeparator.EVENT_COMMITMENT);
 }
 
@@ -235,6 +252,9 @@ export function computeVarArgsHash(args: Fr[]): Promise<Fr> {
  * @returns Hash of the calldata.
  */
 export function computeCalldataHash(calldata: Fr[]): Promise<Fr> {
+  if (isPq1frSelected()) {
+    return pq1frHashAsync('PUBLIC_CALLDATA', calldata);
+  }
   return poseidon2HashWithSeparator(calldata, DomainSeparator.PUBLIC_CALLDATA);
 }
 
@@ -245,6 +265,9 @@ export function computeCalldataHash(calldata: Fr[]): Promise<Fr> {
  * @returns The hash
  */
 export function computePrivateContentHash(privateContent: Fr[]): Promise<Fr> {
+  if (isPq1frSelected()) {
+    return pq1frHashAsync('PRIVATE_CONTENT_HASH', privateContent);
+  }
   return poseidon2HashWithSeparator(privateContent, DomainSeparator.PRIVATE_CONTENT_HASH);
 }
 

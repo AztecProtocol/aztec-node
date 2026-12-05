@@ -1,5 +1,6 @@
 import { DomainSeparator, TX_REQUEST_LENGTH } from '@aztec-labs/constants';
 import { poseidon2HashWithSeparator } from '@aztec-labs/foundation/crypto/poseidon';
+import { isPq1frSelected, pq1frHashAsync } from '@aztec-labs/foundation/crypto/pq1fr';
 import { Fr } from '@aztec-labs/foundation/curves/bn254';
 import { BufferReader, serializeToBuffer, serializeToFields } from '@aztec-labs/foundation/serialize';
 import type { FieldsOf } from '@aztec-labs/foundation/types';
@@ -55,6 +56,15 @@ export class TxRequest {
    * left out so that a fee bump or a cancellation that reuses the salt produces the same nullifier.
    */
   computeProtocolNullifierValue(): Promise<Fr> {
+    if (isPq1frSelected()) {
+      // pq1-fr: the same preimage under the PROTOCOL_NULLIFIER domain (SPEC §7.1 generic rule).
+      return pq1frHashAsync('PROTOCOL_NULLIFIER', [
+        this.origin.toField(),
+        this.txContext.chainId,
+        this.txContext.version,
+        this.salt,
+      ]);
+    }
     return poseidon2HashWithSeparator(
       [this.origin.toField(), this.txContext.chainId, this.txContext.version, this.salt],
       DomainSeparator.PROTOCOL_NULLIFIER,
