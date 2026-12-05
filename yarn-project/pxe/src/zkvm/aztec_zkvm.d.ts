@@ -7,9 +7,9 @@ declare module '@aztec/zkvm' {
   /** A VM cell: an F128 element as an integer in [0, 2^128). */
   export type Cell = bigint;
 
-  /** Answers host calls (hint_host) during execute. Synchronous in ABI v0. */
+  /** Answers host calls (hint_host) during execute. Synchronous; ABI 3 passes the asking phase. */
   export interface HostCallbacks {
-    call(oracle: string, args: Cell[], replyLen: number): Cell[];
+    call(oracle: string, args: Cell[], replyLen: number, phase?: 'ACVM' | 'VM'): Cell[];
   }
 
   /** Witness streams not yet migrated to host calls, by stream name. */

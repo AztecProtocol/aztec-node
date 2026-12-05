@@ -9,6 +9,7 @@ import {
 } from '@aztec-labs/stdlib/proofs';
 import type { BlockHeader, PrivateExecutionResult, TxExecutionRequest } from '@aztec-labs/stdlib/tx';
 
+import type { ZkVmPxeContext } from './pxe_host_api.js';
 import type { ZkVmTxHostFactory, ZkVmTxProofOutput, ZkVmTxProver } from './zkvm_tx_prover.js';
 
 /** What the PXE needs to prove txs on the zkVM backend. */
@@ -44,6 +45,7 @@ export async function proveTxWithZkVm(
     txRequest: TxExecutionRequest;
     privateExecutionResult: PrivateExecutionResult;
     anchorBlockHeader: BlockHeader;
+    pxe?: ZkVmPxeContext;
   },
 ): Promise<ZkVmTxProvingOutput> {
   const host = await backend.hostFactory.open(args);

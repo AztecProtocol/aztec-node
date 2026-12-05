@@ -101,4 +101,26 @@ describe('ZkVmPackageTxProver', () => {
     expect(calls.prove).toEqual([{ logInvRate: undefined }]);
     expect(proof.sizeClass).toBe(0);
   });
+
+  it('runs a session prefetch before the proved execute, which the session then answers from it', async () => {
+    let prefetched: bigint[] | undefined;
+    const host: ZkVmTxHostSession = {
+      statement: () => statement,
+      prepare: run => {
+        // the prefetch run sees a miss marker; the session then holds the fetched reply
+        run({ call: () => [0n, 0n] });
+        prefetched = [5n, 6n];
+        return Promise.resolve();
+      },
+      call: () => {
+        if (!prefetched) {
+          throw new Error('not prefetched');
+        }
+        return prefetched;
+      },
+    };
+    const prover = new ZkVmPackageTxProver(fakeZkVm(new Uint8Array(32)), { program: 'tx.py', sizeClass: 0 });
+    const { proof } = await prover.prove(host);
+    expect([...proof.proof]).toEqual([5, 6, 0xaa]);
+  });
 });

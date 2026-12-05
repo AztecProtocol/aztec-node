@@ -1,0 +1,185 @@
+import { BlockNumber } from '@aztec-labs/foundation/branded-types';
+import { Fr } from '@aztec-labs/foundation/curves/bn254';
+import type { KeyStore } from '@aztec-labs/key-store';
+import { AztecAddress } from '@aztec-labs/stdlib/aztec-address';
+import type { AztecNode } from '@aztec-labs/stdlib/interfaces/client';
+import { NoteStatus } from '@aztec-labs/stdlib/note';
+import type { BlockHeader, TxExecutionRequest } from '@aztec-labs/stdlib/tx';
+
+import type { CapsuleStore } from '../storage/capsule_store/capsule_store.js';
+import type { ContractStore } from '../storage/contract_store/contract_store.js';
+import type { NoteStore } from '../storage/note_store/note_store.js';
+import type { ChangeSetId } from '../storage/staged_write_coordinator.js';
+
+/**
+ * What the PXE hands a zkVM host factory besides the tx (P2-real): its stores, key store and node client, in the
+ * operation the tx is proved in. A PXE-backed host answers every host call from these.
+ */
+export type ZkVmPxeContext = {
+  keyStore: KeyStore;
+  contractStore: ContractStore;
+  noteStore: NoteStore;
+  capsuleStore: CapsuleStore;
+  node: Pick<AztecNode, 'getNoteHashMembershipWitness' | 'getPublicDataWitness'>;
+  /** The change set of the proving operation (store reads see its staged writes). */
+  changeSetId: ChangeSetId;
+};
+
+/** A membership witness: leaf index, siblings leaf level first. */
+export type ZkVmPxeWitness = { leafIndex: bigint; siblingPath: bigint[] };
+
+/**
+ * The PXE as the PXE-backed host of `@aztec/zkvm-pxe-host` (leanVM-bake bindings/zkvm-js/pxe-host, `PxeApi`) reads
+ * it, values as bigints. Each member is one PXE call; see {@link createZkVmPxeHostApi}.
+ */
+export type ZkVmPxeHostApi = {
+  anchorHeader: {
+    blockNumber: number;
+    archiveRoot: bigint;
+    noteHashTreeRoot: bigint;
+    nullifierTreeRoot: bigint;
+    publicDataTreeRoot: bigint;
+  };
+  txRequest: {
+    origin: bigint;
+    chainId: bigint;
+    version: bigint;
+    authWitnesses: { requestHash: bigint; witness: bigint[] }[];
+    argsOfCalls: { hash: bigint; values: bigint[] }[];
+    capsules: { contract: bigint; slot: bigint; data: bigint[] }[];
+  };
+  account?: bigint;
+  getNotes(
+    contract: bigint,
+    storageSlot: bigint | undefined,
+    scope: bigint,
+  ): Promise<{ items: bigint[]; randomness: bigint; nonce: bigint; noteHash: bigint }[]>;
+  getContractInstance(address: bigint): Promise<
+    | {
+        currentContractClassId: bigint;
+        salt: bigint;
+        deployer: bigint;
+        initializationHash: bigint;
+        publicKeys: { npkMHash: bigint; ovpkMHash: bigint; tpkMHash: bigint; mspkMHash: bigint };
+      }
+    | undefined
+  >;
+  getContractClass(
+    classId: bigint,
+  ): Promise<{ artifactHash: bigint; privateFunctionsRoot: bigint; publicBytecodeCommitment: bigint } | undefined>;
+  getMasterNullifierSecretKey(account: bigint): Promise<bigint | undefined>;
+  getNoteHashMembershipWitness(blockNumber: number, leaf: bigint): Promise<ZkVmPxeWitness | undefined>;
+  getPublicDataWitness(blockNumber: number, leafSlot: bigint): Promise<ZkVmPxeWitness | undefined>;
+  getCapsule(contract: bigint, slot: bigint, scope: bigint): Promise<bigint[] | undefined>;
+};
+
+const big = (f: { toBigInt(): bigint }) => f.toBigInt();
+const addr = (v: bigint) => AztecAddress.fromBigIntUnsafe(v);
+
+/**
+ * Adapts the PXE (stores, key store, node client) and one tx (request, anchor header) to {@link ZkVmPxeHostApi}:
+ * - anchor header: `lastArchive.root` and the partial state roots of the synced anchor block;
+ * - tx request: origin, `txContext.{chainId, version}`, auth witnesses, args preimages (`argsOfCalls`), capsules;
+ * - notes: `NoteStore.getNotes` (ACTIVE, one scope; store order);
+ * - contract instances and classes: `ContractStore.getContractInstance` (its original class id) and
+ *   `ContractStore.getContractClassWithPreimage`;
+ * - the master nullifier(-hiding) secret key: `KeyStore.getAccountSecretKeys(account)`;
+ * - membership witnesses: `AztecNode.getNoteHashMembershipWitness` / `getPublicDataWitness` at the anchor block;
+ * - capsules: `CapsuleStore.getCapsule` in the proving operation's change set.
+ *
+ * `account` is the PXE account the program proves for (the notes' scope and the key owner); default the tx origin.
+ */
+export function createZkVmPxeHostApi(
+  pxe: ZkVmPxeContext,
+  tx: { txRequest: TxExecutionRequest; anchorBlockHeader: BlockHeader },
+  opts: { account?: AztecAddress } = {},
+): ZkVmPxeHostApi {
+  const h = tx.anchorBlockHeader;
+  const r = tx.txRequest;
+  const partial = h.state.partial;
+  return {
+    anchorHeader: {
+      blockNumber: h.getBlockNumber(),
+      archiveRoot: big(h.lastArchive.root),
+      noteHashTreeRoot: big(partial.noteHashTree.root),
+      nullifierTreeRoot: big(partial.nullifierTree.root),
+      publicDataTreeRoot: big(partial.publicDataTree.root),
+    },
+    txRequest: {
+      origin: big(r.origin),
+      chainId: big(r.txContext.chainId),
+      version: big(r.txContext.version),
+      authWitnesses: r.authWitnesses.map(a => ({ requestHash: big(a.requestHash), witness: a.witness.map(big) })),
+      argsOfCalls: r.argsOfCalls.map(a => ({ hash: big(a.hash), values: a.values.map(big) })),
+      capsules: r.capsules.map(c => ({
+        contract: big(c.contractAddress),
+        slot: big(c.storageSlot),
+        data: c.data.map(big),
+      })),
+    },
+    account: opts.account ? big(opts.account) : undefined,
+    async getNotes(contract, storageSlot, scope) {
+      const notes = await pxe.noteStore.getNotes(
+        {
+          contractAddress: addr(contract),
+          storageSlot: storageSlot === undefined ? undefined : new Fr(storageSlot),
+          status: NoteStatus.ACTIVE,
+          scopes: [addr(scope)],
+        },
+        pxe.changeSetId,
+      );
+      return notes.map(n => ({
+        items: n.note.items.map(big),
+        randomness: big(n.randomness),
+        nonce: big(n.noteNonce),
+        noteHash: big(n.noteHash),
+      }));
+    },
+    async getContractInstance(address) {
+      const i = await pxe.contractStore.getContractInstance(addr(address));
+      if (!i) {
+        return undefined;
+      }
+      return {
+        currentContractClassId: big(i.originalContractClassId),
+        salt: big(i.salt),
+        deployer: big(i.deployer),
+        initializationHash: big(i.initializationHash),
+        publicKeys: {
+          npkMHash: big(i.publicKeys.npkMHash),
+          ovpkMHash: big(i.publicKeys.ovpkMHash),
+          tpkMHash: big(i.publicKeys.tpkMHash),
+          mspkMHash: big(i.publicKeys.mspkMHash),
+        },
+      };
+    },
+    async getContractClass(classId) {
+      const c = await pxe.contractStore.getContractClassWithPreimage(new Fr(classId));
+      return (
+        c && {
+          artifactHash: big(c.artifactHash),
+          privateFunctionsRoot: big(c.privateFunctionsRoot),
+          publicBytecodeCommitment: big(c.publicBytecodeCommitment),
+        }
+      );
+    },
+    async getMasterNullifierSecretKey(account) {
+      if (!(await pxe.keyStore.hasAccount(addr(account)))) {
+        return undefined;
+      }
+      return big((await pxe.keyStore.getAccountSecretKeys(addr(account))).masterNullifierHidingSecretKey);
+    },
+    async getNoteHashMembershipWitness(blockNumber, leaf) {
+      const w = await pxe.node.getNoteHashMembershipWitness(BlockNumber(blockNumber), new Fr(leaf));
+      return w && { leafIndex: w.leafIndex, siblingPath: w.siblingPath.map(big) };
+    },
+    async getPublicDataWitness(blockNumber, leafSlot) {
+      const w = await pxe.node.getPublicDataWitness(BlockNumber(blockNumber), new Fr(leafSlot));
+      return w && { leafIndex: w.index, siblingPath: w.siblingPath.toFields().map(big) };
+    },
+    async getCapsule(contract, slot, scope) {
+      const c = await pxe.capsuleStore.getCapsule(addr(contract), new Fr(slot), pxe.changeSetId, addr(scope));
+      return c ? c.map(big) : undefined;
+    },
+  };
+}

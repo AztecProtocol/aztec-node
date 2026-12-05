@@ -844,7 +844,19 @@ export class PXE {
       reduced,
       cycles,
       timings: zkvmTimings,
-    } = await proveTxWithZkVm(this.zkvm!, { txRequest, privateExecutionResult, anchorBlockHeader });
+    } = await proveTxWithZkVm(this.zkvm!, {
+      txRequest,
+      privateExecutionResult,
+      anchorBlockHeader,
+      pxe: {
+        keyStore: this.keyStore,
+        contractStore: this.contractStore,
+        noteStore: this.noteStore,
+        capsuleStore: this.capsuleStore,
+        node: this.node,
+        changeSetId,
+      },
+    });
     const totalTime = totalMs();
     const proving = zkvmTimings.execute + zkvmTimings.prove + (zkvmTimings.verify ?? 0);
     const timings: ProvingTimings = {
