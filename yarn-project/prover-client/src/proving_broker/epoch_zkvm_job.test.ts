@@ -18,7 +18,10 @@ describe('epoch zkVM proving job', () => {
   let broker: TestBroker;
   let facade: BrokerCircuitProverFacade;
 
-  const prover: ServerCircuitProver = { proveEpochZkvm: (inputs, signal) => handler(inputs, signal) };
+  const prover: ServerCircuitProver = {
+    proveEpochZkvm: (inputs, signal) => handler(inputs, signal),
+    proveLeanVmMerge: () => Promise.reject(new Error('no merges here')),
+  };
   const makeInputs = (size = 1024) => new EpochZkvmProofInputs(randomBytes(size), new Buffer32(randomBytes(32)));
 
   beforeEach(async () => {

@@ -14,7 +14,13 @@ import {
   type ServerCircuitProver,
   makeProvingJobId,
 } from '@aztec-labs/stdlib/interfaces/server';
-import { type EpochZkvmProofInputs, type EpochZkvmProofResult, ProvingRequestType } from '@aztec-labs/stdlib/proofs';
+import {
+  type EpochZkvmProofInputs,
+  type EpochZkvmProofResult,
+  type LeanVmMergeInputs,
+  type LeanVmMergeResult,
+  ProvingRequestType,
+} from '@aztec-labs/stdlib/proofs';
 import { createHash } from 'node:crypto';
 
 import { InlineProofStore, type ProofStore } from './proof_store/index.js';
@@ -373,6 +379,20 @@ export class BrokerCircuitProverFacade implements ServerCircuitProver {
     return this.enqueueJob(
       this.generateId(ProvingRequestType.EPOCH_ZKVM_PROOF, inputs, epochNumber),
       ProvingRequestType.EPOCH_ZKVM_PROOF,
+      inputs,
+      epochNumber,
+      signal,
+    );
+  }
+
+  public proveLeanVmMerge(
+    inputs: LeanVmMergeInputs,
+    signal?: AbortSignal,
+    epochNumber?: EpochNumber,
+  ): Promise<LeanVmMergeResult> {
+    return this.enqueueJob(
+      this.generateId(ProvingRequestType.LEANVM_MERGE, inputs, epochNumber),
+      ProvingRequestType.LEANVM_MERGE,
       inputs,
       epochNumber,
       signal,

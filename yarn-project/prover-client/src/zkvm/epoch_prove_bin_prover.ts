@@ -4,7 +4,12 @@ import { type Logger, type LoggerBindings, createLogger } from '@aztec-labs/foun
 import { Timer } from '@aztec-labs/foundation/timer';
 import { ProvingError } from '@aztec-labs/stdlib/errors';
 import type { ServerCircuitProver } from '@aztec-labs/stdlib/interfaces/server';
-import { type EpochZkvmProofInputs, EpochZkvmProofResult } from '@aztec-labs/stdlib/proofs';
+import {
+  type EpochZkvmProofInputs,
+  EpochZkvmProofResult,
+  type LeanVmMergeInputs,
+  type LeanVmMergeResult,
+} from '@aztec-labs/stdlib/proofs';
 import { Buffer } from 'buffer';
 import { spawn } from 'child_process';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'fs/promises';
@@ -12,6 +17,7 @@ import { tmpdir } from 'os';
 import { basename, join } from 'path';
 
 import type { EpochProveConfig } from './config.js';
+import { LeanVmAggregatorBinProver, UnconfiguredLeanVmAggregator } from './leanvm_aggregator_bin_prover.js';
 
 const OUTPUT_TAIL_CHARS = 2000;
 const KILL_AFTER_ABORT_MS = 60_000;
@@ -23,7 +29,7 @@ type ScriptRun = { exitCode: number | null; output: string; spawnError?: Error }
  * writes the proof L1 takes to `<out dir>/proof`, the digest the program committed to `<out dir>/digest`, and prints a
  * `steps=<n>` line. The executable runs in its own process group, and an abort sends SIGINT to the group.
  */
-export class EpochProveBinProver implements ServerCircuitProver {
+export class EpochProveBinProver implements Pick<ServerCircuitProver, 'proveEpochZkvm'> {
   private readonly log: Logger;
 
   constructor(
@@ -127,7 +133,7 @@ export class EpochProveBinProver implements ServerCircuitProver {
 }
 
 /** The prover of a node without an epoch prover executable configured: every epoch job fails and says what to set. */
-export class UnconfiguredEpochProver implements ServerCircuitProver {
+export class UnconfiguredEpochProver implements Pick<ServerCircuitProver, 'proveEpochZkvm'> {
   public proveEpochZkvm(): Promise<EpochZkvmProofResult> {
     return Promise.reject(
       new ProvingError('Cannot prove the epoch: set EPOCH_PROVE_BIN_PATH to the epoch prover executable'),
@@ -135,11 +141,41 @@ export class UnconfiguredEpochProver implements ServerCircuitProver {
   }
 }
 
-/** Returns the prover that runs the configured executable, and a prover that rejects when none is configured. */
+/** The agent's prover: the epoch program through one executable, the leanVM aggregate's merges through another. */
+export class ZkvmProver implements ServerCircuitProver {
+  constructor(
+    private readonly epoch: Pick<ServerCircuitProver, 'proveEpochZkvm'>,
+    private readonly merges: Pick<ServerCircuitProver, 'proveLeanVmMerge'>,
+  ) {}
+
+  public proveEpochZkvm(inputs: EpochZkvmProofInputs, signal?: AbortSignal, epochNumber?: number) {
+    return this.epoch.proveEpochZkvm(inputs, signal, epochNumber);
+  }
+
+  public proveLeanVmMerge(
+    inputs: LeanVmMergeInputs,
+    signal?: AbortSignal,
+    epochNumber?: number,
+  ): Promise<LeanVmMergeResult> {
+    return this.merges.proveLeanVmMerge(inputs, signal, epochNumber);
+  }
+}
+
+/** Returns the prover that runs the configured executables; a job whose executable is not configured fails. */
 export function createZkvmProver(config: EpochProveConfig, bindings?: LoggerBindings): ServerCircuitProver {
-  return config.epochProveBinPath
+  const epoch = config.epochProveBinPath
     ? new EpochProveBinProver(config.epochProveBinPath, bindings)
     : new UnconfiguredEpochProver();
+  const merges =
+    config.leanVmAggregatorBinPath && config.leanVmAggregatorLib
+      ? new LeanVmAggregatorBinProver(
+          config.leanVmAggregatorBinPath,
+          config.leanVmAggregatorLib,
+          config.leanVmAggregatorThreads ?? 0,
+          bindings,
+        )
+      : new UnconfiguredLeanVmAggregator();
+  return new ZkvmProver(epoch, merges);
 }
 
 function tail(output: string): string {

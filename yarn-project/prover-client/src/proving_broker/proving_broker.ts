@@ -859,4 +859,8 @@ function proofTypeComparator(a: ProvingRequestType, b: ProvingRequestType): -1 |
  * Relative priority of each proof type. Proofs higher up on the list are more important and should be prioritized
  * over proofs lower on the list.
  */
-export const PROOF_TYPES_IN_PRIORITY_ORDER: ProvingRequestType[] = [];
+// Within an epoch, its aggregate's merges come before its epoch proof, which waits for their root anyway.
+export const PROOF_TYPES_IN_PRIORITY_ORDER: ProvingRequestType[] = [
+  ProvingRequestType.LEANVM_MERGE,
+  ProvingRequestType.EPOCH_ZKVM_PROOF,
+];

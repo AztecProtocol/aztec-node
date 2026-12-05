@@ -138,6 +138,10 @@ export class ProvingJobController {
         return await this.circuitProver.proveEpochZkvm(inputs, signal, this.epochNumber);
       }
 
+      case ProvingRequestType.LEANVM_MERGE: {
+        return await this.circuitProver.proveLeanVmMerge(inputs, signal, this.epochNumber);
+      }
+
       default: {
         const _exhaustive: never = type;
         return Promise.reject(new Error(`Invalid proof request type: ${type}`));
