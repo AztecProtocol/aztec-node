@@ -14,8 +14,9 @@ import { PostQuantumPublicKey } from '../keys/post_quantum_public_key.js';
  *
  * Handshake: `(K, ct) = ML-KEM-768.Encaps(ek)`, `H_ct = H_PQ_CT(ct as 36 Fields)`,
  * `S = H_PQ_PAIR(K_lo, K_hi, H_ct, recipient)`, `S_app = H_PQ_APP(S, app)`.
- * Handshake logs: 3 logs of `[j, H_ct, 13 ct Fields]`, each word masked with keystream word `15j + i` under
- * `H_PQ_HS_MASK(recipient)`; the registry pushes the nullifier `H_PQ_HS_NULLIFIER(S)`.
+ * Handshake logs: 3 logs of `[j, H_ct, 13 ct Fields]`, each word masked with handshake keystream (`PQ_HS_KS`) word
+ * `15j + i` under `H_PQ_HS_MASK(recipient)`; log `j` is tagged with `H_PQ_HS_TAG(recipient, j)` (raw, before
+ * `computeLogTag`); the registry pushes the nullifier `H_PQ_HS_NULLIFIER(S)`.
  * Message: `[salt, c_0..c_12, mac]`, `k = H_PQ_KEY(secret, salt)`, `c_j = w_j + ks_j`,
  * `mac = H_PQ_MAC(k, c..) + ks_13` (the keystream word after `c_12`, so the published mac is near-uniform mod r).
  */
@@ -123,9 +124,24 @@ export function pq1frHandshakeMaskKey(recipient: AztecAddress): Fr {
   return pq1frHash('PQ_HS_MASK', [recipient]);
 }
 
-/** Mask word `index`: keystream word `index` under `k_m`, so masked words are near-uniform mod r. */
+/** Handshake keystream word `i`: the message keystream's construction in its own domain, `PQ_HS_KS`. */
+export function pq1frHandshakeKeystream(k: Fr, i: number): Fr {
+  const lo = pq1frHash('PQ_HS_KS', [k, new Fr(2 * i)]).toBigInt();
+  const hi = pq1frHash('PQ_HS_KS', [k, new Fr(2 * i + 1)]).toBigInt();
+  return new Fr((lo + TWO_POW_128 * hi) % Fr.MODULUS);
+}
+
+/** Mask word `index`: handshake keystream word `index` under `k_m`, so masked words are near-uniform mod r. */
 export function pq1frHandshakeMask(recipient: AztecAddress, index: number): Fr {
-  return pq1frKeystream(pq1frHandshakeMaskKey(recipient), index);
+  return pq1frHandshakeKeystream(pq1frHandshakeMaskKey(recipient), index);
+}
+
+/**
+ * The raw tag of handshake log `j` to `recipient`; the registry emits log `j` under
+ * `computeLogTag(raw, NON_INTERACTIVE_HANDSHAKE_LOG_TAG)`, so the logs of one handshake have unrelated tags.
+ */
+export function pq1frHandshakeRawTag(recipient: AztecAddress, j: number): Fr {
+  return pq1frHash('PQ_HS_TAG', [recipient, new Fr(j)]);
 }
 
 /** The unmasked handshake log bodies: log `j` is `[j, H_ct, ct_{13j}..ct_{13j+12}]` (zero-padded). */
@@ -141,7 +157,7 @@ export function pq1frHandshakeLogBodies(hCt: Fr, ctFields: Fr[]): Fr[][] {
 export function pq1frHandshakeLogPayloads(recipient: AztecAddress, hCt: Fr, ctFields: Fr[]): Fr[][] {
   const k = pq1frHandshakeMaskKey(recipient);
   return pq1frHandshakeLogBodies(hCt, ctFields).map((body, j) =>
-    body.map((w, i) => w.add(pq1frKeystream(k, PQ1FR_HANDSHAKE_LOG_LEN * j + i))),
+    body.map((w, i) => w.add(pq1frHandshakeKeystream(k, PQ1FR_HANDSHAKE_LOG_LEN * j + i))),
   );
 }
 
@@ -153,8 +169,8 @@ export function pq1frUnmaskHandshakeLog(recipient: AztecAddress, payload: Fr[]):
   const k = pq1frHandshakeMaskKey(recipient);
   for (let j = 0; j < PQ1FR_HANDSHAKE_LOGS; j++) {
     const base = PQ1FR_HANDSHAKE_LOG_LEN * j;
-    if (payload[0].sub(pq1frKeystream(k, base)).equals(new Fr(j))) {
-      return { j, body: payload.map((w, i) => w.sub(pq1frKeystream(k, base + i))) };
+    if (payload[0].sub(pq1frHandshakeKeystream(k, base)).equals(new Fr(j))) {
+      return { j, body: payload.map((w, i) => w.sub(pq1frHandshakeKeystream(k, base + i))) };
     }
   }
   return undefined;

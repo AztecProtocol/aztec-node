@@ -113,7 +113,9 @@ export const PQ1FR_GENERIC_DOMAINS = {
   PQ_MAC: 14, // (k, c_0..c_12)
   PQ_SELF: 2, // (tsk_app, account): the pq1-fr self-send (address-derived) messaging secret
   PQ_HS_NULLIFIER: 1, // (S): pushed by the handshake registry, one handshake per pair secret
-  PQ_HS_MASK: 1, // (recipient): the key of the handshake log masks (keystream under PQ_KS)
+  PQ_HS_MASK: 1, // (recipient): the key of the handshake log masks (keystream under PQ_HS_KS)
+  PQ_HS_KS: 2, // (k_m, i): the handshake mask keystream, PQ_KS's construction in its own domain
+  PQ_HS_TAG: 2, // (recipient, j): the raw tag of handshake log j
 } as const satisfies Record<string, number | undefined>;
 
 /** A pq1-fr domain name: the SPEC table's, or a generic one. */

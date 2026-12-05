@@ -26,6 +26,7 @@ import {
   pq1frHandshakeMask,
   pq1frHandshakeMaskKey,
   pq1frHandshakeNullifier,
+  pq1frHandshakeRawTag,
   pq1frIsCanonicalCiphertext,
   pq1frKeystream,
   pq1frMacMask,
@@ -93,7 +94,7 @@ describe('pq1-fr notes v1', () => {
     expect(() => pq1frCiphertextFromFields(bad)).toThrow('Non-canonical');
   });
 
-  it('masks the handshake logs and derives the handshake nullifier like the reference', () => {
+  it('masks and tags the handshake logs and derives the handshake nullifier like the reference', async () => {
     const ct = frs(V.handshake.ct_fields);
     const hCt = fr(V.handshake.H_ct);
     expect(pq1frHandshakeNullifier(fr(V.handshake.S))).toEqual(fr(V.handshake.nullifier));
@@ -102,6 +103,13 @@ describe('pq1-fr notes v1', () => {
       frs(V.handshake.masks),
     );
     expect(pq1frHandshakeLogBodies(hCt, ct)).toEqual(V.handshake.log_bodies.map(frs));
+    for (let j = 0; j < 3; j++) {
+      const raw = pq1frHandshakeRawTag(recipient, j);
+      expect(raw).toEqual(fr(V.handshake.hs_raw_tags[j]));
+      expect(await computeLogTag(raw, DomainSeparator.NON_INTERACTIVE_HANDSHAKE_LOG_TAG)).toEqual(
+        fr(V.handshake.hs_tags[j]),
+      );
+    }
     const logs = pq1frHandshakeLogPayloads(recipient, hCt, ct);
     expect(logs).toEqual(V.handshake.logs.map(frs));
     logs.forEach((log, j) => {
