@@ -19,8 +19,8 @@ export class EpochBuilderService {
   ) {}
 
   /** Starts the binary on `socket` (a `.sock` path under 108 bytes) and connects to it. */
-  static async start(binary: string, socket: string, log: (message: string) => void = () => {}) {
-    const child = spawn(binary, ['--socket', socket], {
+  static async start(binary: string, socket: string, log: (message: string) => void = () => {}, args: string[] = []) {
+    const child = spawn(binary, ['--socket', socket, ...args], {
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     const exited = new Promise<never>((_, reject) => {

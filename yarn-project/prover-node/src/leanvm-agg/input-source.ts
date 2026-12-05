@@ -51,6 +51,54 @@ export class LeanVmAggInputSource implements EpochInputSource {
   }
 }
 
+/** The epoch input builder of the leanVM aggregate route, which takes the epoch's aggregate at its finish. */
+export interface AggregateTakingBuilder {
+  finish(
+    epoch: EpochNumber,
+    expected: readonly { number: CheckpointNumber; archive: { root: Fr } }[],
+    outPath: string,
+    options: { aggregatePath?: string },
+  ): Promise<{ outPath: string; digest: Buffer }>;
+  abort(epoch: EpochNumber): Promise<void>;
+}
+
+/**
+ * The epoch input of the aggregate route, built natively: the builder runs the leanVM aggregate route (its
+ * transactions carry their leanVM statements, no Chonk proof), and its finish takes the root of the epoch's merge tree
+ * as the input's tail. Nothing is transcoded. The builder verifies the aggregate against the epoch's statement before
+ * it writes the input.
+ */
+export class LeanVmNativeInputSource implements EpochInputSource {
+  constructor(
+    private readonly builder: AggregateTakingBuilder,
+    private readonly aggregator: Pick<LeanVmAggregator, 'getAggregate'>,
+  ) {}
+
+  public async finish(
+    epoch: EpochNumber,
+    expected: readonly { number: CheckpointNumber; archive: { root: Fr } }[],
+    outPath: string,
+  ): Promise<{ outPath: string; digest: Buffer }> {
+    const aggPath = `${outPath}.agg`;
+    try {
+      const aggregate = await this.aggregator.getAggregate(
+        epoch,
+        expected.map(c => ({ number: c.number, archiveRoot: c.archive.root.toString() })),
+      );
+      await writeFile(aggPath, aggregate);
+      const built = await this.builder.finish(epoch, expected, outPath, { aggregatePath: aggPath });
+      return { outPath, digest: built.digest };
+    } finally {
+      await rm(aggPath, { force: true });
+    }
+  }
+
+  /** Releases the builder's epoch; the aggregator keeps its nodes until the epoch expires. */
+  public abort(epoch: EpochNumber): Promise<void> {
+    return this.builder.abort(epoch);
+  }
+}
+
 /** Runs Turbo's `leanvm-agg-epoch-input-builder --chonk-input <in> --aggregate <agg> -o <out>`. */
 export function binaryTranscoder(binary: string): AggInputTranscoder {
   return (chonkInput, aggregate, outPath) =>

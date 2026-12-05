@@ -11,6 +11,7 @@ import { CdbIpcServer, PublicContractsDB } from '@aztec-labs/simulator/server';
 import type { ContractDataSource } from '@aztec-labs/stdlib/contract';
 import { type L1RollupConstants, getEpochAtSlot } from '@aztec-labs/stdlib/epoch-helpers';
 import type { WorldStateSynchronizer } from '@aztec-labs/stdlib/interfaces/server';
+import type { LeanVmProgramLibrary } from '@aztec-labs/stdlib/proofs';
 import type { Tx } from '@aztec-labs/stdlib/tx';
 import { Buffer } from 'buffer';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -49,6 +50,35 @@ export interface EpochInputFeederConfig {
   cdbForkId?: number;
   /** The prover id the epoch program commits to. Defaults to the first checkpoint's coinbase. */
   proverId?: EthAddress;
+  /**
+   * Runs the builder on the leanVM aggregate route (`--route leanvm-agg-v1a`): transactions carry their leanVM
+   * statements (`Tx.leanVmProof`) instead of Chonk proofs, and `finish` takes the epoch's aggregate.
+   */
+  leanVm?: LeanVmBuilderRoute;
+}
+
+/** The leanVM aggregate route of the builder. */
+export interface LeanVmBuilderRoute {
+  /** The client programs of the aggregate's key, in its library order. */
+  library: LeanVmProgramLibrary;
+  /** The aggregate's verification key directory (`key.txt`, `merge.hdr`). */
+  aggKeyDir: string;
+  /** The kernels' VK tree root (hex) a v1a statement's kernel id must be; the protocol's by default. */
+  vkTreeRoot?: string;
+}
+
+/** The builder's arguments for its route. */
+export function builderRouteArgs(leanVm: LeanVmBuilderRoute | undefined): string[] {
+  return leanVm
+    ? [
+        '--route',
+        'leanvm-agg-v1a',
+        '--agg-key',
+        leanVm.aggKeyDir,
+        '--vk-tree-root',
+        leanVm.vkTreeRoot ?? getVKTreeRoot().toString(),
+      ]
+    : [];
 }
 
 export interface EpochInputFeederDeps {
@@ -58,7 +88,12 @@ export interface EpochInputFeederDeps {
   log?: Logger;
   /** Replaces the builder process and the contract database server, for tests. */
   factories?: {
-    startService(binary: string, socket: string, log: (message: string) => void): Promise<EpochBuilderHandle>;
+    startService(
+      binary: string,
+      socket: string,
+      log: (message: string) => void,
+      args?: string[],
+    ): Promise<EpochBuilderHandle>;
     createCdbServer(): EpochBuilderCdbServer;
   };
 }
@@ -204,9 +239,10 @@ export class EpochInputFeeder {
     try {
       const log = (message: string) => this.log.verbose(message);
       const socket = join(this.scratch, 'b.sock');
+      const args = builderRouteArgs(this.config.leanVm);
       this.service = factories
-        ? await factories.startService(this.config.binary, socket, log)
-        : await EpochBuilderService.start(this.config.binary, socket, log);
+        ? await factories.startService(this.config.binary, socket, log, args)
+        : await EpochBuilderService.start(this.config.binary, socket, log, args);
     } catch (err) {
       await this.cleanup();
       throw err;
@@ -241,7 +277,7 @@ export class EpochInputFeeder {
     if (!feed?.opened) {
       return;
     }
-    const messages = [...txs].map(tx => txMessage(tx));
+    const messages = [...txs].map(tx => txMessage(tx, this.config.leanVm?.library));
     await feed.queue.put(async () => {
       for (const tx of messages) {
         if (feed.aborted) {
@@ -334,12 +370,14 @@ export class EpochInputFeeder {
   /**
    * Writes the input of the epoch's checkpoints, which must be exactly `expected` (numbers and archive roots, in
    * order). Throws `StaleEpochSessionError` if the epoch is not open or holds other checkpoints. The epoch stays open
-   * afterwards: release it with `abort`.
+   * afterwards: release it with `abort`. A builder on the leanVM route takes the epoch's aggregate proof from
+   * `aggregatePath`.
    */
   public async finish(
     epoch: EpochNumber,
     expected: readonly ExpectedCheckpoint[],
     outPath: string,
+    options: { aggregatePath?: string } = {},
   ): Promise<EpochInput> {
     const feed = this.feeds.get(epoch);
     if (!feed) {
@@ -358,7 +396,13 @@ export class EpochInputFeeder {
       }
       try {
         const finishTimer = new Timer();
-        const response = await this.api().finish({ epochId: feed.id, outPath, preflight: null, close: null });
+        const response = await this.api().finish({
+          epochId: feed.id,
+          outPath,
+          preflight: null,
+          close: null,
+          aggregatePath: options.aggregatePath ?? null,
+        });
         this.log.verbose(`Finished the builder's epoch ${epoch}`, {
           inputBytes: response.inputBytes,
           txs: response.txs,
@@ -485,7 +529,9 @@ export class EpochInputFeeder {
           epochId: feed.id,
           header: blockHeader(block.header),
           l1ToL2Messages: messagesPerBlock[i].map(field),
-          txs: block.body.txEffects.map(effect => txMessage(txs.get(effect.txHash.toString())!)),
+          txs: block.body.txEffects.map(effect =>
+            txMessage(txs.get(effect.txHash.toString())!, this.config.leanVm?.library),
+          ),
         });
         this.log.verbose(`Added block ${block.number} to the builder's epoch ${feed.epoch}`, {
           ...added,

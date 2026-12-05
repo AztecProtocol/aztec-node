@@ -38,6 +38,12 @@ With `PROVER_NODE_EPOCH_PROOF=zkvm` and `PROVER_NODE_LEANVM_AGGREGATE=1`, the pr
 
 **Migration**: none; off by default.
 
+### `PROVER_NODE_LEANVM_TX_PROOF`: the prover node builds the epoch input from leanVM client proofs
+
+With `PROVER_NODE_LEANVM_AGGREGATE=1` and `PROVER_NODE_LEANVM_TX_PROOF=1`, the prover node reads each tx's `leanVmProof` (statement and proof) instead of a Chonk proof. It merges those proofs with `LEANVM_MERGE` jobs, and the epoch input builder service runs the `leanvm-agg-v1a` route: each tx is sent as its program index and statement, and the epoch's aggregate is handed to the builder at finish. `PROVER_NODE_LEANVM_PROGRAM_IDS` lists the program ids (hex, comma separated) in the order of the aggregation key's program library. `PROVER_NODE_LEANVM_AGG_KEY_DIR` names the aggregation key, and `PROVER_NODE_LEANVM_VK_TREE_ROOT` overrides the VK tree root, which defaults to the node's. A tx whose program id is not in the list fails the epoch.
+
+**Migration**: none; off by default.
+
 ### `aztec start --prover-node --prover-broker` starts the broker in the prover node's process
 
 The combination was refused with "Starting a prover broker with --node, --sequencer, ... is not supported", because `--prover-node` implies `--node`. It now starts a prover node with an in-process proving broker, as `--prover-node` with `--prover-broker-url` already worked against a remote one. A broker next to `--sequencer`, `--p2p-bootstrap` or `--txe`, or next to a plain `--node` without `--prover-node`, is still refused.

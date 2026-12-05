@@ -63,6 +63,10 @@ export type SpecificProverNodeConfig = {
   proverNodeEpochBuilderBin?: string;
   proverNodeLeanVmAggregate?: boolean;
   proverNodeLeanVmAggInputBuilderBin?: string;
+  proverNodeLeanVmTxProof?: boolean;
+  proverNodeLeanVmProgramIds?: string;
+  proverNodeLeanVmAggKeyDir?: string;
+  proverNodeLeanVmVkTreeRoot?: string;
 };
 
 export const specificProverNodeConfigMappings: ConfigMappingsType<SpecificProverNodeConfig> = {
@@ -163,6 +167,33 @@ export const specificProverNodeConfigMappings: ConfigMappingsType<SpecificProver
     description:
       "Path of Turbo's leanvm-agg-epoch-input-builder, which writes the aggregate route's input. Required with " +
       'PROVER_NODE_LEANVM_AGGREGATE.',
+    defaultValue: undefined,
+  },
+  proverNodeLeanVmTxProof: {
+    env: 'PROVER_NODE_LEANVM_TX_PROOF',
+    description:
+      "With PROVER_NODE_LEANVM_AGGREGATE: read each transaction's leanVM client proof from its leanVmProof field, run " +
+      'the epoch input builder on the leanVM aggregate route (statements, not Chonk proofs) and give it the aggregate ' +
+      'at the finish. Without it the client proofs come from the earlier stub field and the input is transcoded.',
+    ...booleanConfigHelper(false),
+  },
+  proverNodeLeanVmProgramIds: {
+    env: 'PROVER_NODE_LEANVM_PROGRAM_IDS',
+    description:
+      "The leanVM client program ids (32-byte hex, comma-separated) in the aggregate key's library order. Required " +
+      'with PROVER_NODE_LEANVM_TX_PROOF.',
+    defaultValue: undefined,
+  },
+  proverNodeLeanVmAggKeyDir: {
+    env: 'PROVER_NODE_LEANVM_AGG_KEY_DIR',
+    description:
+      "The epoch aggregate's verification key directory, which the epoch input builder checks the aggregate with. " +
+      'Required with PROVER_NODE_LEANVM_TX_PROOF.',
+    defaultValue: undefined,
+  },
+  proverNodeLeanVmVkTreeRoot: {
+    env: 'PROVER_NODE_LEANVM_VK_TREE_ROOT',
+    description: "The kernel id (hex) the transactions' v1a statements carry. Defaults to the protocol's VK tree root.",
     defaultValue: undefined,
   },
 };

@@ -29,13 +29,19 @@ import type {
   Service,
   WorldStateSynchronizer,
 } from '@aztec-labs/stdlib/interfaces/server';
+import { LeanVmProgramLibrary, leanVmClientProofAccessor } from '@aztec-labs/stdlib/proofs';
 import { L1Metrics, type TelemetryClient, getTelemetryClient } from '@aztec-labs/telemetry-client';
 import { createPublicClient } from 'viem';
 
 import type { SpecificProverNodeConfig } from './config.js';
-import { EpochInputFeeder } from './epoch-builder/feeder.js';
+import { EpochInputFeeder, type LeanVmBuilderRoute } from './epoch-builder/feeder.js';
 import { SUBMIT_EPOCH_PROOF_REFERENCE_SEND } from './gas_constants.js';
-import { LeanVmAggInputSource, LeanVmAggregator, binaryTranscoder } from './leanvm-agg/index.js';
+import {
+  LeanVmAggInputSource,
+  LeanVmAggregator,
+  LeanVmNativeInputSource,
+  binaryTranscoder,
+} from './leanvm-agg/index.js';
 import { ProverNode } from './prover-node.js';
 import { ProverPublisherFactory } from './prover-publisher-factory.js';
 
@@ -91,7 +97,27 @@ export async function createProverNode(
   // Now create the prover client configuration from this.
   const proverClientConfig: ProverClientConfig = { ...config, proverId };
 
-  const epochInputFeeder = await createEpochInputFeeder(config, proverId, archiver, worldStateSynchronizer, log);
+  const leanVmLibrary =
+    config.proverNodeLeanVmAggregate && config.proverNodeLeanVmTxProof
+      ? LeanVmProgramLibrary.fromHexList(config.proverNodeLeanVmProgramIds ?? '')
+      : undefined;
+  const leanVmRoute = leanVmLibrary && {
+    library: leanVmLibrary,
+    aggKeyDir:
+      config.proverNodeLeanVmAggKeyDir ??
+      (() => {
+        throw new Error('PROVER_NODE_LEANVM_AGG_KEY_DIR must be set with PROVER_NODE_LEANVM_TX_PROOF');
+      })(),
+    vkTreeRoot: config.proverNodeLeanVmVkTreeRoot,
+  };
+  const epochInputFeeder = await createEpochInputFeeder(
+    config,
+    proverId,
+    archiver,
+    worldStateSynchronizer,
+    log,
+    leanVmRoute,
+  );
 
   const broker = deps.broker ?? (await createAndStartProvingBroker(config, telemetry));
 
@@ -99,7 +125,10 @@ export async function createProverNode(
   // client runs, and the epoch's input is the builder's with the aggregate in place of the transactions' proofs.
   let leanVmAggregator: LeanVmAggregator | undefined;
   let epochInputSource: EpochInputSource | undefined = epochInputFeeder;
-  if (epochInputFeeder && config.proverNodeLeanVmAggregate) {
+  if (epochInputFeeder && leanVmLibrary) {
+    leanVmAggregator = new LeanVmAggregator(() => prover.getFacade(), {}, leanVmClientProofAccessor(leanVmLibrary));
+    epochInputSource = new LeanVmNativeInputSource(epochInputFeeder, leanVmAggregator);
+  } else if (epochInputFeeder && config.proverNodeLeanVmAggregate) {
     if (!config.proverNodeLeanVmAggInputBuilderBin) {
       throw new Error('PROVER_NODE_LEANVM_AGG_INPUT_BUILDER_BIN must be set with PROVER_NODE_LEANVM_AGGREGATE');
     }
@@ -219,6 +248,7 @@ async function createEpochInputFeeder(
   archiver: Pick<Archiver, 'getL1Constants'> & ContractDataSource,
   worldState: Pick<WorldStateSynchronizer, 'getCommitted' | 'syncImmediate'>,
   log: Logger,
+  leanVm?: LeanVmBuilderRoute,
 ): Promise<EpochInputFeeder | undefined> {
   if (config.proverNodeEpochProof !== 'zkvm') {
     return undefined;
@@ -227,7 +257,7 @@ async function createEpochInputFeeder(
     throw new Error("PROVER_NODE_EPOCH_BUILDER_BIN must be set when PROVER_NODE_EPOCH_PROOF is 'zkvm'");
   }
   const feeder = new EpochInputFeeder(
-    { binary: config.proverNodeEpochBuilderBin, proverId },
+    { binary: config.proverNodeEpochBuilderBin, proverId, leanVm },
     { worldState, contractDataSource: archiver, l1Constants: await archiver.getL1Constants(), log },
   );
   await feeder.start();

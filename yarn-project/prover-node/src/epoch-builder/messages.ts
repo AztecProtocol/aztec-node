@@ -1,4 +1,5 @@
 import { Fr } from '@aztec-labs/foundation/curves/bn254';
+import { type LeanVmProgramLibrary, getNodeLeanVmTxProof } from '@aztec-labs/stdlib/proofs';
 import type { CheckpointHeader } from '@aztec-labs/stdlib/rollup';
 import type { BlockHeader, Tx } from '@aztec-labs/stdlib/tx';
 
@@ -66,16 +67,37 @@ export function checkpointHeader(h: CheckpointHeader): wire.CheckpointHeader {
   };
 }
 
-/** A transaction as the schema's `Tx`. */
-export function txMessage(tx: Tx): wire.Tx {
+/**
+ * A transaction as the schema's `Tx`. With `library` (a builder running the leanVM aggregate route), its leanVM
+ * statement and client program index instead of its Chonk proof: the builder takes the anchor header from its kernel
+ * public inputs, and the client proof itself goes to the aggregator.
+ */
+export function txMessage(tx: Tx, library?: LeanVmProgramLibrary): wire.Tx {
   return {
     isPublic: tx.data.forPublic !== undefined,
     publicInputs: tx.data.publicInputs().toFields().map(field),
-    proof: tx.chonkProof.fields.map(field),
+    proof: library ? [] : tx.chonkProof.fields.map(field),
+    leanVm: library ? leanVmMessage(tx, library) : null,
     calldata: tx.publicFunctionCalldata.map(c => ({
       hash: field(c.hash),
       values: c.values.map(field),
     })),
     contractClassLogFields: tx.contractClassLogFields.map(log => log.fields.map(field)),
   };
+}
+
+/** The schema's `LeanVmTx` of a transaction's `leanVmProof`: its statement and its program's library index. */
+export function leanVmMessage(tx: Tx, library: LeanVmProgramLibrary): wire.LeanVmTx {
+  const proof = getNodeLeanVmTxProof(tx);
+  if (!proof) {
+    throw new Error(
+      `Transaction ${tx.getTxHash()} carries no leanVM proof, and the epoch builder runs the leanVM route`,
+    );
+  }
+  const id = Buffer.isBuffer(proof.programId) ? proof.programId : proof.programId.toBuffer();
+  const program = library.indexOf(id);
+  if (program === undefined) {
+    throw new Error(`Transaction ${tx.getTxHash()}'s leanVM program ${id.toString('hex')} is not in the library`);
+  }
+  return { program, statement: proof.statement };
 }
