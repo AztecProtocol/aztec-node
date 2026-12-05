@@ -53,7 +53,27 @@ export interface KernelProverConfig {
    * the host session gives. It must match the program: the guest's public input is the digest of that statement.
    */
   zkvmStatementVersion?: ZkVmStatementVersion;
+  /**
+   * zkVM backend: `tx` proves the tx program only. `compiled-call` also proves the compiled program of one private call
+   * (`zkvmCompiledCallSelector`) and checks PXE-side that its public input is the ACIR_PUBLIC digest of the simulated
+   * PCPI; without a tx program, proving stops after that check (nodes take only v1a tx proofs). `compiled-tx` proves
+   * the tx with the Noir->leanVM compiler's composed program of the simulated calls (`options.zkvm.compiledTx`); the
+   * proof commits to the v1a statement the PXE builds from its own simulation. Prototype.
+   */
+  zkvmMode?: ZkVmMode;
+  /**
+   * zkVM compiled-tx mode: `<artifact name>.<function name>` of calls left out of the composed program (with their
+   * callees); their effects are then not in the tx. E.g. `HandshakeRegistry.non_interactive_handshake`.
+   */
+  zkvmCompiledTxStub?: string[];
+  /** zkVM compiled-call mode: selector (hex) of the call to prove, e.g. Token `transfer((Field),u128)`. */
+  zkvmCompiledCallSelector?: string;
 }
+
+/** Modes of the zkVM backend. */
+export const ZKVM_MODES = ['tx', 'compiled-call', 'compiled-tx'] as const;
+/** See {@link KernelProverConfig.zkvmMode}. */
+export type ZkVmMode = (typeof ZKVM_MODES)[number];
 
 /** Statement bindings the zkVM backend can build `Tx.data` for. */
 export const ZKVM_STATEMENT_BINDINGS = ['strict', 'digest-only'] as const;
@@ -190,6 +210,27 @@ export const pxeConfigMappings: ConfigMappingsType<PXEConfig> = {
     env: 'PXE_ZKVM_STATEMENT_VERSION',
     description: "zkVM backend: the tx program's TxStatement version, v1a (gen.py programs) or v3 (rev 4 programs)",
     ...enumConfigHelper([...ZKVM_STATEMENT_VERSIONS], 'v1a'),
+  },
+  zkvmMode: {
+    env: 'PXE_ZKVM_MODE',
+    description:
+      'zkVM backend: tx (tx program), compiled-call (also prove one compiled call, PXE-side check) or compiled-tx (the compiler composes the simulated calls into the tx program); prototype',
+    ...enumConfigHelper([...ZKVM_MODES], 'tx'),
+  },
+  zkvmCompiledCallSelector: {
+    env: 'PXE_ZKVM_COMPILED_CALL_SELECTOR',
+    description: 'zkVM compiled-call mode: function selector (hex) of the call to prove',
+  },
+  zkvmCompiledTxStub: {
+    env: 'PXE_ZKVM_COMPILED_TX_STUB',
+    description:
+      'zkVM compiled-tx mode: comma-separated Contract.function labels of calls left out of the composed program',
+    parseEnv: (val: string) =>
+      val
+        .split(',')
+        .map(s => s.trim())
+        .filter(s => s.length > 0),
+    defaultValue: [],
   },
   syncChainTip: {
     env: 'PXE_SYNC_CHAIN_TIP',

@@ -77,8 +77,8 @@ export interface ZkVmModule {
   execute(
     p: ZkVmProgramHandle,
     publicInput: [ZkVmCell, ZkVmCell],
-    host: ZkVmHostCallbacks,
-    side?: Record<string, ZkVmCell[]>,
+    host: ZkVmHostCallbacks | undefined,
+    side?: ZkVmStreams,
   ): { tape: Uint8Array; cycles: number };
   /**
    * Proves the program from a tape recorded by `execute`. `zk`: a zero-knowledge proof; `sizeClass`: in that size
@@ -87,11 +87,19 @@ export interface ZkVmModule {
   prove(
     p: ZkVmProgramHandle,
     tape: Uint8Array,
-    opts?: { logInvRate?: number; zk?: boolean; sizeClass?: number | string },
+    opts?: { logInvRate?: number; zk?: boolean; sizeClass?: number | string; side?: ZkVmStreams },
   ): Promise<Uint8Array>;
   /** Verifies a proof against a program id and a serialized statement. */
   verify(programId: Uint8Array, statement: Uint8Array, proof: Uint8Array): Promise<boolean>;
+  /**
+   * A compiled program's text witness (`name v ..` hint lines, `pub lo hi`) as encoded side streams and the public
+   * input. Needed by programs whose hints are not host calls (compiled-tx mode).
+   */
+  parseWitness?(witText: string): { side: Uint8Array; publicInput: [ZkVmCell, ZkVmCell] };
 }
+
+/** Witness streams not migrated to host calls, by stream name: each entry is one hint's cells. */
+export type ZkVmStreams = Record<string, ZkVmCell[][]> | Array<[string, ZkVmCell[][]]>;
 
 /**
  * One tx's host session: answers host calls from the PXE's stores and node client. Built by the PXE oracle bridge

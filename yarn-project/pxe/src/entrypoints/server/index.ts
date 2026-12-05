@@ -22,3 +22,6 @@ export { ContractClassService } from '../../contract/contract_class_service.js';
 export { type PxeCaches, createPxeCaches } from '../../pxe_caches.js';
 export { AnchoredContractData } from '../../contract_function_simulator/anchored_contract_data.js';
 export * from '../../zkvm/index.js';
+export { Noir2LeanCliModule, type Noir2LeanCliConfig, parseWitPublicInput } from '../../zkvm/compiled_call_cli.js';
+export { Noir2LeanComposeCli, type Noir2LeanComposeCliConfig } from '../../zkvm/compiled_tx_cli.js';
+export * from '../../zkvm/compiled_tx_guard.js';

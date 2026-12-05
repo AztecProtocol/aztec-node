@@ -60,7 +60,7 @@ function fakeZkVm(
       if (publicInput[0] !== expected[0] || publicInput[1] !== expected[1]) {
         throw new Error('public input mismatch');
       }
-      const reply = host.call('get_note', [1n], 2);
+      const reply = host!.call('get_note', [1n], 2);
       return { tape: Uint8Array.from(reply.map(Number)), cycles: 42 };
     },
     prove: (_p, tape, opts) => {
@@ -166,7 +166,7 @@ describe('ZkVmPackageTxProver statement versions', () => {
     const zkvm = fakeZkVm(new Uint8Array(32), undefined, [0n, 0n]);
     zkvm.execute = (_p, pi, host) => {
       publicInput = pi;
-      return { tape: Uint8Array.from(host.call('get_note', [1n], 2).map(Number)), cycles: 7 };
+      return { tape: Uint8Array.from(host!.call('get_note', [1n], 2).map(Number)), cycles: 7 };
     };
     const prover = new ZkVmPackageTxProver(zkvm, { program: 'tx.py', sizeClass: 1, statementVersion: 'v3' });
 
@@ -191,7 +191,7 @@ describe('ZkVmPackageTxProver statement versions', () => {
     const { proveTxWithZkVm } = await import('./prove_tx_zkvm.js');
     const zkvm = fakeZkVm(new Uint8Array(32));
     zkvm.execute = (_p, _pi, host) => ({
-      tape: Uint8Array.from(host.call('get_note', [1n], 2).map(Number)),
+      tape: Uint8Array.from(host!.call('get_note', [1n], 2).map(Number)),
       cycles: 7,
     });
     const prover = new ZkVmPackageTxProver(zkvm, { program: 'tx.py', sizeClass: 1, statementVersion: 'v3' });

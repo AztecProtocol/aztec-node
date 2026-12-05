@@ -847,6 +847,8 @@ export class PXE {
       reduced,
       cycles,
       timings: zkvmTimings,
+      compiledCall,
+      compiledTx,
     } = await proveTxWithZkVm(this.zkvm!, {
       txRequest,
       privateExecutionResult,
@@ -870,6 +872,28 @@ export class PXE {
       unaccounted: totalTime - (syncTime + proving),
     };
     this.log.debug(`zkVM proving completed in ${totalTime}ms`, { timings, zkvmTimings, cycles, stubbed });
+    if (compiledCall) {
+      this.log.info(`zkVM compiled call proved and bound to the simulated PCPI (PXE-side check)`, {
+        cycles: compiledCall.cycles,
+        proofBytes: compiledCall.proof.length,
+        pcpiFields: compiledCall.pcpiFields,
+        verified: compiledCall.verified,
+      });
+    }
+    if (compiledTx) {
+      this.log.info(`zkVM tx proved with the composed program of the simulated calls (compiled-tx)`, {
+        programId: compiledTx.programId,
+        D: compiledTx.D,
+        calls: compiledTx.calls,
+        dec: compiledTx.dec.dec,
+        decReason: compiledTx.dec.reason,
+        cycles: compiledTx.cycles,
+        proofBytes: compiledTx.proofBytes,
+        sizeClass: compiledTx.sizeClass,
+        composeMs: compiledTx.timings.compose,
+        workDir: compiledTx.composed.dir,
+      });
+    }
     if (reduced.length > 0) {
       this.log.warn(`zkVM tx data carries ${reduced.length} statement values reduced mod r (digest-only binding)`, {
         fields: reduced.map(r => r.field),
