@@ -6,8 +6,10 @@ import {
   LeanVmTxProof,
   encodeLeanVmStatementV1a,
   encodeLeanVmStatementV2,
+  encodeLeanVmStatementV3,
   leanVmStatementFromKernel,
   leanVmStatementV2FromKernel,
+  leanVmStatementV3FromKernel,
 } from '@aztec-labs/stdlib/proofs';
 import { Tx } from '@aztec-labs/stdlib/tx';
 import { Buffer } from 'buffer';
@@ -48,6 +50,32 @@ function txWithV2Statement(mutateTx?: (tx: Tx) => void): Tx {
   end.nullifiers[1] = new Fr(42n);
   const stmt = encodeLeanVmStatementV2(
     leanVmStatementV2FromKernel(base.data, { anchorHash: 1n, kernelId: 2n }, LEANVM_KEY_PREFIX_V1),
+  );
+  const proof = new LeanVmTxProof(LEANVM_TX_PROOF_VERSION, 1, PROGRAM_ID, stmt, Buffer.alloc(1000, 1));
+  const tx = new Tx(
+    base.txHash,
+    base.data,
+    base.chonkProof,
+    base.contractClassLogFields,
+    base.publicFunctionCalldata,
+    proof,
+  );
+  mutateTx?.(tx);
+  return tx;
+}
+
+/** A tx carrying a v3 statement built from its own kernel public inputs; `mutateTx` then changes the tx only. */
+function txWithV3Statement(mutateTx?: (tx: Tx) => void): Tx {
+  const base = Tx.random();
+  const end = base.data.forRollup!.end;
+  end.nullifiers[0] = new Fr(41n);
+  end.nullifiers[1] = new Fr(42n);
+  base.data.expirationTimestamp = 1_800_000_000n;
+  const stmt = encodeLeanVmStatementV3(
+    leanVmStatementV3FromKernel(
+      base.data,
+      times(25, i => BigInt(i + 1)),
+    ),
   );
   const proof = new LeanVmTxProof(LEANVM_TX_PROOF_VERSION, 1, PROGRAM_ID, stmt, Buffer.alloc(1000, 1));
   const tx = new Tx(
@@ -126,6 +154,18 @@ describe('LeanVmVerifier (mock native verifier)', () => {
     expect((await v.verifyProof(swapped)).valid).toBe(false);
     expect((await v.verifyProof(dropped)).valid).toBe(false);
     expect(calls).toHaveLength(0);
+  });
+
+  it('binds a v3 statement item by item, before verifying the proof', async () => {
+    const { native, calls } = mockNative(true);
+    const v = LeanVmVerifier.fromNative(native, [{ source: 'p.py', classes: [1] }], programsFile());
+    expect((await v.verifyProof(txWithV3Statement())).valid).toBe(true);
+    const swapped = txWithV3Statement(tx => {
+      const n = tx.data.forRollup!.end.nullifiers;
+      [n[0], n[1]] = [n[1], n[0]];
+    });
+    expect((await v.verifyProof(swapped)).valid).toBe(false);
+    expect(calls).toHaveLength(1);
   });
 
   it('refuses the fr1 key set with an addon that cannot switch keys', () => {
