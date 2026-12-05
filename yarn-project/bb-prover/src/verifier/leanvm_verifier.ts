@@ -46,7 +46,10 @@ export interface LeanVmProgramConfig {
   minLog?: number;
   /** Allowed size-class ids (1 = c20, 2 = c21). Empty admits any proof and needs LEANVM_ALLOW_ANY_PROOF=1. */
   classes: number[];
-  /** Optional: the id the operator expects; loading fails if the compiled program's id differs. */
+  /**
+   * Optional: the id the operator expects; loading fails if the compiled program's id differs.
+   * Under a size-class policy (non-empty `classes`) this must be the classed program id (the id of the classed build).
+   */
   expectedId?: string;
 }
 
