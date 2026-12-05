@@ -1,6 +1,6 @@
 import type { GrumpkinScalar } from '@aztec-labs/foundation/curves/grumpkin';
 import type { Fr } from '@aztec-labs/foundation/curves/bn254';
-import type { PostQuantumPublicKey, PublicKey } from '@aztec-labs/stdlib/keys';
+import { type PostQuantumPublicKey, type PublicKey, derivePq1frKeys } from '@aztec-labs/stdlib/keys';
 
 /**
  * The four master privacy secret keys the key store holds for an account: the nullifier-hiding, incoming-viewing,
@@ -37,3 +37,19 @@ export type Pq1frAccountKeys = {
   mspkMHash: Fr;
   fbpkMHash: Fr;
 };
+
+/**
+ * The {@link Pq1frAccountKeys} a key store holds for the account with secret `secretKey` (`aztec_state/pq1fr/SPEC.md`
+ * §4): the pq1-fr counterpart of `deriveKeys`. The message-signing secret is derived only to hash it and is not returned.
+ */
+export function pq1frAccountKeysFromSecret(secretKey: Fr): Pq1frAccountKeys {
+  const keys = derivePq1frKeys(secretKey);
+  return {
+    masterNullifierSecretKey: keys.masterNullifierSecretKey,
+    masterOutgoingViewingSecretKey: keys.masterOutgoingViewingSecretKey,
+    masterTaggingSecretKey: keys.masterTaggingSecretKey,
+    postQuantumKeyPair: keys.postQuantumKeyPair,
+    mspkMHash: keys.publicKeys.mspkMHash,
+    fbpkMHash: keys.publicKeys.fbpkMHash,
+  };
+}

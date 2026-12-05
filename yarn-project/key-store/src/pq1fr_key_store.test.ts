@@ -7,7 +7,7 @@ import { PostQuantumPublicKey, derivePq1frMasterSecret } from '@aztec-labs/stdli
 
 import { Buffer } from 'buffer';
 
-import type { Pq1frAccountKeys } from './account_privacy_keys.js';
+import { type Pq1frAccountKeys, pq1frAccountKeysFromSecret } from './account_privacy_keys.js';
 import { KeyStore } from './key_store.js';
 
 // The `contract` vector of aztec_state/pq1fr/vectors.json (sk 0x5ec2e7, stand-in ek bytes (7 i) & 0xff) and values
@@ -87,6 +87,19 @@ describe('KeyStore with pq1-fr accounts', () => {
     await expect(keyStore.getAccountSecretKeys(address)).rejects.toThrow('is a pq1-fr account');
     await expect(keyStore.getMasterSecretKey(NPK_M_HASH)).rejects.toThrow('is a pq1-fr account');
     expect((await keyStore.getAppOutgoingViewingSecretKey(address, APP)).toString()).toBe(APP_KEYS.ov);
+  });
+
+  it('registers an account from its secret alone, with the public keys derivePq1frKeys gives', async () => {
+    const keyStore = new KeyStore(await openTmpStore('test'));
+    const keys = pq1frAccountKeysFromSecret(SK);
+    const { address, publicKeys } = await keyStore.addPq1frAccount(keys, PARTIAL_ADDRESS);
+
+    expect(publicKeys.npkMHash).toEqual(NPK_M_HASH);
+    expect(publicKeys.ovpkMHash).toEqual(OVPK_M_HASH);
+    expect(publicKeys.tpkMHash).toEqual(TPK_M_HASH);
+    expect(publicKeys.mspkMHash).toEqual(MSPK_M_HASH);
+    expect(await keyStore.isPq1frAccount(address)).toBe(true);
+    expect((await keyStore.getKeyValidationRequest(NPK_M_HASH, APP)).skApp.toString()).toBe(APP_KEYS.n);
   });
 
   it('refuses a stored secret that does not match its public key hash', async () => {
