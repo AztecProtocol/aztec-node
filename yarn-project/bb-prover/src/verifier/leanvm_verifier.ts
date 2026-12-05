@@ -206,9 +206,15 @@ export function leanVmVerifierConfigFromEnv(
   if (binding === 'digest-only' && env.LEANVM_ALLOW_DIGEST_ONLY !== '1') {
     throw new Error('LEANVM_STATEMENT_BINDING=digest-only needs LEANVM_ALLOW_DIGEST_ONLY=1 (tests only)');
   }
-  const keys = env.LEANVM_KEYS ?? 'v1';
+  // A pq1fr node (AZTEC_PROTOCOL_HASH=pq1fr) hashes statements with the pq1-fr keys, so that is the default there and a
+  // pq1fr node set to the v1 keys is refused: every statement's D would differ from the one its proof commits to.
+  const pq1fr = env.AZTEC_PROTOCOL_HASH === 'pq1fr';
+  const keys = env.LEANVM_KEYS ?? (pq1fr ? 'fr1' : 'v1');
   if (keys !== 'v1' && keys !== 'fr1') {
     throw new Error(`LEANVM_KEYS must be v1 or fr1, got ${keys}`);
+  }
+  if (pq1fr && keys !== 'fr1') {
+    throw new Error('AZTEC_PROTOCOL_HASH=pq1fr needs LEANVM_KEYS=fr1 (or LEANVM_KEYS unset)');
   }
   return {
     leanVmVerifierAddonPath: addon,

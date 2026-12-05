@@ -133,6 +133,15 @@ describe('leanVmVerifierConfigFromEnv', () => {
     expect(ok?.leanVmStatementBinding).toBe('digest-only');
     expect(leanVmVerifierConfigFromEnv({})).toBeUndefined();
   });
+
+  it('takes the pq1-fr keys by default under AZTEC_PROTOCOL_HASH=pq1fr and refuses the v1 keys there', () => {
+    expect(leanVmVerifierConfigFromEnv(base)?.leanVmKeys).toBe('v1');
+    expect(leanVmVerifierConfigFromEnv({ ...base, AZTEC_PROTOCOL_HASH: 'pq1fr' })?.leanVmKeys).toBe('fr1');
+    expect(() => leanVmVerifierConfigFromEnv({ ...base, AZTEC_PROTOCOL_HASH: 'pq1fr', LEANVM_KEYS: 'v1' })).toThrow(
+      'LEANVM_KEYS=fr1',
+    );
+    expect(leanVmVerifierConfigFromEnv({ ...base, LEANVM_KEYS: 'fr1' })?.leanVmKeys).toBe('fr1');
+  });
 });
 
 describe('LeanVmVerifier (mock native verifier)', () => {
