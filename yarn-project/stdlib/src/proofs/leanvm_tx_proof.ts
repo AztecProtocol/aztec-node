@@ -7,8 +7,9 @@ import { Buffer } from 'buffer';
 export const LEANVM_TX_PROOF_VERSION = 1;
 /** Largest proof a node takes (a heavy zero-knowledge tx proof is ~0.4 MB). Matches leanVM-bake `node_verifier`. */
 export const LEANVM_MAX_PROOF_BYTES = 1 << 20;
-/** Largest tx statement a node takes (a v1a statement is ~1 KB plus logs). Matches leanVM-bake `node_verifier`. */
-export const LEANVM_MAX_STATEMENT_BYTES = 64 << 10;
+/** Largest tx statement a node takes (a full v3 statement, every group at its cap, is ~85 KB). Matches leanVM-bake
+ * `node_verifier::MAX_STATEMENT_BYTES`. */
+export const LEANVM_MAX_STATEMENT_BYTES = 128 << 10;
 
 /**
  * A leanVM client proof for a tx (integration plan N1).

@@ -92,6 +92,9 @@ export class LeanVmVerifier implements ClientProtocolCircuitVerifier {
     private readonly keyPrefix: string,
   ) {}
 
+  /** Program id (hex) -> the size classes its proofs may announce (empty: any proof, tests only). */
+  private readonly classesById = new Map<string, number[]>();
+
   /** Load the addon and the configured programs. Throws when a program fails to load or its id is unexpected. */
   static new(config: LeanVmVerifierConfig): LeanVmVerifier {
     const native = loadLeanVmNativeVerifier(config.leanVmVerifierAddonPath);
@@ -129,6 +132,7 @@ export class LeanVmVerifier implements ClientProtocolCircuitVerifier {
       if (p.expectedId && p.expectedId.replace(/^0x/, '').toLowerCase() !== id) {
         throw new Error(`leanVM program ${p.source} compiled to id ${id}, expected ${p.expectedId}`);
       }
+      verifier.classesById.set(id, p.classes);
       verifier.logger.info(`Accepting leanVM tx program ${id}`, { source: p.source, classes: p.classes });
     }
     if (binding === 'digest-only') {
@@ -151,6 +155,15 @@ export class LeanVmVerifier implements ClientProtocolCircuitVerifier {
     const p = tx.leanVmProof;
     if (p.isEmpty()) {
       return refuse('no leanVM proof');
+    }
+    // Cheap refusals before any hashing. The tx's sizeClass is the sender's claim: the proof's own announced class is
+    // what the native verifier holds to the program's policy, so this only drops txs that could not pass anyway.
+    const classes = this.classesById.get(p.programId.toString('hex'));
+    if (!classes) {
+      return refuse('unknown program');
+    }
+    if (classes.length > 0 && !classes.includes(p.sizeClass)) {
+      return refuse(`size class ${p.sizeClass} not accepted for this program`);
     }
     if (this.binding === 'strict') {
       let mismatches: string[];
