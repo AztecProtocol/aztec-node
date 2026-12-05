@@ -1,6 +1,8 @@
 import { DomainSeparator } from '@aztec-labs/constants';
 import { padArrayEnd } from '@aztec-labs/foundation/collection';
+import { blake3, blake3Keyed } from '@aztec-labs/foundation/crypto/blake3';
 import { poseidon2HashWithSeparator } from '@aztec-labs/foundation/crypto/poseidon';
+import { PQ1FR_PREFIX, isPq1frSelected, pq1frT253 } from '@aztec-labs/foundation/crypto/pq1fr';
 import { Fr } from '@aztec-labs/foundation/curves/bn254';
 import type { Tuple } from '@aztec-labs/foundation/serialize';
 import { FunctionCall, FunctionType } from '@aztec-labs/stdlib/abi';
@@ -80,6 +82,9 @@ export class EncodedAppEntrypointCalls implements EncodedCalls {
    * @returns The hash of the payload
    */
   hash() {
+    if (isPq1frSelected()) {
+      return Promise.resolve(pq1frSeparatorHash(this.toFields(), this.domainSeparator));
+    }
     return poseidon2HashWithSeparator(this.toFields(), this.domainSeparator);
   }
 
@@ -145,4 +150,20 @@ export async function encode(calls: FunctionCall[]): Promise<EncodedCalls> {
     encodedFunctionCalls,
     hashedArguments,
   };
+}
+
+/**
+ * The pq1-fr hash aztec-nr (pq1-fr rev 4) computes for `poseidon2_hash_with_separator(fields, separator)` when the
+ * separator has no SPEC-renamed domain: the generic rule (SPEC rev 2 §7.1), domain = the separator's name without
+ * `DOM_SEP__`, `T253(BLAKE3.keyed_hash(BLAKE3("aztec-pq/fr1/" || name), LE32(fields)))`. The entrypoint payloads
+ * (`SIGNATURE_PAYLOAD`) take this path; foundation's pq1-fr domain list does not name them.
+ */
+function pq1frSeparatorHash(fields: Fr[], separator: number): Fr {
+  const name = DomainSeparator[separator as DomainSeparator] as string | undefined;
+  if (!name) {
+    throw new Error(`pq1-fr: no domain for separator ${separator}`);
+  }
+  const key = blake3(Buffer.from(PQ1FR_PREFIX + name));
+  const msg = Buffer.concat(fields.map(f => Buffer.from(f.toBuffer()).reverse()));
+  return new Fr(pq1frT253(blake3Keyed(key, msg)));
 }

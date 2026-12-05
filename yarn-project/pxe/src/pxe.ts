@@ -7,7 +7,7 @@ import { type Logger, type LoggerBindings, createLogger } from '@aztec-labs/foun
 import { allToCompletion } from '@aztec-labs/foundation/promise';
 import { Timer } from '@aztec-labs/foundation/timer';
 import { KeyStore } from '@aztec-labs/key-store';
-import type { AccountPrivacyKeys, AccountPrivacySecretKeys } from '@aztec-labs/key-store';
+import type { AccountPrivacyKeys, AccountPrivacySecretKeys, Pq1frAccountKeys } from '@aztec-labs/key-store';
 import type { AztecAsyncKVStore } from '@aztec-labs/kv-store';
 import { type ProtocolContractsProvider, protocolContractNames } from '@aztec-labs/protocol-contracts';
 import type { CircuitSimulator } from '@aztec-labs/simulator/client';
@@ -1014,6 +1014,29 @@ export class PXE {
       this.log.debug(`Registered account\n ${accountCompleteAddress.toReadableString()}`);
     }
 
+    await this.addressStore.addCompleteAddress(accountCompleteAddress);
+    return accountCompleteAddress;
+  }
+
+  /**
+   * Registers a pq1-fr account (`AZTEC_PROTOCOL_HASH=pq1fr`): Field master secrets, the ML-KEM-768 incoming viewing
+   * key pair, and the message-signing and fallback key hashes, stored by the key store's `addPq1frAccount`. The
+   * address is the pq1-fr hash chain over the six key hashes and the partial address.
+   *
+   * Does nothing if the account is already registered.
+   *
+   * @param keys - The account's pq1-fr keys.
+   * @param partialAddress - The partial address of the account contract.
+   * @returns The complete address of the account.
+   */
+  public async registerPq1frAccount(keys: Pq1frAccountKeys, partialAddress: PartialAddress): Promise<CompleteAddress> {
+    const accounts = await this.keyStore.getAccounts();
+    const accountCompleteAddress = await this.keyStore.addPq1frAccount(keys, partialAddress);
+    if (accounts.some(a => a.equals(accountCompleteAddress.address))) {
+      this.log.info(`pq1-fr account ${accountCompleteAddress.address.toString()} already registered.`);
+      return accountCompleteAddress;
+    }
+    this.log.info(`Registered pq1-fr account ${accountCompleteAddress.address.toString()}`);
     await this.addressStore.addCompleteAddress(accountCompleteAddress);
     return accountCompleteAddress;
   }

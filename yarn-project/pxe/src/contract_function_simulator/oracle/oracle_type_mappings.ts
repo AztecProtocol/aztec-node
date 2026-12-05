@@ -14,6 +14,7 @@ import {
 } from '@aztec-labs/constants';
 import { BlockNumber, type SlotNumber } from '@aztec-labs/foundation/branded-types';
 import { padArrayEnd, times } from '@aztec-labs/foundation/collection';
+import { isPq1frSelected } from '@aztec-labs/foundation/crypto/pq1fr';
 import { Fr } from '@aztec-labs/foundation/curves/bn254';
 import { EthAddress } from '@aztec-labs/foundation/eth-address';
 import { FieldReader } from '@aztec-labs/foundation/serialize';
@@ -379,14 +380,29 @@ export const KEY_VALIDATION_REQUEST: TypeMapping<KeyValidationRequest> = STRUCT<
   { name: 'skApp', type: FIELD },
 ]);
 
-export const PUBLIC_KEYS: TypeMapping<PublicKeys> = STRUCT([
-  { name: 'npkMHash', type: FIELD },
-  { name: 'ivpkM', type: POINT },
-  { name: 'ovpkMHash', type: FIELD },
-  { name: 'tpkMHash', type: FIELD },
-  { name: 'mspkMHash', type: FIELD },
-  { name: 'fbpkMHash', type: FIELD },
-]);
+/**
+ * Aztec.nr's `PublicKeys`. Under `AZTEC_PROTOCOL_HASH=pq1fr` (read once, when this module loads) it is the pq1-fr
+ * six-hash struct, `ivpk_m_hash` in place of the `ivpk_m` point (SPEC §4), as the pq1-fr aztec-nr build declares it.
+ */
+export const PUBLIC_KEYS: TypeMapping<PublicKeys> = STRUCT(
+  isPq1frSelected()
+    ? [
+        { name: 'npkMHash', type: FIELD },
+        { name: 'ivpkMHash', type: FIELD },
+        { name: 'ovpkMHash', type: FIELD },
+        { name: 'tpkMHash', type: FIELD },
+        { name: 'mspkMHash', type: FIELD },
+        { name: 'fbpkMHash', type: FIELD },
+      ]
+    : [
+        { name: 'npkMHash', type: FIELD },
+        { name: 'ivpkM', type: POINT },
+        { name: 'ovpkMHash', type: FIELD },
+        { name: 'tpkMHash', type: FIELD },
+        { name: 'mspkMHash', type: FIELD },
+        { name: 'fbpkMHash', type: FIELD },
+      ],
+);
 
 export const CONTRACT_INSTANCE: TypeMapping<ContractInstancePreimage> = STRUCT<ContractInstancePreimage>([
   { name: 'salt', type: FIELD },
