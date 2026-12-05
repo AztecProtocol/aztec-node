@@ -16,3 +16,4 @@ export * from './debug_log.js';
 export * from './debug_log_store.js';
 export * from './tag.js';
 export * from './siloed_tag.js';
+export * from './pq1fr_notes.js';

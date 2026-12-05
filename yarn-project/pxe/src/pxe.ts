@@ -1209,6 +1209,10 @@ export class PXE {
    * this PXE, since the derivation needs its keys.
    */
   async #deriveHandshakeSecret(recipient: AztecAddress, ephPk: Fr): Promise<Point> {
+    if (await this.keyStore.isPq1frAccount(recipient)) {
+      // pq1-fr handshakes are ML-KEM encapsulations, discovered onchain through the HandshakeRegistry sync.
+      throw new Error(`Recipient ${recipient} is a pq1-fr account: an ECDH handshake secret cannot be derived for it.`);
+    }
     let ephPkPoint: Point;
     try {
       ephPkPoint = await Point.fromXAndSign(ephPk, true);

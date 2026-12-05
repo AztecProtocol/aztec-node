@@ -14,12 +14,14 @@ import {
 import { AztecAddress } from '@aztec-labs/stdlib/aztec-address';
 import { siloNullifier } from '@aztec-labs/stdlib/hash';
 import { PrivateContextInputs } from '@aztec-labs/stdlib/kernel';
+import { PostQuantumPublicKey } from '@aztec-labs/stdlib/keys';
 import {
   ContractClassLog,
   ContractClassLogFields,
   MessagingSecret,
   type OnchainDeliveryMode,
   type TaggingIndexRange,
+  pq1frEncapsulate,
 } from '@aztec-labs/stdlib/logs';
 import { Note } from '@aztec-labs/stdlib/note';
 import {
@@ -269,13 +271,28 @@ export class PrivateExecutionOracle extends UtilityExecutionOracle implements IP
       case 'address-derived': {
         const secret = await this.#computeAddressDerivedSecret(sender, recipient);
         if (secret === undefined) {
-          // Callers must validate the recipient before reaching here, so an invalid one is unexpected.
-          throw new Error(`Cannot derive an address-derived messaging secret for invalid recipient ${recipient}`);
+          // Callers must validate the recipient before reaching here, so an invalid one is unexpected. A pq1-fr sender
+          // has an address-derived secret with itself only.
+          throw new Error(
+            (await this.keyStore.isPq1frAccount(sender))
+              ? `Cannot derive an address-derived messaging secret from pq1-fr sender ${sender} to recipient ${recipient}: only a self-send has one`
+              : `Cannot derive an address-derived messaging secret for invalid recipient ${recipient}`,
+          );
         }
         return { type: 'unconstrained-secret', secret };
       }
       case 'recipient-tsk': {
         assertAllowedScope(recipient, this.scopes);
+        if (await this.keyStore.isPq1frAccount(recipient)) {
+          const tskApp = await this.keyStore.getPq1frAppSecretKey(recipient, this.contractAddress, 't');
+          const messagingSecret = MessagingSecret.computeFromPq1frRecipientTskApp(
+            tskApp,
+            this.contractAddress,
+            recipient,
+            deliveryMode,
+          );
+          return { type: 'recipient-tsk', secret: messagingSecret.secret };
+        }
         const recipientTsk = await this.keyStore.getMasterTaggingSecretKey(recipient);
         const messagingSecret = await MessagingSecret.computeFromRecipientTsk(
           recipientTsk,
@@ -327,6 +344,15 @@ export class PrivateExecutionOracle extends UtilityExecutionOracle implements IP
   async #computeAddressDerivedSecret(sender: AztecAddress, recipient: AztecAddress): Promise<Fr | undefined> {
     assertAllowedScope(sender, this.scopes);
 
+    // A pq1-fr account has an address-derived secret with itself only (its address is a hash, not a point).
+    if (await this.keyStore.isPq1frAccount(sender)) {
+      if (!sender.equals(recipient)) {
+        return undefined;
+      }
+      const tskApp = await this.keyStore.getPq1frAppSecretKey(sender, this.contractAddress, 't');
+      return MessagingSecret.computePq1frSelf(tskApp, this.contractAddress, sender).secret;
+    }
+
     const senderCompleteAddress = await this.getCompleteAddressOrFail(sender);
     const senderIvsk = await this.keyStore.getMasterIncomingViewingSecretKey(sender);
     const messagingSecret = await MessagingSecret.computeAddressDerived({
@@ -347,6 +373,14 @@ export class PrivateExecutionOracle extends UtilityExecutionOracle implements IP
    * @param deliveryMode - The sender-side index namespace.
    * @returns The next index to use for this secret.
    */
+  /**
+   * The sender side of a pq1-fr notes v1 handshake: ML-KEM-768.Encaps to the post-quantum public key `ek` (its 39-Field
+   * encoding) with fresh randomness. Returns `[K_lo, K_hi, ct_0..ct_35]`.
+   */
+  public pq1frMlkemEncapsulate(ek: Fr[]): Promise<Fr[]> {
+    return Promise.resolve(pq1frEncapsulate(PostQuantumPublicKey.fromFields(ek)));
+  }
+
   public async getNextTaggingIndex(secret: Fr, deliveryMode: OnchainDeliveryMode): Promise<number> {
     const messagingSecret = new MessagingSecret(secret, this.contractAddress, deliveryMode);
     const index = await this.#reserveNextIndexForSecret(messagingSecret);

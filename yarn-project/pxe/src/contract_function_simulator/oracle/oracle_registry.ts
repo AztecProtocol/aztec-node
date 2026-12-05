@@ -349,6 +349,16 @@ export const ORACLE_REGISTRY = {
     returnType: EPHEMERAL_ARRAY(FIELD),
   }),
 
+  aztec_utl_pq1frHandshakeSecret: makeEntry({
+    params: [
+      { name: 'recipient', type: AZTEC_ADDRESS },
+      { name: 'hCt', type: FIELD },
+      { name: 'ct', type: FIXED_ARRAY(FIELD, 36) },
+      { name: 'contractAddress', type: AZTEC_ADDRESS },
+    ],
+    returnType: OPTION(FIELD),
+  }),
+
   aztec_utl_setContractSyncCacheInvalid: makeEntry({
     params: [
       { name: 'contractAddress', type: AZTEC_ADDRESS },
@@ -582,6 +592,11 @@ export const ORACLE_REGISTRY = {
       { name: 'recipient', type: AZTEC_ADDRESS },
     ],
     returnType: OPTION(FIELD),
+  }),
+
+  aztec_prv_pq1frMlkemEncapsulate: makeEntry({
+    params: [{ name: 'ek', type: FIXED_ARRAY(FIELD, 39) }],
+    returnType: FIXED_ARRAY(FIELD, 38),
   }),
 
   aztec_prv_getNextTaggingIndex: makeEntry({

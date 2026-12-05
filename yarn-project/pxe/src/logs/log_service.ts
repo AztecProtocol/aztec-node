@@ -40,7 +40,13 @@ type RangeKey = string;
 const rangeKey = (fromBlock?: BlockNumber, toBlock?: BlockNumber): RangeKey => `${fromBlock ?? ''}-${toBlock ?? ''}`;
 
 /** The recipient key material that messaging secret derivation needs. */
-type RecipientKeys = { completeAddress: CompleteAddress; ivsk: GrumpkinScalar; tsk: GrumpkinScalar };
+/**
+ * The recipient's key material. A pq1-fr account has no Grumpkin ivsk/tsk: its tagging secrets come from its pq1-fr
+ * app tagging key, read per contract from the key store.
+ */
+type RecipientKeys =
+  | { kind: 'grumpkin'; completeAddress: CompleteAddress; ivsk: GrumpkinScalar; tsk: GrumpkinScalar }
+  | { kind: 'pq1fr'; completeAddress: CompleteAddress };
 
 /** Store reads that several secret kinds share. Each one runs on first use, at most once per fetch. */
 type SharedStoreReads = {
@@ -278,10 +284,16 @@ export class LogService {
     if (!recipientKeys) {
       return [];
     }
+    const modes = [OnchainDeliveryMode.UNCONSTRAINED, OnchainDeliveryMode.CONSTRAINED];
+    if (recipientKeys.kind === 'pq1fr') {
+      const tskApp = await this.keyStore.getPq1frAppSecretKey(recipient, contractAddress, 't');
+      return modes.map(deliveryMode =>
+        MessagingSecret.computeFromPq1frRecipientTskApp(tskApp, contractAddress, recipient, deliveryMode),
+      );
+    }
+    const { tsk } = recipientKeys;
     return allToCompletion(
-      [OnchainDeliveryMode.UNCONSTRAINED, OnchainDeliveryMode.CONSTRAINED].map(deliveryMode =>
-        MessagingSecret.computeFromRecipientTsk(recipientKeys.tsk, contractAddress, recipient, deliveryMode),
-      ),
+      modes.map(deliveryMode => MessagingSecret.computeFromRecipientTsk(tsk, contractAddress, recipient, deliveryMode)),
     );
   }
 
@@ -296,6 +308,13 @@ export class LogService {
       return [];
     }
 
+    // A pq1-fr account shares an address-derived secret only with itself (a pq1-fr address is a hash, not a point).
+    if (recipientKeys.kind === 'pq1fr') {
+      const tskApp = await this.keyStore.getPq1frAppSecretKey(recipient, contractAddress, 't');
+      return [MessagingSecret.computePq1frSelf(tskApp, contractAddress, recipient)];
+    }
+    const { completeAddress, ivsk } = recipientKeys;
+
     // We implicitly add all PXE accounts as senders, so that we find address-derived messages between them, including
     // those an account sends to itself (recipient = us, sender = us).
     const allSenders = [
@@ -306,8 +325,8 @@ export class LogService {
     return allToCompletion(
       allSenders.map(async sender => {
         const secret = await MessagingSecret.computeAddressDerived({
-          localAddress: recipientKeys.completeAddress,
-          localIvsk: recipientKeys.ivsk,
+          localAddress: completeAddress,
+          localIvsk: ivsk,
           externalAddress: sender,
           app: contractAddress,
           recipient,
@@ -375,7 +394,11 @@ export class LogService {
       });
       return undefined;
     }
+    if (await this.keyStore.isPq1frAccount(recipient)) {
+      return { kind: 'pq1fr', completeAddress };
+    }
     return {
+      kind: 'grumpkin',
       completeAddress,
       ivsk: await this.keyStore.getMasterIncomingViewingSecretKey(recipient),
       tsk: await this.keyStore.getMasterTaggingSecretKey(recipient),

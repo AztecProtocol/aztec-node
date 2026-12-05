@@ -1,4 +1,5 @@
 import { poseidon2Hash } from '@aztec-labs/foundation/crypto/poseidon';
+import { isPq1frSelected, pq1frHashAsync } from '@aztec-labs/foundation/crypto/pq1fr';
 import { Fr } from '@aztec-labs/foundation/curves/bn254';
 import type { ZodFor } from '@aztec-labs/foundation/schemas';
 
@@ -16,7 +17,10 @@ export class Tag {
   constructor(public readonly value: Fr) {}
 
   static async compute(preTag: PreTag): Promise<Tag> {
-    const tag = await poseidon2Hash([preTag.extendedSecret.secret, preTag.index]);
+    // aztec-nr pq1-fr: `pq1_fr_hash(TAG_SECRET_INDEX, [secret, index])`.
+    const tag = isPq1frSelected()
+      ? await pq1frHashAsync('TAG_SECRET_INDEX', [preTag.extendedSecret.secret, preTag.index])
+      : await poseidon2Hash([preTag.extendedSecret.secret, preTag.index]);
     return new Tag(tag);
   }
 

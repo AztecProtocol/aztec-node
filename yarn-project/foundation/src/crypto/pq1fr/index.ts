@@ -100,6 +100,18 @@ export const PQ1FR_GENERIC_DOMAINS = {
   NON_INTERACTIVE_HANDSHAKE_LOG_TAG: 1,
   NOTE_COMPLETION_LOG_TAG: 1,
   POST_QUANTUM_PUBLIC_KEY_REGISTRY_LOG_TAG: 1,
+  // tag chain and recipient-tsk secret (aztec-nr pq1-fr: pq1_fr_hash(TAG_SECRET_INDEX, [secret, index]);
+  // poseidon2_hash_with_separator(.., DOM_SEP__RECIPIENT_TSK_SECRET))
+  TAG_SECRET_INDEX: 2, // (messaging_secret, index)
+  RECIPIENT_TSK_SECRET: 2, // (tsk_app, recipient)
+  // pq1-fr notes v1 (leanVM-bake docs/integration/pq1fr-notes.md)
+  PQ_CT: 36, // ML-KEM-768 ciphertext, 36 Fields (31-byte chunks)
+  PQ_PAIR: 4, // (K_lo, K_hi, H_ct, recipient)
+  PQ_APP: 2, // (S, app)
+  PQ_KEY: 2, // (messaging_secret, salt)
+  PQ_KS: 2, // (k, j)
+  PQ_MAC: 14, // (k, c_0..c_12)
+  PQ_SELF: 2, // (tsk_app, account): the pq1-fr self-send (address-derived) messaging secret
 } as const satisfies Record<string, number | undefined>;
 
 /** A pq1-fr domain name: the SPEC table's, or a generic one. */

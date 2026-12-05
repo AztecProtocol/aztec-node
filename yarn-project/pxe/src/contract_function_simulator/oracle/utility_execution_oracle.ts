@@ -32,7 +32,12 @@ import { siloNullifier } from '@aztec-labs/stdlib/hash';
 import { type AztecNode, MAX_RPC_LEN } from '@aztec-labs/stdlib/interfaces/client';
 import type { KeyValidationRequest } from '@aztec-labs/stdlib/kernel';
 import { PublicKeys, computeAddressSecret, hashPublicKey } from '@aztec-labs/stdlib/keys';
-import { FlatPublicLogs, MessagingSecret, appSiloEcdhSharedSecret } from '@aztec-labs/stdlib/logs';
+import {
+  FlatPublicLogs,
+  MessagingSecret,
+  appSiloEcdhSharedSecret,
+  pq1frHandshakeAppSecret,
+} from '@aztec-labs/stdlib/logs';
 import {
   type UnsiloedMessageNullifier,
   getL1ToL2MessageWitness,
@@ -1061,6 +1066,14 @@ export class UtilityExecutionOracle implements IMiscOracle, IUtilityExecutionOra
       );
       return EphemeralArray.fromValues<Fr>(this.ephemeralArrayService, []);
     }
+    if (await this.keyStore.isPq1frAccount(address)) {
+      // pq1-fr accounts have no Grumpkin incoming viewing key: handshakes use pq1frHandshakeSecret (ML-KEM).
+      this.logger.warn(`No ECDH shared secrets for pq1-fr account ${address} - returning no secrets`, {
+        address,
+        contractAddress: this.contractAddress,
+      });
+      return EphemeralArray.fromValues<Fr>(this.ephemeralArrayService, []);
+    }
     const ivpkMHash = await hashPublicKey(recipientCompleteAddress.publicKeys.ivpkM);
     const ivskM = await this.keyStore.getMasterSecretKey(ivpkMHash);
     const addressSecret = await computeAddressSecret(await recipientCompleteAddress.getPreaddress(), ivskM);
@@ -1071,6 +1084,37 @@ export class UtilityExecutionOracle implements IMiscOracle, IUtilityExecutionOra
     );
 
     return EphemeralArray.fromValues(this.ephemeralArrayService, secrets);
+  }
+
+  /**
+   * The recipient side of a pq1-fr notes v1 handshake: decapsulates the ML-KEM-768 ciphertext `ct` with `recipient`'s
+   * incoming viewing key and returns the handshake's messaging secret for the calling contract,
+   * `H_PQ_APP(H_PQ_PAIR(K, H_ct, recipient), contract)`. None when the PXE does not hold a pq1-fr key for `recipient`,
+   * or when `ct` does not hash to `hCt`.
+   * @throws If `recipient` is not in the execution's allowed scopes.
+   */
+  public async pq1frHandshakeSecret(
+    recipient: AztecAddress,
+    hCt: Fr,
+    ct: Fr[],
+    contractAddress: AztecAddress,
+  ): Promise<Option<Fr>> {
+    if (!contractAddress.equals(this.contractAddress)) {
+      throw new Error(
+        `pq1frHandshakeSecret called with contract address ${contractAddress}, expected ${this.contractAddress}`,
+      );
+    }
+    assertAllowedScope(recipient, this.scopes);
+    if (!(await this.keyStore.isPq1frAccount(recipient))) {
+      this.logger.warn(`No pq1-fr incoming viewing key held for ${recipient} - returning no handshake secret`, {
+        recipient,
+        contractAddress,
+      });
+      return Option.none();
+    }
+    const { secretKey } = await this.keyStore.getPq1frIncomingViewingKeyPair(recipient);
+    const secret = pq1frHandshakeAppSecret(secretKey, recipient, hCt, ct, contractAddress);
+    return secret ? Option.some(secret) : Option.none();
   }
 
   public pushEphemeral(slot: Fr, elements: Fr[]): number {

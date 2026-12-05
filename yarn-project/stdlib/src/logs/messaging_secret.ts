@@ -8,6 +8,7 @@ import { AztecAddress } from '../aztec-address/index.js';
 import type { CompleteAddress } from '../contract/complete_address.js';
 import { computeAddressSecret, computeAppTaggingSecretKey, computePreaddress } from '../keys/derivation.js';
 import { OnchainDeliveryMode } from './onchain_delivery_mode.js';
+import { pq1frRecipientTskSecret, pq1frSelfSecret } from './pq1fr_notes.js';
 import { computeAppSiloedSharedSecretFromPoint } from './shared_secret_derivation.js';
 
 const OnchainDeliveryModeSchema = z.union([
@@ -148,6 +149,28 @@ export class MessagingSecret {
     const secret = await poseidon2HashWithSeparator([tskApp, recipient], DOM_SEP__RECIPIENT_TSK_SECRET);
 
     return new MessagingSecret(secret, app, deliveryMode);
+  }
+
+  /**
+   * pq1-fr counterpart of {@link computeFromRecipientTsk}: the secret from the recipient's pq1-fr app tagging key
+   * `tskApp = H_TSK_APP(tsk_m, app)` (key store `getPq1frAppSecretKey(recipient, app, 't')`).
+   */
+  static computeFromPq1frRecipientTskApp(
+    tskApp: Fr,
+    app: AztecAddress,
+    recipient: AztecAddress,
+    deliveryMode: OnchainDeliveryMode,
+  ): MessagingSecret {
+    return new MessagingSecret(pq1frRecipientTskSecret(tskApp, recipient), app, deliveryMode);
+  }
+
+  /**
+   * The pq1-fr address-derived secret, which exists only for a self-send (sender == recipient == `account`): a pq1-fr
+   * address is a hash, so two different accounts share no secret without a handshake. `tskApp` is the account's pq1-fr
+   * app tagging key.
+   */
+  static computePq1frSelf(tskApp: Fr, app: AztecAddress, account: AztecAddress): MessagingSecret {
+    return new MessagingSecret(pq1frSelfSecret(tskApp, account), app, OnchainDeliveryMode.UNCONSTRAINED);
   }
 
   toString(): string {
