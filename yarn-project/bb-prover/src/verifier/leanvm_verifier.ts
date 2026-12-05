@@ -76,12 +76,48 @@ export function loadLeanVmNativeVerifier(addonPath: string): LeanVmNativeVerifie
   return new addon.LeanVmNodeVerifier(false);
 }
 
+/** The first bytes of a leanVM proof's encoding (leanVM-bake `verifier::wire::PROOF_MAGIC`), then its u32 version. */
+const LEANVM_PROOF_MAGIC = Buffer.from('LVMp', 'ascii');
+/** The proof protocol version whose header layout {@link leanVmProofSizeClass} reads (`verifier::wire::PROTOCOL_VERSION`). */
+const LEANVM_PROOF_PROTOCOL_VERSION = 5;
+/**
+ * Tables the verifier's first transcript read announces (`layout::n_announced_tables()` with no `BAKE_*` switch, which
+ * the node's addon refuses). The verifier's first read is `2 + n_announced` scalars and the rate scalar is
+ * `announced[1 + n_announced]` (`verifier::walk`).
+ */
+const LEANVM_ANNOUNCED_TABLES = 9;
+/** Bits of the rate scalar's high limb (`verifier::zk_class`): the flag below `CLASS_SHIFT`, the lane set above 48. */
+const LEANVM_CLASS_SHIFT = 8n;
+const LEANVM_LANE_SET_SHIFT = 48n;
+
+/**
+ * The size class a leanVM proof announces (0: none), read from its encoding as the verifier reads it: header
+ * (`LVMp`, u32 version), u32 stream length, then each stream element as two little-endian u64 words; the class is in
+ * the rate scalar's high word (`verifier::zk_class::rate_fields`). Undefined when the bytes are not a version 5 proof
+ * long enough to hold it; the native verifier refuses those itself.
+ */
+export function leanVmProofSizeClass(proof: Buffer): number | undefined {
+  const rateIndex = 1 + LEANVM_ANNOUNCED_TABLES;
+  const highAt = 12 + 16 * rateIndex + 8;
+  if (
+    proof.length < highAt + 8 ||
+    !proof.subarray(0, 4).equals(LEANVM_PROOF_MAGIC) ||
+    proof.readUInt32LE(4) !== LEANVM_PROOF_PROTOCOL_VERSION ||
+    proof.readUInt32LE(8) < rateIndex + 1
+  ) {
+    return undefined;
+  }
+  const high = proof.readBigUInt64LE(highAt);
+  return Number((high >> LEANVM_CLASS_SHIFT) & ((1n << (LEANVM_LANE_SET_SHIFT - LEANVM_CLASS_SHIFT)) - 1n));
+}
+
 /**
  * Verifies a tx's leanVM proof for the node (integration plan N2b).
  *
  * In order, a tx is refused when: it carries no leanVM proof; its statement is not a v1a, v2 or v3 encoding; the statement
  * disagrees with the tx's kernel public inputs (strict binding; for v2 the node rebuilds all 12 effect chains from the
- * tx); the program id is not one this node loaded; or the
+ * tx); the tx's `LeanVmTxProof.sizeClass` field is not the size class the proof itself announces; the program id is
+ * not one this node loaded; or the
  * proof does not verify against the digest of the statement under the program's size-class policy (all in the native
  * verifier, which computes the digest itself).
  */
@@ -169,6 +205,12 @@ export class LeanVmVerifier implements ClientProtocolCircuitVerifier {
       if (mismatches.length > 0) {
         return refuse(`statement disagrees with the tx on ${mismatches.join(', ')}`);
       }
+    }
+    // The wrapper's sizeClass is metadata next to the proof; the native verifier checks the class the proof announces.
+    // Refuse a wrapper that names another class, so the field always says what was verified.
+    const announced = leanVmProofSizeClass(p.proof);
+    if (announced !== undefined && announced !== p.sizeClass) {
+      return refuse(`the tx's sizeClass field (${p.sizeClass}) is not the proof's size class (${announced})`);
     }
     // The native verifier refuses unknown programs, malformed statements and oversized inputs, and runs off-thread.
     const result = await this.native.verify(p.programId, p.statement, p.proof);

@@ -21,6 +21,7 @@ import { fileURLToPath } from 'url';
 import {
   type LeanVmNativeVerifier,
   LeanVmVerifier,
+  leanVmProofSizeClass,
   leanVmVerifierConfigFromEnv,
   loadLeanVmNativeVerifier,
 } from './leanvm_verifier.js';
@@ -93,6 +94,34 @@ function txWithV3Statement(mutateTx?: (tx: Tx) => void): Tx {
   );
   mutateTx?.(tx);
   return tx;
+}
+
+/**
+ * Bytes laid out as a version 5 leanVM proof's head: `LVMp`, u32 version, u32 stream length, then 16-byte stream
+ * elements; the rate scalar (element 10) announces `class` (ZK flag 2, lane set 1 above it). The body is filler.
+ */
+function proofAnnouncingClass(cls: number, version = 5): Buffer {
+  const n = 40;
+  const b = Buffer.alloc(12 + 16 * n + 64, 7);
+  b.write('LVMp', 0, 'ascii');
+  b.writeUInt32LE(version, 4);
+  b.writeUInt32LE(n, 8);
+  b.writeBigUInt64LE(1n, 12 + 16 * 10);
+  b.writeBigUInt64LE(2n | (BigInt(cls) << 8n) | (1n << 48n), 12 + 16 * 10 + 8);
+  return b;
+}
+
+/** `tx` with its leanVM proof replaced: same statement and program, the given wrapper sizeClass and proof bytes. */
+function withProof(tx: Tx, sizeClass: number, proof: Buffer): Tx {
+  const p = tx.leanVmProof;
+  return new Tx(
+    tx.txHash,
+    tx.data,
+    tx.chonkProof,
+    tx.contractClassLogFields,
+    tx.publicFunctionCalldata,
+    new LeanVmTxProof(p.version, sizeClass, p.programId, p.statement, proof),
+  );
 }
 
 function mockNative(ok = true) {
@@ -202,6 +231,28 @@ describe('LeanVmVerifier (mock native verifier)', () => {
     const { native } = mockNative(false);
     const v = LeanVmVerifier.fromNative(native, [{ source: 'p.py', classes: [1] }], programsFile());
     expect((await v.verifyProof(txWithStatement())).valid).toBe(false);
+  });
+
+  it('reads the size class a proof announces from its rate scalar', () => {
+    expect(leanVmProofSizeClass(proofAnnouncingClass(12))).toBe(12);
+    expect(leanVmProofSizeClass(proofAnnouncingClass(0))).toBe(0);
+    // Not a version 5 proof (another version, no header, too short): left to the native verifier.
+    expect(leanVmProofSizeClass(proofAnnouncingClass(12, 3))).toBeUndefined();
+    expect(leanVmProofSizeClass(Buffer.alloc(1000, 1))).toBeUndefined();
+    expect(leanVmProofSizeClass(proofAnnouncingClass(12).subarray(0, 100))).toBeUndefined();
+  });
+
+  it("refuses a tx whose sizeClass field is not the proof's size class, before verifying the proof", async () => {
+    const { native, calls } = mockNative(true);
+    const v = LeanVmVerifier.fromNative(native, [{ source: 'p.py', classes: [12, 13] }], programsFile());
+    const tx = txWithStatement();
+    expect((await v.verifyProof(withProof(tx, 12, proofAnnouncingClass(12)))).valid).toBe(true);
+    expect(calls).toHaveLength(1);
+    // A class-12 proof labelled 13 (the W3d strict finding), labelled 0, and a class-13 proof labelled 12.
+    expect((await v.verifyProof(withProof(tx, 13, proofAnnouncingClass(12)))).valid).toBe(false);
+    expect((await v.verifyProof(withProof(tx, 0, proofAnnouncingClass(12)))).valid).toBe(false);
+    expect((await v.verifyProof(withProof(tx, 12, proofAnnouncingClass(13)))).valid).toBe(false);
+    expect(calls).toHaveLength(1);
   });
 
   it('refuses a program whose id is not the expected one', () => {

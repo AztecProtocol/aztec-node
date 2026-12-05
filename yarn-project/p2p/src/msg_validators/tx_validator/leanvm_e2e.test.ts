@@ -7,6 +7,7 @@
 // all of them to TX_ERROR_INVALID_PROOF on purpose, so the reason is read from the verifier's warn log
 // (bb-prover:leanvm_verifier "Refusing leanVM proof of tx ...: <reason>", which carries native.verify's result.error).
 // ZKVM_E2E_TX_BIN_OTHER_PROGRAM=<a Tx with a valid proof of a program the programs file does not list> (refused).
+// The tx's LeanVmTxProof.sizeClass field relabelled away from the class its proof announces is refused.
 import { Fr } from '@aztec-labs/foundation/curves/bn254';
 import { createLogger } from '@aztec-labs/foundation/log';
 import { LeanVmTxProof, parseLeanVmStatementV1a, statementMatchesKernel } from '@aztec-labs/stdlib/proofs';
@@ -30,7 +31,7 @@ async function loadLeanVmVerifierModule() {
   const file = join(here, '../../../../bb-prover/dest/verifier/leanvm_verifier.js');
   return (await import(pathToFileURL(file).href)) as Pick<
     typeof import('@aztec-labs/bb-prover/verifier'),
-    'LeanVmVerifier' | 'leanVmVerifierConfigFromEnv'
+    'LeanVmVerifier' | 'leanVmVerifierConfigFromEnv' | 'leanVmProofSizeClass'
   >;
 }
 
@@ -183,6 +184,27 @@ function fieldDiff(tx: Tx): { field: string; statement: string; kernel: string; 
   (process.env.ZKVM_E2E_TX_BIN_WRONG_CLASS ? it : it.skip)('refuses a proof in another size class', async () => {
     const tx = Tx.fromBuffer(readFileSync(process.env.ZKVM_E2E_TX_BIN_WRONG_CLASS!));
     await expectRefused('wrongSizeClass', tx, /^proof refused: the proof's size class is not allowed/);
+  });
+
+  it("refuses the tx's sizeClass field when it is not the proof's size class", async () => {
+    // The wrapper field is metadata: the native verifier checks the class the proof announces. A wrapper naming another
+    // class (W3d strict finding: a class-12 proof labelled 13 was accepted by a [12] node) is refused before verifying.
+    const { leanVmProofSizeClass } = await loadLeanVmVerifierModule();
+    const tx0 = load();
+    const announced = leanVmProofSizeClass(tx0.leanVmProof.proof);
+    results.announcedSizeClass = { wrapper: tx0.leanVmProof.sizeClass, proof: announced };
+    expect(announced).toBe(tx0.leanVmProof.sizeClass);
+    for (const [name, sizeClass] of [
+      ['wrapperSizeClassPlusOne', announced! + 1],
+      ['wrapperSizeClassZero', announced === 0 ? 1 : 0],
+    ] as const) {
+      const tx = withProof(tx0, p => new LeanVmTxProof(p.version, sizeClass, p.programId, p.statement, p.proof));
+      await expectRefused(
+        name,
+        tx,
+        new RegExp(`^the tx's sizeClass field \\(${sizeClass}\\) is not the proof's size class \\(${announced}\\)$`),
+      );
+    }
   });
 
   it('refuses the proof under a program id the node does not accept', async () => {
