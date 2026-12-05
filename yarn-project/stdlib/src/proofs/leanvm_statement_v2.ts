@@ -1,5 +1,13 @@
 import { NULL_MSG_SENDER_CONTRACT_ADDRESS } from '@aztec-labs/constants';
 import { times } from '@aztec-labs/foundation/collection';
+import {
+  BLAKE3_FLAGS,
+  blake3,
+  blake3CvBytes,
+  blake3KeyWords,
+  blake3Keyed,
+  blake3Compress as foundationBlake3Compress,
+} from '@aztec-labs/foundation/crypto/blake3';
 import { Buffer } from 'buffer';
 
 import type { PrivateKernelTailCircuitPublicInputs } from '../kernel/private_kernel_tail_circuit_public_inputs.js';
@@ -43,81 +51,24 @@ export const LEANVM_V2_GROUP_NAMES = [
   'CLASS_LOG',
 ] as const;
 
-// ---- BLAKE3, enough of it: one compression, and the tree hash of inputs up to one chunk (1024 bytes). ------------
+// ---- BLAKE3: foundation's (one raw compression for the chains, noble's tree hash for keys, E and D). ------------
 
-const IV = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
-const PERM = [2, 6, 3, 10, 7, 0, 4, 13, 1, 11, 12, 5, 9, 14, 15, 8];
-const CHUNK_START = 1;
-const CHUNK_END = 2;
-const ROOT = 8;
-const KEYED_HASH = 16;
-
-function rotr(x: number, n: number) {
-  return ((x >>> n) | (x << (32 - n))) >>> 0;
-}
-
-function g(v: Uint32Array, a: number, b: number, c: number, d: number, x: number, y: number) {
-  v[a] = (v[a] + v[b] + x) >>> 0;
-  v[d] = rotr(v[d] ^ v[a], 16);
-  v[c] = (v[c] + v[d]) >>> 0;
-  v[b] = rotr(v[b] ^ v[c], 12);
-  v[a] = (v[a] + v[b] + y) >>> 0;
-  v[d] = rotr(v[d] ^ v[a], 8);
-  v[c] = (v[c] + v[d]) >>> 0;
-  v[b] = rotr(v[b] ^ v[c], 7);
-}
+const KEYED_HASH = BLAKE3_FLAGS.KEYED_HASH;
 
 /** One BLAKE3 compression with counter 0; returns the 8-word chaining value. `block` is zero-padded to 64 bytes. */
 export function blake3Compress(cv: ArrayLike<number>, block: Buffer, blockLen: number, flags: number): Uint32Array {
-  const padded = Buffer.alloc(64);
-  block.copy(padded);
-  let m = new Uint32Array(16);
-  for (let i = 0; i < 16; i++) {
-    m[i] = padded.readUInt32LE(4 * i);
-  }
-  const v = new Uint32Array([...Array.from(cv), IV[0], IV[1], IV[2], IV[3], 0, 0, blockLen, flags]);
-  for (let r = 0; r < 7; r++) {
-    g(v, 0, 4, 8, 12, m[0], m[1]);
-    g(v, 1, 5, 9, 13, m[2], m[3]);
-    g(v, 2, 6, 10, 14, m[4], m[5]);
-    g(v, 3, 7, 11, 15, m[6], m[7]);
-    g(v, 0, 5, 10, 15, m[8], m[9]);
-    g(v, 1, 6, 11, 12, m[10], m[11]);
-    g(v, 2, 7, 8, 13, m[12], m[13]);
-    g(v, 3, 4, 9, 14, m[14], m[15]);
-    if (r < 6) {
-      m = Uint32Array.from(PERM, p => m[p]);
-    }
-  }
-  return Uint32Array.from({ length: 8 }, (_, i) => (v[i] ^ v[i + 8]) >>> 0);
+  return foundationBlake3Compress(cv, block, 0, blockLen, flags);
 }
 
-function wordsOf(key: Buffer): number[] {
-  return times(8, i => key.readUInt32LE(4 * i));
-}
+const wordsOf = blake3KeyWords;
+const bytesOf = blake3CvBytes;
 
-function bytesOf(words: ArrayLike<number>): Buffer {
-  const out = Buffer.alloc(32);
-  for (let i = 0; i < 8; i++) {
-    out.writeUInt32LE(words[i], 4 * i);
-  }
-  return out;
-}
-
-/** BLAKE3 hash, or keyed_hash with a 32-byte key, of at most 1024 bytes (one chunk, so the chunk is the root). */
+/** BLAKE3 hash, or keyed_hash with a 32-byte key, of at most 1024 bytes (one chunk, as the statement needs). */
 export function blake3Short(data: Buffer, key?: Buffer): Buffer {
   if (data.length > 1024) {
     throw new Error('blake3Short takes at most one chunk');
   }
-  const base = key ? KEYED_HASH : 0;
-  let cv: ArrayLike<number> = key ? wordsOf(key) : IV;
-  const blocks = Math.max(1, Math.ceil(data.length / 64));
-  for (let k = 0; k < blocks; k++) {
-    const blk = data.subarray(64 * k, 64 * k + 64);
-    const flags = base | (k === 0 ? CHUNK_START : 0) | (k === blocks - 1 ? CHUNK_END | ROOT : 0);
-    cv = blake3Compress(cv, blk, blk.length, flags);
-  }
-  return bytesOf(cv);
+  return key ? blake3Keyed(key, data) : blake3(data);
 }
 
 // ---- keys, cells, chains -----------------------------------------------------------------------------------------
