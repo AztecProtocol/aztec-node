@@ -20,6 +20,7 @@ import { PrivateLog } from '../logs/private_log.js';
 import { L2ToL1Message, ScopedL2ToL1Message } from '../messaging/l2_to_l1_message.js';
 import { TxContext } from '../tx/tx_context.js';
 import {
+  LEANVM_KEY_PREFIX_FR1,
   LEANVM_KEY_PREFIX_V1,
   LEANVM_STATEMENT_V2_BYTES,
   blake3Short,
@@ -35,7 +36,8 @@ import {
   statementV2MatchesKernel,
 } from './leanvm_statement_v2.js';
 
-const P = LEANVM_KEY_PREFIX_V1;
+// The vectors hash with the pq1-fr keys (leanVM-bake r4-estream-on-g8fix baa5709c8a).
+const P = LEANVM_KEY_PREFIX_FR1;
 /** docs/vm-rev4/e_vectors.json from leanVM-bake (branch r4-e-interface), made by e_ref.py. */
 const VECTORS = JSON.parse(
   readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'leanvm', 'e_vectors.json'), 'utf8'),
@@ -198,8 +200,8 @@ describe('LeanVmStatementV2 against kernel public inputs', () => {
     const want = blake3Short(Buffer.concat([le(3n, 16), le(32n), le(33n)]), k);
     expect(le(leanVmLogBodyHash(P, [31n, 32n, 33n]))).toEqual(want);
     expect(leanVmLogBodyHash(P, [31n, 32n, 33n])).toBe(leanVmLogBodyHash(P, [99n, 32n, 33n]));
-    // e_ref.log_body_hash([7, 8, 9]), as the 32 LE bytes of the digest.
-    expect(le(leanVmLogBodyHash(P, [7n, 8n, 9n])).toString('hex')).toBe(
+    // e_ref.log_body_hash([7, 8, 9]) under the v1 keys, as the 32 LE bytes of the digest.
+    expect(le(leanVmLogBodyHash(LEANVM_KEY_PREFIX_V1, [7n, 8n, 9n])).toString('hex')).toBe(
       '36992e0ca3308d247cef3bbe751f5e9f627e72928fb1fce853c2226af44be299',
     );
     expect(leanVmLogBodyHash(P, [31n, 32n])).not.toBe(leanVmLogBodyHash(P, [31n, 32n, 0n]));
