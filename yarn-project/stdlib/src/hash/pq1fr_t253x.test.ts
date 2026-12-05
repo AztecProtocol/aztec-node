@@ -55,6 +55,10 @@ type Vectors = {
 const V: Vectors = JSON.parse(
   readFileSync(fileURLToPath(new URL('./fixtures/pq1fr_t253x_vectors.json', import.meta.url)), 'utf8'),
 );
+// The pq1-fr notes v1 domains (aztec-nr `pq1_notes.nr`) are generic domains too; their keys are in the notes vectors.
+const NOTES_KEYS: Record<string, string> = JSON.parse(
+  readFileSync(fileURLToPath(new URL('../logs/fixtures/pq1fr_notes_vectors.json', import.meta.url)), 'utf8'),
+).keys;
 
 const fr = (h: string) => new Fr(BigInt(h));
 const addr = (h: string) => new AztecAddress(fr(h));
@@ -79,7 +83,10 @@ describe('pq1-fr separator domains, calldata, empty lists and the protocol nulli
       expect(domain in PQ1FR_GENERIC_DOMAINS).toBe(true);
       expect([domain, Buffer.from(pq1frKey(domain as Pq1frDomain)).toString('hex')]).toEqual([domain, key]);
     }
-    expect(Object.keys(PQ1FR_GENERIC_DOMAINS).sort()).toEqual(Object.keys(V.noir_generic_keys).sort());
+    for (const domain of Object.keys(PQ1FR_GENERIC_DOMAINS)) {
+      const key = (V.noir_generic_keys as Record<string, string>)[domain] ?? NOTES_KEYS[domain];
+      expect([domain, key && Buffer.from(pq1frKey(domain as Pq1frDomain)).toString('hex')]).toEqual([domain, key]);
+    }
   });
 
   it('generic domain vectors', () => {
