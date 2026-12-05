@@ -161,6 +161,23 @@ describe('LeanVmVerifier (mock native verifier)', () => {
     expect(calls).toHaveLength(0);
   });
 
+  it('refuses an unknown program or a size class outside its policy, before verifying the proof', async () => {
+    const { native, calls } = mockNative(true);
+    const v = LeanVmVerifier.fromNative(native, [{ source: 'p.py', classes: [1] }], programsFile());
+    const ok = txWithStatement();
+    const withProof = (p: LeanVmTxProof) =>
+      new Tx(ok.txHash, ok.data, ok.chonkProof, ok.contractClassLogFields, ok.publicFunctionCalldata, p);
+    const lp = ok.leanVmProof;
+    const otherId = Buffer.alloc(32, 7);
+    expect(
+      (await v.verifyProof(withProof(new LeanVmTxProof(lp.version, 1, otherId, lp.statement, lp.proof)))).valid,
+    ).toBe(false);
+    expect(
+      (await v.verifyProof(withProof(new LeanVmTxProof(lp.version, 2, lp.programId, lp.statement, lp.proof)))).valid,
+    ).toBe(false);
+    expect(calls).toHaveLength(0);
+  });
+
   it('refuses a tx with no leanVM proof or an unparseable statement', async () => {
     const { native } = mockNative(true);
     const v = LeanVmVerifier.fromNative(native, [{ source: 'p.py', classes: [1] }], programsFile());
