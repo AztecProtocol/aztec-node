@@ -57,6 +57,7 @@ import { type MasterSecretKeys, deriveKeys, deriveKeysFromMasterSecretKeys } fro
 import {
   BlockHeader,
   ExecutionPayload,
+  type PxeWarning,
   type TxExecutionRequest,
   type TxProfileResult,
   type UtilityExecutionResult,
@@ -507,7 +508,24 @@ export abstract class BaseWallet implements Wallet {
         : Promise.resolve(null),
     ]);
 
-    return buildMergedSimulationResult(optimizedResults, normalResult);
+    const merged = buildMergedSimulationResult(optimizedResults, normalResult);
+    this.logPxeWarnings(merged.warnings, 'simulation');
+    return merged;
+  }
+
+  /**
+   * Logs the PXE's warnings for a tx at warn level, so a wallet that does not inspect the result still shows them.
+   * @param warnings - The warnings on the simulation or proving result.
+   * @param stage - Whether they come from a simulation or a send.
+   */
+  protected logPxeWarnings(warnings: PxeWarning[], stage: 'simulation' | 'send') {
+    for (const w of warnings) {
+      this.log.warn(
+        `${w.kind} (${stage}): recipient ${w.recipient} has no registered post-quantum public key, so contract ` +
+          `${w.contractAddress} delivered to it with a random secret it cannot discover`,
+        w,
+      );
+    }
   }
 
   async profileTx(executionPayload: ExecutionPayload, opts: ProfileOptions): Promise<TxProfileResult> {
@@ -541,10 +559,15 @@ export abstract class BaseWallet implements Wallet {
       scopes: this.scopesFrom(opts.from, opts.additionalScopes ?? [], opts.sendMessagesAs),
       senderForTags: this.senderForTagsFrom(opts.from, opts.sendMessagesAs),
     });
-    const offchainOutput = extractOffchainOutput(
-      provenTx.getOffchainEffects(),
-      provenTx.publicInputs.constants.anchorBlockHeader.globalVariables.timestamp,
-    );
+    const warnings = provenTx.getWarnings();
+    this.logPxeWarnings(warnings, 'send');
+    const offchainOutput = {
+      ...extractOffchainOutput(
+        provenTx.getOffchainEffects(),
+        provenTx.publicInputs.constants.anchorBlockHeader.globalVariables.timestamp,
+      ),
+      ...(warnings.length ? { warnings } : {}),
+    };
     const tx = await provenTx.toTx();
     const txHash = tx.getTxHash();
     this.log.debug(`Sending transaction ${txHash}`);

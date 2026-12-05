@@ -7,6 +7,7 @@ import {
   type Capsule,
   OFFCHAIN_MESSAGE_IDENTIFIER,
   type OffchainEffect,
+  type PxeWarning,
   type SimulationOverrides,
   type SimulationStats,
   type TxHash,
@@ -204,6 +205,12 @@ export function extractOffchainOutput(effects: OffchainEffect[], anchorBlockTime
   return { offchainEffects, offchainMessages };
 }
 
+/** Warnings the PXE raised while executing the tx (e.g. a pq1-fr recipient with no registered key); omitted if none. */
+export type PxeWarnings = {
+  /** The PXE's warnings for this tx. */
+  warnings?: PxeWarning[];
+};
+
 /**
  * Represents the result of a simulation.
  * Always includes the return value and offchain output.
@@ -220,19 +227,22 @@ export type SimulationResult = {
    * fee options; otherwise the wallet fills in the network's per-tx admission limits automatically.
    */
   gasUsed?: GasUsed;
-} & OffchainOutput;
+} & OffchainOutput &
+  PxeWarnings;
 
 /** Result of sendTx when not waiting for mining. */
 export type TxSendResultImmediate = {
   /** The hash of the sent transaction. */
   txHash: TxHash;
-} & OffchainOutput;
+} & OffchainOutput &
+  PxeWarnings;
 
 /** Result of sendTx when waiting for mining. */
 export type TxSendResultMined<TReturn = TxReceipt> = {
   /** The transaction receipt. */
   receipt: TReturn;
-} & OffchainOutput;
+} & OffchainOutput &
+  PxeWarnings;
 
 /**
  * Represents the result type of sending a transaction.

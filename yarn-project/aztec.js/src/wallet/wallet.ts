@@ -35,6 +35,7 @@ import {
   HashedValues,
   MAX_CAPSULES_PER_TX,
   MAX_HASHED_ARGS_PER_TX,
+  PxeWarningSchema,
   SimulationOverrides,
   TxHash,
   TxProfileResult,
@@ -571,6 +572,7 @@ const OffchainMessageSchema = z.object({
 const OffchainOutputSchema = z.object({
   offchainEffects: z.array(OffchainEffectSchema),
   offchainMessages: z.array(OffchainMessageSchema),
+  warnings: optional(z.array(PxeWarningSchema)),
 });
 
 /**

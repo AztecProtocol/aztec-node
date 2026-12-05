@@ -180,15 +180,18 @@ export class ContractFunctionInteraction extends BaseContractInteraction {
       simulatedTx.publicInputs.constants.anchorBlockHeader.globalVariables.timestamp,
     );
 
+    const warnings = simulatedTx.warnings.length ? { warnings: simulatedTx.warnings } : {};
+
     if (options.includeMetadata) {
       return {
         stats: simulatedTx.stats,
         ...offchainOutput,
+        ...warnings,
         result: returnValue,
         gasUsed: simulatedTx.gasUsed,
       };
     }
-    return { result: returnValue, ...offchainOutput };
+    return { result: returnValue, ...offchainOutput, ...warnings };
   }
 
   /**

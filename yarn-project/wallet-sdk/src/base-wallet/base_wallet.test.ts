@@ -19,12 +19,14 @@ import {
   OFFCHAIN_MESSAGE_IDENTIFIER,
   type OffchainEffect,
   PrivateExecutionResult,
+  type PxeWarning,
   Tx,
   TxEffect,
   TxHash,
   TxProvingResult,
   TxSimulationResult,
 } from '@aztec-labs/stdlib/tx';
+import { jest } from '@jest/globals';
 import { type MockProxy, mock } from 'jest-mock-extended';
 
 import { BaseWallet, type CompleteFeeOptionsConfig, type FeeOptions } from './base_wallet.js';
@@ -123,7 +125,7 @@ describe('BaseWallet', () => {
       debugLogs: [],
     };
     const normalResult = new TxSimulationResult(
-      mock<PrivateExecutionResult>(),
+      mock<PrivateExecutionResult>({ warnings: [] }),
       mock<PrivateKernelTailCircuitPublicInputs>(),
       normalPublicOutput,
       undefined,
@@ -142,6 +144,43 @@ describe('BaseWallet', () => {
     expect(rv[0]).toBe(optimizedRv0);
     expect(rv[1]).toBe(optimizedRv1);
     expect(rv[2]).toBe(normalRv0);
+  });
+
+  it('logs the PXE warnings at warn level on simulateTx and keeps them on the result', async () => {
+    pxe = mock<PXE>();
+    node = mock<AztecNode>();
+    const wallet = new BasicWallet(pxe, node);
+    const warn = jest.spyOn(wallet['log'], 'warn');
+    const from = await AztecAddress.random();
+    const warning: PxeWarning = {
+      kind: 'Pq1frRecipientUnregistered',
+      contractAddress: await AztecAddress.random(),
+      recipient: await AztecAddress.random(),
+    };
+    node.getPredictedMinFees.mockResolvedValue([new GasFees(2, 2)]);
+    node.getCurrentMinFees.mockResolvedValue(new GasFees(2, 2));
+    node.getNodeInfo.mockResolvedValue({
+      ...mock<NodeInfo>(),
+      l1ChainId: 1,
+      rollupVersion: 1,
+      txsLimits: { gas: { daGas: 117_668, l2Gas: 6_540_000 } },
+    });
+    pxe.getSyncedBlockHeader.mockResolvedValue(BlockHeader.empty());
+    wallet.mockAccount.createTxExecutionRequest.mockResolvedValue(mock());
+    pxe.simulateTx.mockResolvedValue(
+      new TxSimulationResult(
+        { warnings: [warning] } as unknown as PrivateExecutionResult,
+        mock<PrivateKernelTailCircuitPublicInputs>(),
+        undefined,
+        undefined,
+      ),
+    );
+
+    const payload = new ExecutionPayload([await makeFunctionCall(FunctionType.PRIVATE, false, 'transfer')], [], []);
+    const result = await wallet.simulateTx(payload, { from });
+
+    expect(result.warnings).toEqual([warning]);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('Pq1frRecipientUnregistered (simulation)'), warning);
   });
 
   it('decodes private events', async () => {
@@ -376,6 +415,7 @@ describe('BaseWallet', () => {
     // Mock the proven tx returned by pxe.proveTx
     const provenTx = mock<TxProvingResult>();
     provenTx.getOffchainEffects.mockReturnValue(offchainEffects);
+    provenTx.getWarnings.mockReturnValue([]);
     Object.defineProperty(provenTx, 'publicInputs', {
       value: {
         constants: { anchorBlockHeader: { globalVariables: { timestamp: anchorBlockTimestamp } } },
@@ -412,5 +452,47 @@ describe('BaseWallet', () => {
       anchorBlockTimestamp,
     });
     expect(result.offchainEffects).toEqual([]);
+    expect(result.warnings).toBeUndefined();
+  });
+
+  it('logs the PXE warnings at warn level and returns them on sendTx', async () => {
+    pxe = mock<PXE>();
+    node = mock<AztecNode>();
+    const wallet = new BasicWallet(pxe, node);
+    const warn = jest.spyOn(wallet['log'], 'warn');
+    const from = await AztecAddress.random();
+    const warning: PxeWarning = {
+      kind: 'Pq1frRecipientUnregistered',
+      contractAddress: await AztecAddress.random(),
+      recipient: await AztecAddress.random(),
+    };
+
+    const provenTx = mock<TxProvingResult>();
+    provenTx.getOffchainEffects.mockReturnValue([]);
+    provenTx.getWarnings.mockReturnValue([warning]);
+    Object.defineProperty(provenTx, 'publicInputs', {
+      value: { constants: { anchorBlockHeader: { globalVariables: { timestamp: 1n } } } },
+    });
+    const mockTx = mock<Tx>();
+    mockTx.getTxHash.mockReturnValue(TxHash.random());
+    provenTx.toTx.mockResolvedValue(mockTx);
+    node.getPredictedMinFees.mockResolvedValue([new GasFees(2, 2)]);
+    node.getCurrentMinFees.mockResolvedValue(new GasFees(2, 2));
+    node.getNodeInfo.mockResolvedValue({
+      ...mock<NodeInfo>(),
+      l1ChainId: 1,
+      rollupVersion: 1,
+      txsLimits: { gas: { daGas: 117_668, l2Gas: 6_540_000 } },
+    });
+    pxe.getSyncedBlockHeader.mockResolvedValue(BlockHeader.empty());
+    wallet.mockAccount.createTxExecutionRequest.mockResolvedValue(mock());
+    pxe.proveTx.mockResolvedValue(provenTx);
+    node.sendTx.mockResolvedValue();
+
+    const payload = new ExecutionPayload([await makeFunctionCall(FunctionType.PRIVATE, false, 'transfer')], [], []);
+    const result = await wallet.sendTx(payload, { from, wait: 'NO_WAIT' });
+
+    expect(result.warnings).toEqual([warning]);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('Pq1frRecipientUnregistered (send)'), warning);
   });
 });
