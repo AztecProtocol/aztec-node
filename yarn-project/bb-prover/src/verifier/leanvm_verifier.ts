@@ -57,7 +57,7 @@ export interface LeanVmVerifierConfig {
   leanVmProgramsFile: string;
   /**
    * `strict` (default): the statement must agree with the tx's kernel public inputs (`statementMatchesKernel`).
-   * `digest-only`: skip that comparison. Only until client hashes are on pq1-fr (PLAN S2, V5), because full 256-bit
+   * `digest-only`: skip that comparison; from the environment it also needs `LEANVM_ALLOW_DIGEST_ONLY=1`. Only until client hashes are on pq1-fr (PLAN S2, V5), because full 256-bit
    * BLAKE3 values cannot equal a BN254 `Fr`. Never on a network: the proof then says nothing about `tx.data`.
    */
   leanVmStatementBinding?: 'strict' | 'digest-only';
@@ -132,7 +132,9 @@ export class LeanVmVerifier implements ClientProtocolCircuitVerifier {
       verifier.logger.info(`Accepting leanVM tx program ${id}`, { source: p.source, classes: p.classes });
     }
     if (binding === 'digest-only') {
-      verifier.logger.warn('leanVM statement binding is digest-only: proofs are not checked against tx public inputs');
+      verifier.logger.error(
+        'leanVM statement binding is digest-only (TESTS ONLY): proofs are not checked against tx public inputs',
+      );
     }
     return verifier;
   }
@@ -198,6 +200,11 @@ export function leanVmVerifierConfigFromEnv(
   const binding = env.LEANVM_STATEMENT_BINDING ?? 'strict';
   if (binding !== 'strict' && binding !== 'digest-only') {
     throw new Error(`LEANVM_STATEMENT_BINDING must be strict or digest-only, got ${binding}`);
+  }
+  // Digest-only trusts the guest's own range checks for every statement value (a head value of x + r once verified),
+  // so a node refuses it unless a test explicitly opts in.
+  if (binding === 'digest-only' && env.LEANVM_ALLOW_DIGEST_ONLY !== '1') {
+    throw new Error('LEANVM_STATEMENT_BINDING=digest-only needs LEANVM_ALLOW_DIGEST_ONLY=1 (tests only)');
   }
   const keys = env.LEANVM_KEYS ?? 'v1';
   if (keys !== 'v1' && keys !== 'fr1') {

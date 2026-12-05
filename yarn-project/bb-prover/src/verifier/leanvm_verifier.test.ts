@@ -18,7 +18,12 @@ import { tmpdir } from 'os';
 import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 
-import { type LeanVmNativeVerifier, LeanVmVerifier, loadLeanVmNativeVerifier } from './leanvm_verifier.js';
+import {
+  type LeanVmNativeVerifier,
+  LeanVmVerifier,
+  leanVmVerifierConfigFromEnv,
+  loadLeanVmNativeVerifier,
+} from './leanvm_verifier.js';
 
 const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), '../../../stdlib/src/proofs/fixtures/leanvm');
 const PROGRAM_ID = Buffer.alloc(32, 0xaa);
@@ -111,6 +116,24 @@ function programsFile(): string {
   writeFileSync(join(dir, 'p.py'), 'unused by the mock');
   return dir;
 }
+
+describe('leanVmVerifierConfigFromEnv', () => {
+  const base = { LEANVM_VERIFIER_ADDON: 'a.node', LEANVM_PROGRAMS_FILE: 'p.json' };
+
+  it('is strict by default and refuses digest-only without the test opt-in', () => {
+    expect(leanVmVerifierConfigFromEnv(base)?.leanVmStatementBinding).toBe('strict');
+    expect(() => leanVmVerifierConfigFromEnv({ ...base, LEANVM_STATEMENT_BINDING: 'digest-only' })).toThrow(
+      'LEANVM_ALLOW_DIGEST_ONLY',
+    );
+    const ok = leanVmVerifierConfigFromEnv({
+      ...base,
+      LEANVM_STATEMENT_BINDING: 'digest-only',
+      LEANVM_ALLOW_DIGEST_ONLY: '1',
+    });
+    expect(ok?.leanVmStatementBinding).toBe('digest-only');
+    expect(leanVmVerifierConfigFromEnv({})).toBeUndefined();
+  });
+});
 
 describe('LeanVmVerifier (mock native verifier)', () => {
   it('accepts a tx whose statement agrees with its public inputs and whose proof verifies', async () => {
