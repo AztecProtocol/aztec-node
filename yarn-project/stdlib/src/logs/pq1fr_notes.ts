@@ -14,6 +14,8 @@ import { PostQuantumPublicKey } from '../keys/post_quantum_public_key.js';
  *
  * Handshake: `(K, ct) = ML-KEM-768.Encaps(ek)`, `H_ct = H_PQ_CT(ct as 36 Fields)`,
  * `S = H_PQ_PAIR(K_lo, K_hi, H_ct, recipient)`, `S_app = H_PQ_APP(S, app)`.
+ * Handshake logs: 3 logs of `[j, H_ct, 13 ct Fields]`, each word masked with `H_PQ_HS_MASK(recipient, 15j + i)`; the
+ * registry pushes the nullifier `H_PQ_HS_NULLIFIER(S)`.
  * Message: `[salt, c_0..c_12, mac]`, `k = H_PQ_KEY(secret, salt)`, `c_j = w_j + ks_j`, `mac = H_PQ_MAC(k, c..)`.
  */
 export const PQ1FR_MLKEM_CIPHERTEXT_BYTES = 1088;
@@ -75,6 +77,23 @@ export function pq1frEncapsulate(ek: PostQuantumPublicKey, m?: Uint8Array): Fr[]
 }
 
 /**
+ * Decapsulates `ctFields` with the ML-KEM decapsulation key `dk`: the shared key `K`, or undefined when the encoding or
+ * `hCt` does not match the ciphertext.
+ */
+export function pq1frDecapsulate(dk: Uint8Array, hCt: Fr, ctFields: Fr[]): Uint8Array | undefined {
+  let ct: Buffer;
+  try {
+    ct = pq1frCiphertextFromFields(ctFields);
+  } catch {
+    return undefined;
+  }
+  if (!pq1frCiphertextHash(ctFields).equals(hCt)) {
+    return undefined;
+  }
+  return mlKem768.decapsulate(ct, dk);
+}
+
+/**
  * The recipient side of a handshake: decapsulates `ctFields` with the ML-KEM decapsulation key `dk` and returns the
  * handshake's messaging secret for `app`, or undefined when the encoding or `hCt` does not match the ciphertext.
  */
@@ -85,17 +104,61 @@ export function pq1frHandshakeAppSecret(
   ctFields: Fr[],
   app: AztecAddress,
 ): Fr | undefined {
-  let ct: Buffer;
+  const k = pq1frDecapsulate(dk, hCt, ctFields);
+  return k && pq1frAppSecret(pq1frPairSecret(k, hCt, recipient), app);
+}
+
+export const PQ1FR_HANDSHAKE_LOGS = 3;
+export const PQ1FR_HANDSHAKE_LOG_DATA = 13;
+export const PQ1FR_HANDSHAKE_LOG_LEN = 2 + PQ1FR_HANDSHAKE_LOG_DATA;
+
+/** The nullifier the handshake registry pushes for pair secret `s`. */
+export function pq1frHandshakeNullifier(s: Fr): Fr {
+  return pq1frHash('PQ_HS_NULLIFIER', [s]);
+}
+
+export function pq1frHandshakeMask(recipient: AztecAddress, index: number): Fr {
+  return pq1frHash('PQ_HS_MASK', [recipient, new Fr(index)]);
+}
+
+/** The unmasked handshake log bodies: log `j` is `[j, H_ct, ct_{13j}..ct_{13j+12}]` (zero-padded). */
+export function pq1frHandshakeLogBodies(hCt: Fr, ctFields: Fr[]): Fr[][] {
+  return times(PQ1FR_HANDSHAKE_LOGS, j => [
+    new Fr(j),
+    hCt,
+    ...times(PQ1FR_HANDSHAKE_LOG_DATA, i => ctFields[PQ1FR_HANDSHAKE_LOG_DATA * j + i] ?? Fr.ZERO),
+  ]);
+}
+
+/** The handshake log payloads the registry emits (without the tag): every word `i` of log `j` plus its mask. */
+export function pq1frHandshakeLogPayloads(recipient: AztecAddress, hCt: Fr, ctFields: Fr[]): Fr[][] {
+  return pq1frHandshakeLogBodies(hCt, ctFields).map((body, j) =>
+    body.map((w, i) => w.add(pq1frHandshakeMask(recipient, PQ1FR_HANDSHAKE_LOG_LEN * j + i))),
+  );
+}
+
+/** Unmasks one handshake log payload for `recipient`: `{ j, body }`, or undefined if it is not one of its logs. */
+export function pq1frUnmaskHandshakeLog(recipient: AztecAddress, payload: Fr[]): { j: number; body: Fr[] } | undefined {
+  if (payload.length !== PQ1FR_HANDSHAKE_LOG_LEN) {
+    return undefined;
+  }
+  for (let j = 0; j < PQ1FR_HANDSHAKE_LOGS; j++) {
+    const base = PQ1FR_HANDSHAKE_LOG_LEN * j;
+    if (payload[0].sub(pq1frHandshakeMask(recipient, base)).equals(new Fr(j))) {
+      return { j, body: payload.map((w, i) => w.sub(pq1frHandshakeMask(recipient, base + i))) };
+    }
+  }
+  return undefined;
+}
+
+/** Whether `ctFields` is the canonical chunk encoding of a 1088-byte ciphertext (what the registry constrains). */
+export function pq1frIsCanonicalCiphertext(ctFields: Fr[]): boolean {
   try {
-    ct = pq1frCiphertextFromFields(ctFields);
+    pq1frCiphertextFromFields(ctFields);
+    return true;
   } catch {
-    return undefined;
+    return false;
   }
-  if (!pq1frCiphertextHash(ctFields).equals(hCt)) {
-    return undefined;
-  }
-  const k = mlKem768.decapsulate(ct, dk);
-  return pq1frAppSecret(pq1frPairSecret(k, hCt, recipient), app);
 }
 
 /** The pq1-fr recipient-tsk messaging secret from the recipient's app tagging key `H_TSK_APP(tsk_m, app)`. */

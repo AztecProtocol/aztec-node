@@ -21,11 +21,17 @@ import {
   pq1frEncapsulate,
   pq1frEncrypt,
   pq1frHandshakeAppSecret,
+  pq1frHandshakeLogBodies,
+  pq1frHandshakeLogPayloads,
+  pq1frHandshakeMask,
+  pq1frHandshakeNullifier,
+  pq1frIsCanonicalCiphertext,
   pq1frKeystream,
   pq1frMessageKey,
   pq1frPairSecret,
   pq1frRecipientTskSecret,
   pq1frSelfSecret,
+  pq1frUnmaskHandshakeLog,
 } from './pq1fr_notes.js';
 import { SiloedTag } from './siloed_tag.js';
 import { Tag } from './tag.js';
@@ -83,6 +89,34 @@ describe('pq1-fr notes v1', () => {
     const bad = [...ct];
     bad[35] = new Fr(bad[35].toBigInt() + (1n << 200n));
     expect(() => pq1frCiphertextFromFields(bad)).toThrow('Non-canonical');
+  });
+
+  it('masks the handshake logs and derives the handshake nullifier like the reference', () => {
+    const ct = frs(V.handshake.ct_fields);
+    const hCt = fr(V.handshake.H_ct);
+    expect(pq1frHandshakeNullifier(fr(V.handshake.S))).toEqual(fr(V.handshake.nullifier));
+    expect(V.handshake.masks.map((_: string, i: number) => pq1frHandshakeMask(recipient, i))).toEqual(
+      frs(V.handshake.masks),
+    );
+    expect(pq1frHandshakeLogBodies(hCt, ct)).toEqual(V.handshake.log_bodies.map(frs));
+    const logs = pq1frHandshakeLogPayloads(recipient, hCt, ct);
+    expect(logs).toEqual(V.handshake.logs.map(frs));
+    logs.forEach((log, j) => {
+      expect(pq1frUnmaskHandshakeLog(recipient, log)).toEqual({ j, body: frs(V.handshake.log_bodies[j]) });
+      expect(pq1frUnmaskHandshakeLog(addr(V.handshake.sender), log)).toBeUndefined();
+    });
+    expect(pq1frUnmaskHandshakeLog(recipient, logs[0].slice(1))).toBeUndefined();
+  });
+
+  it('checks the canonical ciphertext encoding', () => {
+    const ct = frs(V.handshake.ct_fields);
+    expect(pq1frIsCanonicalCiphertext(ct)).toBe(true);
+    const tail = [...ct];
+    tail[35] = tail[35].add(Fr.ONE);
+    expect(pq1frIsCanonicalCiphertext(tail)).toBe(false);
+    const wide = [...ct];
+    wide[0] = new Fr(wide[0].toBigInt() + (1n << 248n));
+    expect(pq1frIsCanonicalCiphertext(wide)).toBe(false);
   });
 
   it('derives the tsk and self messaging secrets like the reference', () => {
