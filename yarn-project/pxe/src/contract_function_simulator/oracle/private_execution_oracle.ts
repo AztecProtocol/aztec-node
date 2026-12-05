@@ -4,6 +4,7 @@ import { createLogger } from '@aztec-labs/foundation/log';
 import { allToCompletion } from '@aztec-labs/foundation/promise';
 import { Timer } from '@aztec-labs/foundation/timer';
 import { toACVMWitness } from '@aztec-labs/simulator/client';
+import { STANDARD_POST_QUANTUM_PUBLIC_KEY_REGISTRY_ADDRESS } from '@aztec-labs/standard-contracts/post-quantum-public-key-registry/constants';
 import {
   type FunctionAbi,
   type FunctionArtifact,
@@ -374,11 +375,21 @@ export class PrivateExecutionOracle extends UtilityExecutionOracle implements IP
    * @returns The next index to use for this secret.
    */
   /**
-   * The sender side of a pq1-fr notes v1 handshake: ML-KEM-768.Encaps to the post-quantum public key `ek` (its 39-Field
-   * encoding) with fresh randomness. Returns `[K_lo, K_hi, ct_0..ct_35]`.
+   * The sender side of a pq1-fr notes v1 handshake: ML-KEM-768.Encaps with fresh randomness to the post-quantum public
+   * key `recipient` registered in the PostQuantumPublicKeyRegistry. Returns `[K_lo, K_hi, ct_0..ct_35]`.
+   * @throws If `recipient` has not registered a post-quantum public key.
    */
-  public pq1frMlkemEncapsulate(ek: Fr[]): Promise<Fr[]> {
-    return Promise.resolve(pq1frEncapsulate(PostQuantumPublicKey.fromFields(ek)));
+  public async pq1frMlkemEncapsulate(recipient: AztecAddress): Promise<Fr[]> {
+    // Read through the registry's preauthorized utility function, as aztec-nr's `get_post_quantum_public_key` does.
+    const [isSome, ...ek] = await this.callUtilityFunction(
+      STANDARD_POST_QUANTUM_PUBLIC_KEY_REGISTRY_ADDRESS,
+      await FunctionSelector.fromSignature('get_post_quantum_public_key((Field))'),
+      [recipient.toField()],
+    );
+    if (!isSome?.toBool()) {
+      throw new Error(`Recipient ${recipient} has not registered a post-quantum public key`);
+    }
+    return pq1frEncapsulate(PostQuantumPublicKey.fromFields(ek.slice(0, PostQuantumPublicKey.SIZE_IN_FIELDS)));
   }
 
   public async getNextTaggingIndex(secret: Fr, deliveryMode: OnchainDeliveryMode): Promise<number> {

@@ -19,7 +19,7 @@ export const ORACLE_VERSION_MINOR = 8;
 /// - increment only `ORACLE_VERSION_MINOR` if the change is additive (a new oracle was added).
 ///
 /// These constants must be kept in sync between this file and `noir-projects/aztec-nr/aztec/src/oracle/version.nr`.
-export const ORACLE_INTERFACE_HASH = '98cc79c6791020857f8c3118f688d394acbfb501dfaaac6e543d943054094be3';
+export const ORACLE_INTERFACE_HASH = '524e3123726ae2fcd1ae60eb888c18a67c3650f081a531a07d5475e71172b3f8';
 
 /// The oracle interface served to the protocol contracts, which is versioned separately from the Aztec.nr one above.
 /// It is a single number that must match exactly: protocol contracts are only rebuilt when they are redeployed on a

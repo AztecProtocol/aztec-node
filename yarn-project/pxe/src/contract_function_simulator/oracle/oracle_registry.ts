@@ -595,7 +595,7 @@ export const ORACLE_REGISTRY = {
   }),
 
   aztec_prv_pq1frMlkemEncapsulate: makeEntry({
-    params: [{ name: 'ek', type: FIXED_ARRAY(FIELD, 39) }],
+    params: [{ name: 'recipient', type: AZTEC_ADDRESS }],
     returnType: FIXED_ARRAY(FIELD, 38),
   }),
 
