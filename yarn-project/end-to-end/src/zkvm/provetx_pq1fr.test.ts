@@ -86,6 +86,7 @@ import {
   pq1frDecrypt,
   pq1frHandshakeAppSecret,
   pq1frHandshakeNullifier,
+  pq1frHandshakeRawTag,
   pq1frKeyHalves,
   pq1frPairSecret,
   pq1frUnmaskHandshakeLog,
@@ -466,13 +467,34 @@ function captureSimulations(wallet: TestWallet) {
     diag.senderChange = senderNotes.filter(n => n.txHash.equals(transfer.txHash)).map(n => n.note.items[0].toString());
     expect(diag.senderChange).toEqual([new Fr(30n).toString()]);
 
-    // The delivery as the chain holds it: the 3 handshake logs to `to`, and the note log under the handshake's secret.
-    const hsTag = await computeSiloedPrivateLogFirstField(
-      STANDARD_HANDSHAKE_REGISTRY_ADDRESS,
-      await computeLogTag(to.toField(), DomainSeparator.NON_INTERACTIVE_HANDSHAKE_LOG_TAG),
+    // The delivery as the chain holds it: the 3 handshake logs to `to` (log j under its own tag), and the note log
+    // under the handshake's secret.
+    const hsTags = await Promise.all(
+      [0, 1, 2].map(async j =>
+        computeSiloedPrivateLogFirstField(
+          STANDARD_HANDSHAKE_REGISTRY_ADDRESS,
+          await computeLogTag(pq1frHandshakeRawTag(to, j), DomainSeparator.NON_INTERACTIVE_HANDSHAKE_LOG_TAG),
+        ),
+      ),
     );
-    const hsLogs = chain.logsWithTag(hsTag).filter(l => l.tx.txHash.equals(transfer.txHash));
+    const hsLogs = hsTags.flatMap(t => chain.logsWithTag(t).filter(l => l.tx.txHash.equals(transfer.txHash)));
     expect(hsLogs.length).toBe(3);
+    // N1: the 3 handshake logs of the tx carry 3 distinct first fields (siloed tags), one per log index, and no first
+    // field repeats among the tx's logs.
+    const firstFields = transfer.privateLogs.map(l => l[0].toString());
+    const hsFirstFields = firstFields.filter(f => hsTags.some(t => t.toString() === f));
+    reviewFixes.n1HandshakeTags = {
+      handshakeLogs: hsFirstFields.length,
+      distinctHandshakeFirstFields: new Set(hsFirstFields).size,
+      txLogs: firstFields.length,
+      distinctTxFirstFields: new Set(firstFields).size,
+    };
+    expect(reviewFixes.n1HandshakeTags).toEqual({
+      handshakeLogs: 3,
+      distinctHandshakeFirstFields: 3,
+      txLogs: 7,
+      distinctTxFirstFields: 7,
+    });
     // F4: the logs are masked to the recipient; no word repeats across them, and only the recipient unmasks them.
     const hsWords = hsLogs.flatMap(l => l.logData.slice(1).map(w => w.toString()));
     const unmasked = hsLogs.map(l => pq1frUnmaskHandshakeLog(to, l.logData.slice(1))!);
