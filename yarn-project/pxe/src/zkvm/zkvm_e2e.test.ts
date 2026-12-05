@@ -9,7 +9,10 @@
 //
 // Env: ZKVM_E2E_TX=<gen.py output base> (.py, .stmt, .host.json), ZKVM_E2E_PKG=<@aztec/zkvm dist/native.js>,
 // ZKVM_E2E_HOST=<@aztec/zkvm-pxe-host dist/index.js>, ZKVM_E2E_OUT=<dir for tx.bin and prove.json>, plus the PXE's
-// PXE_PROVER_BACKEND / PXE_ZKVM_* variables. LEANVM_ALLOW_ANY_PROOF=1 for the package's local verify of v0 proofs.
+// PXE_PROVER_BACKEND / PXE_ZKVM_* variables. With PXE_ZKVM_SIZE_CLASS > 0 (P3-fr) the proof is a ZK proof in that
+// size class and the package's local verify admits that class only; PXE_ZKVM_SIZE_CLASS=0 (an unclassed plain proof)
+// needs LEANVM_ALLOW_ANY_PROOF=1 for it. ZKVM_E2E_WRONG_CLASS=<id>: also prove the same tx in that class (no local
+// verify) and write tx_wrongclass.bin, for the node's wrong-class refusal.
 import { getConfigFromMappings } from '@aztec-labs/foundation/config';
 import { Fr } from '@aztec-labs/foundation/curves/bn254';
 import { createLogger } from '@aztec-labs/foundation/log';
@@ -79,9 +82,13 @@ const STAND_IN_VK_TREE_ROOT = new Fr(0x7e57n);
       zkvmVerifyAfterProve: config.zkvmVerifyAfterProve,
       zkvmStatementBinding: config.zkvmStatementBinding,
     });
-    const backend = await createZkVmBackend(config, { module: zkvm, hostFactory }, undefined, log, path =>
-      Promise.resolve(readFileSync(path, 'utf8')),
-    );
+    if ((config.zkvmSizeClass ?? 1) > 0) {
+      (zkvm as { configureVerifier?: (c: { classes: number[] }) => void }).configureVerifier?.({
+        classes: [config.zkvmSizeClass ?? 1],
+      });
+    }
+    const readProgram = (path: string) => Promise.resolve(readFileSync(path, 'utf8'));
+    const backend = await createZkVmBackend(config, { module: zkvm, hostFactory }, undefined, log, readProgram);
 
     // Inputs the fixture-backed host does not read; the kernel-path simulation that would produce them needs artifacts.
     const txRequest = await TxExecutionRequest.random();
@@ -127,6 +134,22 @@ const STAND_IN_VK_TREE_ROOT = new Fr(0x7e57n);
       stubbed: out.stubbed,
       reduced: out.reduced.map(r => ({ field: r.field, statement: `0x${r.statement.toString(16)}` })),
     };
+    const wrongClass = Number(process.env.ZKVM_E2E_WRONG_CLASS ?? 0);
+    if (wrongClass > 0) {
+      const wrongConfig = { ...config, zkvmSizeClass: wrongClass, zkvmVerifyAfterProve: false };
+      const wrong = await createZkVmBackend(wrongConfig, { module: zkvm, hostFactory }, undefined, log, readProgram);
+      const w = await proveTxWithZkVm(wrong!, { txRequest, privateExecutionResult, anchorBlockHeader });
+      const wtx = await new TxProvingResult(
+        privateExecutionResult,
+        w.publicInputs,
+        ChonkProof.empty(),
+        undefined,
+        w.proof,
+      ).toTx();
+      expect(w.proof.programId.equals(out.proof.programId)).toBe(true);
+      writeFileSync(join(dir, 'tx_wrongclass.bin'), wtx.toBuffer());
+      Object.assign(summary, { wrongClass: { sizeClass: wrongClass, proofBytes: w.proof.proof.length } });
+    }
     writeFileSync(join(dir, 'prove.json'), JSON.stringify(summary, null, 1));
     log.info(`zkVM e2e tx written`, summary);
   });
