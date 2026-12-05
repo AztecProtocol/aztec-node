@@ -78,6 +78,17 @@ describe('KeyStore with pq1-fr accounts', () => {
     await expect(keyStore.getKeyValidationRequest(IVPK_M_HASH, APP)).rejects.toThrow('no master secret for prefix iv');
   });
 
+  it('refuses Grumpkin key accessors for a pq1-fr account, and serves its outgoing viewing app key', async () => {
+    const keyStore = new KeyStore(await openTmpStore('test'));
+    const { address } = await keyStore.addPq1frAccount(vectorAccountKeys(), PARTIAL_ADDRESS);
+
+    await expect(keyStore.getMasterIncomingViewingSecretKey(address)).rejects.toThrow('is a pq1-fr account');
+    await expect(keyStore.getMasterIncomingViewingPublicKey(address)).rejects.toThrow('is a pq1-fr account');
+    await expect(keyStore.getAccountSecretKeys(address)).rejects.toThrow('is a pq1-fr account');
+    await expect(keyStore.getMasterSecretKey(NPK_M_HASH)).rejects.toThrow('is a pq1-fr account');
+    expect((await keyStore.getAppOutgoingViewingSecretKey(address, APP)).toString()).toBe(APP_KEYS.ov);
+  });
+
   it('refuses a stored secret that does not match its public key hash', async () => {
     const keyStore = new KeyStore(await openTmpStore('test'));
     const keys = vectorAccountKeys();

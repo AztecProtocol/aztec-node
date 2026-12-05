@@ -288,6 +288,7 @@ export class KeyStore {
    * @throws If the account does not exist in the key store.
    */
   public async getMasterNullifierHidingPublicKey(account: AztecAddress): Promise<PublicKey> {
+    await this.#assertGrumpkinAccount(account, 'getMasterNullifierHidingPublicKey');
     return Point.fromBuffer(await this.#getMasterKeyBuffer(account, 'npk_m'));
   }
 
@@ -296,6 +297,7 @@ export class KeyStore {
    * @throws If the account does not exist in the key store.
    */
   public async getMasterIncomingViewingPublicKey(account: AztecAddress): Promise<PublicKey> {
+    await this.#assertGrumpkinAccount(account, 'getMasterIncomingViewingPublicKey');
     return Point.fromBuffer(await this.#getMasterKeyBuffer(account, 'ivpk_m'));
   }
 
@@ -304,6 +306,7 @@ export class KeyStore {
    * @throws If the account does not exist in the key store.
    */
   public async getMasterOutgoingViewingPublicKey(account: AztecAddress): Promise<PublicKey> {
+    await this.#assertGrumpkinAccount(account, 'getMasterOutgoingViewingPublicKey');
     return Point.fromBuffer(await this.#getMasterKeyBuffer(account, 'ovpk_m'));
   }
 
@@ -312,6 +315,7 @@ export class KeyStore {
    * @throws If the account does not exist in the key store.
    */
   public async getMasterTaggingPublicKey(account: AztecAddress): Promise<PublicKey> {
+    await this.#assertGrumpkinAccount(account, 'getMasterTaggingPublicKey');
     return Point.fromBuffer(await this.#getMasterKeyBuffer(account, 'tpk_m'));
   }
 
@@ -320,6 +324,7 @@ export class KeyStore {
    * @throws If the account does not exist in the key store.
    */
   public async getMasterIncomingViewingSecretKey(account: AztecAddress): Promise<GrumpkinScalar> {
+    await this.#assertGrumpkinAccount(account, 'getMasterIncomingViewingSecretKey');
     return GrumpkinScalar.fromBuffer(await this.#getMasterKeyBuffer(account, 'ivsk_m'));
   }
 
@@ -328,6 +333,7 @@ export class KeyStore {
    * @throws If the account does not exist in the key store.
    */
   public async getMasterTaggingSecretKey(account: AztecAddress): Promise<GrumpkinScalar> {
+    await this.#assertGrumpkinAccount(account, 'getMasterTaggingSecretKey');
     return GrumpkinScalar.fromBuffer(await this.#getMasterKeyBuffer(account, 'tsk_m'));
   }
 
@@ -339,6 +345,7 @@ export class KeyStore {
    * @throws If the account does not exist in the key store.
    */
   public async getAccountSecretKeys(account: AztecAddress): Promise<AccountPrivacySecretKeys> {
+    await this.#assertGrumpkinAccount(account, 'getAccountSecretKeys');
     const [nhkM, ivskM, ovskM, tskM] = await this.#getMasterKeyBuffers(account, ['nhk_m', 'ivsk_m', 'ovsk_m', 'tsk_m']);
     return {
       masterNullifierHidingSecretKey: GrumpkinScalar.fromBuffer(nhkM),
@@ -356,6 +363,9 @@ export class KeyStore {
    * @returns A Promise that resolves to the application outgoing viewing secret key.
    */
   public async getAppOutgoingViewingSecretKey(account: AztecAddress, app: AztecAddress): Promise<Fr> {
+    if (await this.isPq1frAccount(account)) {
+      return this.getPq1frAppSecretKey(account, app, 'ov');
+    }
     const masterOutgoingViewingSecretKey = GrumpkinScalar.fromBuffer(await this.#getMasterKeyBuffer(account, 'ovsk_m'));
 
     return poseidon2HashWithSeparator(
@@ -374,6 +384,11 @@ export class KeyStore {
   public getMasterSecretKey(pkMHash: Fr): Promise<GrumpkinScalar> {
     return this.#db.transactionAsync(async () => {
       const [keyPrefix, account] = await this.getKeyPrefixAndAccount(pkMHash);
+      if (await this.#isPq1frAccount(account)) {
+        throw new Error(
+          `Account ${account.toString()} is a pq1-fr account: its master secrets are Fields, not Grumpkin scalars. Use getKeyValidationRequest or getPq1frAppSecretKey.`,
+        );
+      }
 
       const skStorageSuffix = secretKeyStorageSuffix(keyPrefix);
       const secretKeyBuffer = await this.#keys.getAsync(`${account.toString()}-${skStorageSuffix}`);
@@ -494,6 +509,18 @@ export class KeyStore {
     });
 
     return completeAddress;
+  }
+
+  /**
+   * Grumpkin key accessors have no meaning for a pq1-fr account: its address is not a curve point and its incoming
+   * viewing key is an ML-KEM pair, so address-point ECDH has to go through the ML-KEM note scheme instead.
+   */
+  async #assertGrumpkinAccount(account: AztecAddress, method: string): Promise<void> {
+    if (await this.isPq1frAccount(account)) {
+      throw new Error(
+        `${method}: account ${account.toString()} is a pq1-fr account with no Grumpkin keys (its incoming viewing key is ML-KEM; see getPq1frIncomingViewingKeyPair).`,
+      );
+    }
   }
 
   async #isPq1frAccount(account: AztecAddress): Promise<boolean> {

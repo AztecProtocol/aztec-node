@@ -328,3 +328,15 @@ describe('pq1-fr', () => {
     }
   });
 });
+
+describe('pq1-fr addresses', () => {
+  afterEach(() => setProtocolHashScheme(undefined));
+
+  it('have no address point under pq1-fr, and keep it under Poseidon2', async () => {
+    setProtocolHashScheme('poseidon2');
+    const address = await AztecAddress.random();
+    await expect(address.toAddressPoint()).resolves.toBeDefined();
+    setProtocolHashScheme('pq1fr');
+    await expect(address.toAddressPoint()).rejects.toThrow('pq1-fr addresses are hashes');
+  });
+});
