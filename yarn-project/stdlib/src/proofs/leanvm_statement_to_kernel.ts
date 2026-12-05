@@ -50,6 +50,12 @@ export type LeanVmKernelContext = {
   vkTreeRoot: Fr;
   /** Used instead of the statement's stand-in when set (the stand-in is a random 256-bit value, often >= r). */
   protocolContractsHash?: Fr;
+  /**
+   * What to do with a statement value >= the BN254 modulus r. `refuse` (default, spec S1): throw. `reduce`: emit it
+   * mod r and list it in `reduced`. Only for nodes in `digest-only` statement binding until client hashes are on
+   * pq1-fr (S2, V5): a strict node refuses such a tx because the reduced fields disagree with the statement.
+   */
+  outOfRange?: 'refuse' | 'reduce';
 };
 
 /** Thrown when a statement value cannot be represented in the kernel layout (spec S1: refuse, never reduce). */
@@ -63,11 +69,12 @@ export class LeanVmKernelMapError extends Error {
   }
 }
 
-function toFr(v: bigint, field: string): Fr {
-  if (v >= Fr.MODULUS) {
-    throw new LeanVmKernelMapError(`${field} = ${v} is >= the BN254 modulus (needs pq1-fr truncation, S2)`, field);
-  }
-  return new Fr(v);
+/** A statement value that is >= the BN254 modulus and was emitted reduced (`outOfRange: 'reduce'`). */
+export type LeanVmReducedField = { field: string; statement: bigint; kernel: bigint };
+
+/** The {@link statementMatchesKernel} name of a field path (`noteHashes[3]` -> `noteHashes`). */
+function matchName(field: string): string {
+  return field.replace(/\[.*$/, '');
 }
 
 function toU32(v: bigint, field: string): number {
@@ -86,7 +93,18 @@ function toU32(v: bigint, field: string): number {
 export function leanVmStatementToKernel(
   stmt: LeanVmStatementV1a,
   ctx: LeanVmKernelContext,
-): { publicInputs: PrivateKernelTailCircuitPublicInputs; stubbed: LeanVmKernelStub[] } {
+): { publicInputs: PrivateKernelTailCircuitPublicInputs; stubbed: LeanVmKernelStub[]; reduced: LeanVmReducedField[] } {
+  const reduced: LeanVmReducedField[] = [];
+  const toFr = (v: bigint, field: string): Fr => {
+    if (v >= Fr.MODULUS) {
+      if (ctx.outOfRange !== 'reduce') {
+        throw new LeanVmKernelMapError(`${field} = ${v} is >= the BN254 modulus (needs pq1-fr truncation, S2)`, field);
+      }
+      reduced.push({ field, statement: v, kernel: v % Fr.MODULUS });
+      return new Fr(v % Fr.MODULUS);
+    }
+    return new Fr(v);
+  };
   const head = stmt;
   const effects = { noteHashes: stmt.noteHashes, nullifiers: stmt.nullifiers, logs: stmt.privateLogs };
   const stubbed: LeanVmKernelStub[] = ['anchorBlockHeader', 'vkTreeRoot', 'publicCallRequests'];
@@ -175,9 +193,11 @@ export function leanVmStatementToKernel(
   if (stmt.l2ToL1MsgCount !== 0 || stmt.contractClassLogCount !== 0) {
     throw new LeanVmKernelMapError('v1a carries no L2->L1 messages or contract class logs', 'effects');
   }
-  const mismatches = statementMatchesKernel(stmt, publicInputs);
+  // Every disagreement must be explained by a reduced value; anything else is a layout bug in this map.
+  const explained = new Set(reduced.map(r => matchName(r.field)));
+  const mismatches = statementMatchesKernel(stmt, publicInputs).filter(m => !explained.has(m));
   if (mismatches.length > 0) {
     throw new LeanVmKernelMapError(`statement and kernel disagree on ${mismatches.join(', ')}`, mismatches[0]);
   }
-  return { publicInputs, stubbed };
+  return { publicInputs, stubbed, reduced };
 }

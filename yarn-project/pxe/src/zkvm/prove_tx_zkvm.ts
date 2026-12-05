@@ -1,7 +1,12 @@
 import type { Fr } from '@aztec-labs/foundation/curves/bn254';
 import { getVKTreeRoot } from '@aztec-labs/noir-protocol-circuits-types/vk-tree';
 import type { PrivateKernelTailCircuitPublicInputs } from '@aztec-labs/stdlib/kernel';
-import { type LeanVmKernelStub, type LeanVmTxProof, leanVmStatementToKernel } from '@aztec-labs/stdlib/proofs';
+import {
+  type LeanVmKernelStub,
+  type LeanVmReducedField,
+  type LeanVmTxProof,
+  leanVmStatementToKernel,
+} from '@aztec-labs/stdlib/proofs';
 import type { BlockHeader, PrivateExecutionResult, TxExecutionRequest } from '@aztec-labs/stdlib/tx';
 
 import type { ZkVmTxHostFactory, ZkVmTxProofOutput, ZkVmTxProver } from './zkvm_tx_prover.js';
@@ -12,6 +17,8 @@ export type ZkVmBackend = {
   hostFactory: ZkVmTxHostFactory;
   /** Overrides the statement's stand-in protocol contracts hash in the kernel layout (default: the statement's). */
   protocolContractsHash?: Fr;
+  /** `digest-only`: statement values >= r are emitted reduced instead of refused (see `zkvmStatementBinding`). */
+  statementBinding?: 'strict' | 'digest-only';
 };
 
 /** Output of {@link proveTxWithZkVm}. */
@@ -20,6 +27,8 @@ export type ZkVmTxProvingOutput = {
   proof: LeanVmTxProof;
   /** Kernel fields the statement does not determine (filled by stubs). */
   stubbed: LeanVmKernelStub[];
+  /** Statement values >= r emitted reduced (digest-only binding only; a strict node refuses the tx on these). */
+  reduced: LeanVmReducedField[];
   cycles: number;
   timings: ZkVmTxProofOutput['timings'];
 };
@@ -39,10 +48,11 @@ export async function proveTxWithZkVm(
 ): Promise<ZkVmTxProvingOutput> {
   const host = await backend.hostFactory.open(args);
   const { proof, statement, cycles, timings } = await backend.prover.prove(host);
-  const { publicInputs, stubbed } = leanVmStatementToKernel(statement, {
+  const { publicInputs, stubbed, reduced } = leanVmStatementToKernel(statement, {
     anchorBlockHeader: args.anchorBlockHeader,
     vkTreeRoot: getVKTreeRoot(),
     protocolContractsHash: backend.protocolContractsHash,
+    outOfRange: backend.statementBinding === 'digest-only' ? 'reduce' : 'refuse',
   });
-  return { publicInputs, proof, stubbed, cycles, timings };
+  return { publicInputs, proof, stubbed, reduced, cycles, timings };
 }
