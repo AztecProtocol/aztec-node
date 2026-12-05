@@ -4,6 +4,7 @@ import { Fr } from '@aztec-labs/foundation/curves/bn254';
 import type { KeyStore } from '@aztec-labs/key-store';
 import { AztecAddress } from '@aztec-labs/stdlib/aztec-address';
 import type { AztecNode } from '@aztec-labs/stdlib/interfaces/client';
+import { PqPublicKeys } from '@aztec-labs/stdlib/keys';
 import { NoteStatus } from '@aztec-labs/stdlib/note';
 import type { BlockHeader, TxExecutionRequest } from '@aztec-labs/stdlib/tx';
 
@@ -28,6 +29,11 @@ export type ZkVmPxeContext = {
 
 /** A membership witness: leaf index, siblings leaf level first. */
 export type ZkVmPxeWitness = { leafIndex: bigint; siblingPath: bigint[] };
+
+/** A public data witness: the leaf's index, its preimage and its siblings (leaf level first). */
+export type ZkVmPxePublicDataWitness = ZkVmPxeWitness & {
+  leafPreimage: { slot: bigint; value: bigint; nextSlot: bigint; nextIndex: bigint };
+};
 
 /**
  * The PXE as the PXE-backed host of `@aztec/zkvm-pxe-host` (leanVM-bake bindings/zkvm-js/pxe-host, `PxeApi`) reads
@@ -66,7 +72,16 @@ export type ZkVmPxeHostApi = {
         salt: bigint;
         deployer: bigint;
         initializationHash: bigint;
-        publicKeys: { npkMHash: bigint; ovpkMHash: bigint; tpkMHash: bigint; mspkMHash: bigint };
+        /** Set for GEN_FR programs, with the pq1-fr key hashes `ivpkMHash` and `fbpkMHash`. */
+        immutablesHash?: bigint;
+        publicKeys: {
+          npkMHash: bigint;
+          ivpkMHash?: bigint;
+          ovpkMHash: bigint;
+          tpkMHash: bigint;
+          mspkMHash: bigint;
+          fbpkMHash?: bigint;
+        };
       }
     | undefined
   >;
@@ -75,7 +90,7 @@ export type ZkVmPxeHostApi = {
   ): Promise<{ artifactHash: bigint; privateFunctionsRoot: bigint; publicBytecodeCommitment: bigint } | undefined>;
   getMasterNullifierSecretKey(account: bigint): Promise<bigint | undefined>;
   getNoteHashMembershipWitness(blockNumber: number, leaf: bigint): Promise<ZkVmPxeWitness | undefined>;
-  getPublicDataWitness(blockNumber: number, leafSlot: bigint): Promise<ZkVmPxeWitness | undefined>;
+  getPublicDataWitness(blockNumber: number, leafSlot: bigint): Promise<ZkVmPxePublicDataWitness | undefined>;
   getCapsule(contract: bigint, slot: bigint, scope: bigint): Promise<bigint[] | undefined>;
 };
 
@@ -90,14 +105,17 @@ const addr = (v: bigint) => AztecAddress.fromBigIntUnsafe(v);
  * - contract instances and classes: `ContractStore.getContractInstance` (its original class id) and
  *   `ContractStore.getContractClassWithPreimage`;
  * - the master nullifier(-hiding) secret key: `KeyStore.getAccountSecretKeys(account)`;
- * - membership witnesses: `AztecNode.getNoteHashMembershipWitness` / `getPublicDataWitness` at the anchor block;
+ * - membership witnesses: `AztecNode.getNoteHashMembershipWitness` / `getPublicDataWitness` at the anchor block; the
+ *   public data witness carries its leaf preimage (slot, value, next slot, next index), which GEN_FR's class read asks
+ *   by slot (`aztec_utl_getPublicDataWitness`, leanVM-bake S3-hostcall-abi.md §13.9);
  * - capsules: `CapsuleStore.getCapsule` in the proving operation's change set.
  *
  * `account` is the PXE account the program proves for (the notes' scope and the key owner); default the tx origin.
  * `genFr`: the program is a GEN_FR one (leanVM-bake genfr-align "Expiration timestamp"), which also reads the anchor
  * timestamp (`globalVariables.timestamp`) and the tx's expiration timestamp, anchor timestamp + `MAX_TX_LIFETIME`: the
  * kernel tail's include_by_timestamp under the PXE's default rounding (`roundDownTxExpirationTimestamp`) when no call
- * or class-upgrade horizon sets an earlier one.
+ * or class-upgrade horizon sets an earlier one. Its contract instances also carry the immutables hash and, from
+ * pq1-fr public keys (`PqPublicKeys`), the ivpk and fallback key hashes (the address preimage of pq1fr.rs).
  */
 export function createZkVmPxeHostApi(
   pxe: ZkVmPxeContext,
@@ -153,16 +171,20 @@ export function createZkVmPxeHostApi(
       if (!i) {
         return undefined;
       }
+      const pk = i.publicKeys;
       return {
         currentContractClassId: big(i.originalContractClassId),
         salt: big(i.salt),
         deployer: big(i.deployer),
         initializationHash: big(i.initializationHash),
+        ...(opts.genFr ? { immutablesHash: big(i.immutablesHash) } : {}),
         publicKeys: {
-          npkMHash: big(i.publicKeys.npkMHash),
-          ovpkMHash: big(i.publicKeys.ovpkMHash),
-          tpkMHash: big(i.publicKeys.tpkMHash),
-          mspkMHash: big(i.publicKeys.mspkMHash),
+          npkMHash: big(pk.npkMHash),
+          ...(opts.genFr && pk instanceof PqPublicKeys ? { ivpkMHash: big(pk.ivpkMHash) } : {}),
+          ovpkMHash: big(pk.ovpkMHash),
+          tpkMHash: big(pk.tpkMHash),
+          mspkMHash: big(pk.mspkMHash),
+          ...(opts.genFr ? { fbpkMHash: big(pk.fbpkMHash) } : {}),
         },
       };
     },
@@ -188,7 +210,19 @@ export function createZkVmPxeHostApi(
     },
     async getPublicDataWitness(blockNumber, leafSlot) {
       const w = await pxe.node.getPublicDataWitness(BlockNumber(blockNumber), new Fr(leafSlot));
-      return w && { leafIndex: w.index, siblingPath: w.siblingPath.toFields().map(big) };
+      const p = w?.leafPreimage;
+      return (
+        w && {
+          leafIndex: w.index,
+          siblingPath: w.siblingPath.toFields().map(big),
+          leafPreimage: {
+            slot: big(p!.leaf.slot),
+            value: big(p!.leaf.value),
+            nextSlot: big(p!.nextKey),
+            nextIndex: p!.nextIndex,
+          },
+        }
+      );
     },
     async getCapsule(contract, slot, scope) {
       const c = await pxe.capsuleStore.getCapsule(addr(contract), new Fr(slot), pxe.changeSetId, addr(scope));
