@@ -9,7 +9,8 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 
 import { TestBroker } from '../test/mock_prover.js';
-import { EpochProveBinProver } from '../zkvm/epoch_prove_bin_prover.js';
+import { EpochProveBinProver, ZkvmProver } from '../zkvm/epoch_prove_bin_prover.js';
+import { UnconfiguredLeanVmAggregator } from '../zkvm/leanvm_aggregator_bin_prover.js';
 import { BrokerCircuitProverFacade } from './broker_prover_facade.js';
 
 describe('cancelling an epoch zkVM proof', () => {
@@ -31,7 +32,12 @@ describe('cancelling an epoch zkVM proof', () => {
     );
     await chmod(script, 0o755);
 
-    broker = new TestBroker(1, new EpochProveBinProver(script), undefined, 100);
+    broker = new TestBroker(
+      1,
+      new ZkvmProver(new EpochProveBinProver(script), new UnconfiguredLeanVmAggregator()),
+      undefined,
+      100,
+    );
     await broker.start();
     facade = new BrokerCircuitProverFacade(broker, broker.getProofStore(), undefined, 50);
     facade.start();
