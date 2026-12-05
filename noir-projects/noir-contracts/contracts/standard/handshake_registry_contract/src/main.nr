@@ -21,10 +21,13 @@ use sync::handshake_registry_sync;
 /// [validation][`HandshakeRegistry::validate_handshake`].
 ///
 /// A handshake can be established two ways: [`HandshakeRegistry::non_interactive_handshake`], where the sender acts
-/// alone and emits the handshake in a log the recipient later discovers, and
-/// [`HandshakeRegistry::interactive_handshake`], which instead has the recipient sign the handshake at establishment
-/// time and emits no log for them (the recipient already learns the ciphertext while signing). Both store the same
-/// note.
+/// alone and emits the handshake in logs the recipient later discovers, and
+/// [`HandshakeRegistry::interactive_handshake`], which also has the recipient sign the handshake. Both emit the same
+/// logs and store the same note. Under pq1-fr the interactive handshake is refused by aztec-nr: the recipient signs with
+/// a Grumpkin key the pq1-fr address does not commit to, and that signature is not post-quantum.
+///
+/// Every created handshake pushes [`pq1_handshake_nullifier`]`(S)`, so each pair secret backs one handshake only: a
+/// recipient that replays an honest `(K, ct)` from another sender account fails as a duplicate nullifier.
 #[aztec(::aztec::macros::AztecConfig::new().custom_sync_state(crate::handshake_registry_sync))]
 pub contract HandshakeRegistry {
     use crate::{
@@ -39,8 +42,9 @@ pub contract HandshakeRegistry {
                 MessageDelivery,
             },
             encryption::pq1_notes::{
-                MLKEM768_CIPHERTEXT_SIZE_IN_FIELDS, PQ1_HANDSHAKE_LOG_DATA, PQ1_HANDSHAKE_LOG_LEN, PQ1_HANDSHAKE_LOGS,
-                pq1_ciphertext_hash, pq1_mlkem_encapsulate, pq1_pair_secret,
+                MLKEM768_CIPHERTEXT_SIZE_IN_FIELDS, PQ1_HANDSHAKE_LOGS, pq1_assert_canonical_ciphertext,
+                pq1_ciphertext_hash, pq1_handshake_log_payloads, pq1_handshake_nullifier, pq1_mlkem_encapsulate,
+                pq1_pair_secret,
             },
         },
         oracle::{random::random, resolve_custom_request::resolve_custom_request},
@@ -75,50 +79,37 @@ pub contract HandshakeRegistry {
     /// [`HandshakeRegistry::interactive_handshake`] for the variant the recipient signs.
     ///
     /// # Panics
-    /// If `recipient` has not registered a post-quantum public key.
+    /// If `recipient` has not registered a post-quantum public key, if the encapsulation is not canonical, or if the
+    /// pair secret already backed a handshake.
     #[external("private")]
     fn non_interactive_handshake(sender: AztecAddress, recipient: AztecAddress) -> AppSiloedHandshakeSecrets {
         let (h_ct, ct, s) = self.internal._generate_shared_secret(recipient);
         let secrets = self.internal._store(sender, recipient, s);
-
-        // Emit the handshake: the ML-KEM ciphertext in clear (it reveals nothing without the recipient's decapsulation
-        // key) across PQ1_HANDSHAKE_LOGS logs `[j, H_ct, ct chunk j]` under the recipient-keyed tag, so the recipient
-        // discovers it by scanning their tag, reassembles ct, checks H_ct and decapsulates.
-        let log_tag = compute_log_tag(
-            recipient.to_field(),
-            DOM_SEP__NON_INTERACTIVE_HANDSHAKE_LOG_TAG,
-        );
-        for j in 0..PQ1_HANDSHAKE_LOGS {
-            let mut payload: [Field; PQ1_HANDSHAKE_LOG_LEN] = [0; PQ1_HANDSHAKE_LOG_LEN];
-            payload[0] = j as Field;
-            payload[1] = h_ct;
-            for i in 0..PQ1_HANDSHAKE_LOG_DATA {
-                let k = PQ1_HANDSHAKE_LOG_DATA * j + i;
-                if k < MLKEM768_CIPHERTEXT_SIZE_IN_FIELDS {
-                    payload[2 + i] = ct[k];
-                }
-            }
-            self.context.emit_private_log_unsafe(log_tag, BoundedVec::from_array(payload));
-        }
-
+        self.internal._emit_handshake_logs(recipient, h_ct, ct);
         secrets
     }
 
     /// Performs an interactive handshake from `sender` to `recipient`.
     ///
     /// Returns the [app-siloed handshake secrets][AppSiloedHandshakeSecrets] for the calling contract. Like
-    /// [`HandshakeRegistry::non_interactive_handshake`], but the recipient must authorize the handshake by signing the
-    /// handshake ciphertext hash, without learning who initiated it. No handshake log is emitted, since the
-    /// recipient already learns the ciphertext hash while signing.
+    /// [`HandshakeRegistry::non_interactive_handshake`], including its handshake logs (the recipient needs the
+    /// ciphertext to derive `S`), but the recipient must also authorize the handshake by signing the handshake
+    /// ciphertext hash, without learning who initiated it.
+    ///
+    /// Under pq1-fr the signature cannot verify: it is a Grumpkin Schnorr signature under `mspk_m`, and a pq1-fr address
+    /// commits to `mspk_m_hash = H_MSPK_M(mssk_m)`, not to a curve point. aztec-nr refuses the interactive strategy
+    /// before calling here (`DeliveryMessagingSecret::new_interactive_handshake`).
     ///
     /// # Panics
-    /// If `recipient` has not registered a post-quantum public key, if the returned public keys do not derive
-    /// `recipient`'s address, or if the signature does not verify.
+    /// As [`HandshakeRegistry::non_interactive_handshake`], or if the returned public keys do not derive `recipient`'s
+    /// address, or if the signature does not verify.
     #[external("private")]
     fn interactive_handshake(sender: AztecAddress, recipient: AztecAddress) -> AppSiloedHandshakeSecrets {
-        let (h_ct, _ct, s) = self.internal._generate_shared_secret(recipient);
+        let (h_ct, ct, s) = self.internal._generate_shared_secret(recipient);
         self.internal._request_and_verify_signature(recipient, h_ct);
-        self.internal._store(sender, recipient, s)
+        let secrets = self.internal._store(sender, recipient, s);
+        self.internal._emit_handshake_logs(recipient, h_ct, ct);
+        secrets
     }
 
     /// Asserts that `secrets` match the stored handshake from `sender` to `recipient`, for the caller (`msg_sender()`).
@@ -173,8 +164,8 @@ pub contract HandshakeRegistry {
     /// # Privacy
     /// PXE authorizes this read for any calling contract without consulting the wallet's `authorizeUtilityCall`
     /// hook, so any contract executing for `recipient` can see that account's discovered handshakes: their count and
-    /// their ephemeral public keys. This does not weaken message secrecy, as deriving the shared secret from an
-    /// ephemeral key requires the recipient's secret keys.
+    /// their ML-KEM ciphertexts. This does not weaken message secrecy, as deriving the shared secret from a ciphertext
+    /// requires the recipient's decapsulation key.
     #[external("utility")]
     unconstrained fn get_non_interactive_handshakes(recipient: AztecAddress, page_offset: u32) -> HandshakePage {
         let handshakes = get_all_discovered_handshakes(self.context.this_address(), recipient);
@@ -194,16 +185,39 @@ pub contract HandshakeRegistry {
     /// Returns `(H_ct, ct, S)`: the ciphertext hash, the ciphertext the recipient decapsulates, and
     /// `S = H_PQ_PAIR(K_lo, K_hi, H_ct, recipient)`.
     ///
+    /// Also pushes [`pq1_handshake_nullifier`]`(S)`, so that `S` backs this handshake only.
+    ///
     /// # Panics
-    /// If `recipient` has not registered a post-quantum public key.
+    /// If `recipient` has not registered a post-quantum public key, if the ciphertext is not the canonical encoding or
+    /// a key half is not 128 bits.
     #[internal("private")]
     fn _generate_shared_secret(recipient: AztecAddress) -> (Field, [Field; MLKEM768_CIPHERTEXT_SIZE_IN_FIELDS], Field) {
-        // Safety: the encapsulation is not constrained (the PQ notes spec's unconstrained handshake). S binds the
-        // ciphertext and the recipient, so a sender that hands in garbage only makes its own messages undecryptable.
+        // Safety: nothing proves the result is an ML-KEM encapsulation to the recipient's key, so a sender can make its
+        // own messages to the recipient undiscoverable. That is why constrained delivery refuses handshake secrets
+        // under pq1-fr (`DeliveryMessagingSecret::constrain`); unconstrained delivery trusts the sender anyway.
         let encapsulation = unsafe { pq1_mlkem_encapsulate(recipient) };
+        pq1_assert_canonical_ciphertext(encapsulation.ct);
+        encapsulation.k_lo.assert_max_bit_size::<128>();
+        encapsulation.k_hi.assert_max_bit_size::<128>();
         let h_ct = pq1_ciphertext_hash(encapsulation.ct);
         let s = pq1_pair_secret(encapsulation.k_lo, encapsulation.k_hi, h_ct, recipient);
+        self.context.push_nullifier_unsafe(pq1_handshake_nullifier(s));
         (h_ct, encapsulation.ct, s)
+    }
+
+    /// Emits the handshake for the recipient's discovery: the ML-KEM ciphertext (it reveals nothing without the
+    /// recipient's decapsulation key) across PQ1_HANDSHAKE_LOGS logs under the recipient-keyed tag, each masked with
+    /// a recipient-keyed keystream (see [`pq1_handshake_log_payloads`]).
+    #[internal("private")]
+    fn _emit_handshake_logs(recipient: AztecAddress, h_ct: Field, ct: [Field; MLKEM768_CIPHERTEXT_SIZE_IN_FIELDS]) {
+        let log_tag = compute_log_tag(
+            recipient.to_field(),
+            DOM_SEP__NON_INTERACTIVE_HANDSHAKE_LOG_TAG,
+        );
+        let payloads = pq1_handshake_log_payloads(recipient, h_ct, ct);
+        for j in 0..PQ1_HANDSHAKE_LOGS {
+            self.context.emit_private_log_unsafe(log_tag, BoundedVec::from_array(payloads[j]));
+        }
     }
 
     /// Inserts or replaces the current [`HandshakeNote`] owned by `sender` for `recipient` and returns the
