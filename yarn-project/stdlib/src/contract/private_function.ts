@@ -1,13 +1,17 @@
 import { DomainSeparator, FUNCTION_TREE_HEIGHT } from '@aztec-labs/constants';
 import { poseidon2Hash, poseidon2HashWithSeparator } from '@aztec-labs/foundation/crypto/poseidon';
+import { isPq1frSelected, pq1frHash } from '@aztec-labs/foundation/crypto/pq1fr';
 import { Fr } from '@aztec-labs/foundation/curves/bn254';
 import { type MerkleTree, MerkleTreeCalculator } from '@aztec-labs/foundation/trees';
+import { Buffer } from 'buffer';
 
 import { computeMerkleHash } from '../hash/hash.js';
 import type { PrivateFunction } from './interfaces/contract_class.js';
 
 // Memoize the merkle tree calculators to avoid re-computing the zero-hash for each level in each call
 let privateFunctionTreeCalculator: MerkleTreeCalculator | undefined;
+// pq1-fr: empty leaf 0, nodes H_PRIVATE_FUNCTIONS_NODE (SPEC section 3)
+let pq1frPrivateFunctionTreeCalculator: MerkleTreeCalculator | undefined;
 
 const PRIVATE_FUNCTION_SIZE = 2;
 
@@ -32,10 +36,30 @@ function computePrivateFunctionLeaves(fns: PrivateFunction[]): Promise<Buffer[]>
 
 /** Returns the leaf for a given private function. */
 export async function computePrivateFunctionLeaf(fn: PrivateFunction): Promise<Buffer> {
+  if (isPq1frSelected()) {
+    // pq1-fr: the second field is the Fr of the function's VM program id, carried in `vkHash`.
+    return pq1frHash('PRIVATE_FUNCTION_LEAF', [fn.selector, fn.vkHash]).toBuffer();
+  }
   return (await poseidon2HashWithSeparator([fn.selector, fn.vkHash], DomainSeparator.PRIVATE_FUNCTION_LEAF)).toBuffer();
 }
 
 async function getPrivateFunctionTreeCalculator(): Promise<MerkleTreeCalculator> {
+  if (isPq1frSelected()) {
+    if (!pq1frPrivateFunctionTreeCalculator) {
+      pq1frPrivateFunctionTreeCalculator = await MerkleTreeCalculator.create(
+        FUNCTION_TREE_HEIGHT,
+        Buffer.alloc(32) as Buffer<ArrayBuffer>,
+        (left, right) =>
+          Promise.resolve(
+            pq1frHash('PRIVATE_FUNCTIONS_NODE', [
+              Fr.fromBuffer(left),
+              Fr.fromBuffer(right),
+            ]).toBuffer() as Buffer<ArrayBuffer>,
+          ),
+      );
+    }
+    return pq1frPrivateFunctionTreeCalculator;
+  }
   if (!privateFunctionTreeCalculator) {
     const functionTreeZeroLeaf = (
       await poseidon2Hash(new Array(PRIVATE_FUNCTION_SIZE).fill(0))

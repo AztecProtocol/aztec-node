@@ -1,24 +1,63 @@
 import { DomainSeparator } from '@aztec-labs/constants';
 import { poseidon2Hash, poseidon2HashWithSeparator } from '@aztec-labs/foundation/crypto/poseidon';
+import { isPq1frSelected, pq1frHashAsync } from '@aztec-labs/foundation/crypto/pq1fr';
 import { sha256ToField } from '@aztec-labs/foundation/crypto/sha256';
 import { Fr } from '@aztec-labs/foundation/curves/bn254';
 import type { EthAddress } from '@aztec-labs/foundation/eth-address';
 
 import { AztecAddress } from '../aztec-address/index.js';
 
-/** Computes a Poseidon2 merkle tree internal node hash for append-only trees (note-hash, L1->L2, archive). */
+/**
+ * Computes a Poseidon2 merkle tree internal node hash for append-only trees (note-hash, L1->L2, archive).
+ * Always Poseidon2: under pq1-fr the archive (and other non-client trees) keep it; use
+ * {@link computeNoteHashMerkleHash} / {@link computeL1ToL2MerkleHash} for the trees the pq1-fr switch covers.
+ */
 export function computeMerkleHash(left: Fr, right: Fr): Promise<Fr> {
   return poseidon2HashWithSeparator([left, right], DomainSeparator.MERKLE_HASH);
 }
 
+/** Merkle-node hasher for the note hash tree: Poseidon2 `MERKLE_HASH`, or `H_NOTE_HASH_NODE` under pq1-fr. */
+export function computeNoteHashMerkleHash(left: Fr, right: Fr): Promise<Fr> {
+  if (isPq1frSelected()) {
+    return pq1frHashAsync('NOTE_HASH_NODE', [left, right]);
+  }
+  return computeMerkleHash(left, right);
+}
+
+/** Merkle-node hasher for the L1->L2 message tree: Poseidon2 `MERKLE_HASH`, or `H_L1_TO_L2_NODE` under pq1-fr. */
+export function computeL1ToL2MerkleHash(left: Fr, right: Fr): Promise<Fr> {
+  if (isPq1frSelected()) {
+    return pq1frHashAsync('L1_TO_L2_NODE', [left, right]);
+  }
+  return computeMerkleHash(left, right);
+}
+
 /** Merkle-node hasher for the nullifier tree's sibling paths. */
 export function computeNullifierMerkleHash(left: Fr, right: Fr): Promise<Fr> {
+  if (isPq1frSelected()) {
+    return pq1frHashAsync('NULLIFIER_NODE', [left, right]);
+  }
   return poseidon2HashWithSeparator([left, right], DomainSeparator.NULLIFIER_MERKLE);
 }
 
 /** Merkle-node hasher for the public-data tree's sibling paths. */
 export function computePublicDataMerkleHash(left: Fr, right: Fr): Promise<Fr> {
+  if (isPq1frSelected()) {
+    return pq1frHashAsync('PUBLIC_DATA_NODE', [left, right]);
+  }
   return poseidon2HashWithSeparator([left, right], DomainSeparator.PUBLIC_DATA_MERKLE);
+}
+
+/**
+ * Hashes a nullifier leaf preimage `(nullifier, next_nullifier, next_index)`: Poseidon2 without separator (as the
+ * native world state does), or `H_NULLIFIER_LEAF` under pq1-fr.
+ */
+export function hashNullifierLeafPreimage(preimage: { toHashInputs(): Buffer[] }): Promise<Fr> {
+  const inputs = preimage.toHashInputs().map(b => Fr.fromBuffer(b));
+  if (isPq1frSelected()) {
+    return pq1frHashAsync('NULLIFIER_LEAF', inputs);
+  }
+  return poseidon2Hash(inputs);
 }
 
 /**
@@ -38,6 +77,9 @@ export async function hashVK(keyAsFields: Fr[]): Promise<Fr> {
  * @returns A note hash nonce.
  */
 export function computeNoteHashNonce(nullifierZero: Fr, noteHashIndex: number): Promise<Fr> {
+  if (isPq1frSelected()) {
+    return pq1frHashAsync('NOTE_HASH_NONCE', [nullifierZero, noteHashIndex]);
+  }
   return poseidon2HashWithSeparator([nullifierZero, noteHashIndex], DomainSeparator.NOTE_HASH_NONCE);
 }
 
@@ -49,6 +91,9 @@ export function computeNoteHashNonce(nullifierZero: Fr, noteHashIndex: number): 
  * @returns A siloed note hash.
  */
 export function siloNoteHash(contract: AztecAddress, noteHash: Fr): Promise<Fr> {
+  if (isPq1frSelected()) {
+    return pq1frHashAsync('SILOED_NOTE_HASH', [contract, noteHash]);
+  }
   return poseidon2HashWithSeparator([contract, noteHash], DomainSeparator.SILOED_NOTE_HASH);
 }
 
@@ -59,6 +104,9 @@ export function siloNoteHash(contract: AztecAddress, noteHash: Fr): Promise<Fr> 
  * @returns A unique note hash.
  */
 export function computeUniqueNoteHash(noteNonce: Fr, siloedNoteHash: Fr): Promise<Fr> {
+  if (isPq1frSelected()) {
+    return pq1frHashAsync('UNIQUE_NOTE_HASH', [noteNonce, siloedNoteHash]);
+  }
   return poseidon2HashWithSeparator([noteNonce, siloedNoteHash], DomainSeparator.UNIQUE_NOTE_HASH);
 }
 
@@ -70,6 +118,9 @@ export function computeUniqueNoteHash(noteNonce: Fr, siloedNoteHash: Fr): Promis
  * @returns A siloed nullifier.
  */
 export function siloNullifier(contract: AztecAddress, innerNullifier: Fr): Promise<Fr> {
+  if (isPq1frSelected()) {
+    return pq1frHashAsync('SILOED_NULLIFIER', [contract, innerNullifier]);
+  }
   return poseidon2HashWithSeparator([contract, innerNullifier], DomainSeparator.SILOED_NULLIFIER);
 }
 
@@ -131,6 +182,9 @@ export function computePrivateEventCommitment(randomness: Fr, eventSelector: Fr,
 }
 
 export function computeSiloedPrivateLogFirstField(contract: AztecAddress, field: Fr): Promise<Fr> {
+  if (isPq1frSelected()) {
+    return pq1frHashAsync('PRIVATE_LOG_FIRST_FIELD', [contract, field]);
+  }
   return poseidon2HashWithSeparator([contract, field], DomainSeparator.PRIVATE_LOG_FIRST_FIELD);
 }
 
@@ -152,6 +206,9 @@ export function computePublicDataTreeValue(value: Fr): Fr {
 
  */
 export function computePublicDataTreeLeafSlot(contractAddress: AztecAddress, storageSlot: Fr): Promise<Fr> {
+  if (isPq1frSelected()) {
+    return pq1frHashAsync('PUBLIC_LEAF_SLOT', [contractAddress, storageSlot]);
+  }
   return poseidon2HashWithSeparator([contractAddress, storageSlot], DomainSeparator.PUBLIC_LEAF_SLOT);
 }
 
@@ -164,6 +221,9 @@ export function computePublicDataTreeLeafSlot(contractAddress: AztecAddress, sto
 export function computeVarArgsHash(args: Fr[]): Promise<Fr> {
   if (args.length === 0) {
     return Promise.resolve(Fr.ZERO);
+  }
+  if (isPq1frSelected()) {
+    return pq1frHashAsync('FUNCTION_ARGS', args);
   }
 
   return poseidon2HashWithSeparator(args, DomainSeparator.FUNCTION_ARGS);

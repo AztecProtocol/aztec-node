@@ -1,5 +1,6 @@
 import { DomainSeparator } from '@aztec-labs/constants';
 import { poseidon2HashWithSeparator } from '@aztec-labs/foundation/crypto/poseidon';
+import { isPq1frSelected, pq1frHash } from '@aztec-labs/foundation/crypto/pq1fr';
 import { Fr } from '@aztec-labs/foundation/curves/bn254';
 
 import { type FunctionAbi, FunctionSelector, encodeArguments } from '../abi/index.js';
@@ -43,6 +44,9 @@ export async function computePartialAddress(
       ? instance.saltedInitializationHash
       : await computeSaltedInitializationHash(instance);
 
+  if (isPq1frSelected()) {
+    return pq1frHash('PARTIAL_ADDRESS', [instance.originalContractClassId, saltedInitializationHash]);
+  }
   return poseidon2HashWithSeparator(
     [instance.originalContractClassId, saltedInitializationHash],
     DomainSeparator.PARTIAL_ADDRESS,
@@ -56,6 +60,16 @@ export async function computePartialAddress(
 export function computeSaltedInitializationHash(
   instance: Pick<ContractInstance, 'initializationHash' | 'salt' | 'deployer' | 'immutablesHash'>,
 ): Promise<Fr> {
+  if (isPq1frSelected()) {
+    return Promise.resolve(
+      pq1frHash('SALTED_INITIALIZATION_HASH', [
+        instance.salt,
+        instance.initializationHash,
+        instance.deployer,
+        instance.immutablesHash,
+      ]),
+    );
+  }
   return poseidon2HashWithSeparator(
     [instance.salt, instance.initializationHash, instance.deployer, instance.immutablesHash],
     DomainSeparator.SALTED_INITIALIZATION_HASH,
@@ -88,5 +102,8 @@ export async function computeInitializationHashFromEncodedArgs(
   encodedArgs: Fr[],
 ): Promise<Fr> {
   const argsHash = await computeVarArgsHash(encodedArgs);
+  if (isPq1frSelected()) {
+    return pq1frHash('INITIALIZER', [initFn, argsHash]);
+  }
   return poseidon2HashWithSeparator([initFn, argsHash], DomainSeparator.INITIALIZER);
 }

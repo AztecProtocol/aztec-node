@@ -1,5 +1,6 @@
 import { DomainSeparator, MAX_PACKED_PUBLIC_BYTECODE_SIZE_IN_FIELDS } from '@aztec-labs/constants';
 import { poseidon2HashWithSeparator } from '@aztec-labs/foundation/crypto/poseidon';
+import { isPq1frSelected, pq1frHash } from '@aztec-labs/foundation/crypto/pq1fr';
 import { Fr } from '@aztec-labs/foundation/curves/bn254';
 import { assert } from '@aztec-labs/foundation/validation';
 
@@ -37,10 +38,12 @@ export async function computeContractClassIdWithPreimage(
     'publicBytecodeCommitment' in contractClass
       ? contractClass.publicBytecodeCommitment
       : await computePublicBytecodeCommitment(contractClass.packedBytecode);
-  const id = await poseidon2HashWithSeparator(
-    [artifactHash, privateFunctionsRoot, publicBytecodeCommitment],
-    DomainSeparator.CONTRACT_CLASS_ID,
-  );
+  const id = isPq1frSelected()
+    ? pq1frHash('CONTRACT_CLASS_ID', [artifactHash, privateFunctionsRoot, publicBytecodeCommitment])
+    : await poseidon2HashWithSeparator(
+        [artifactHash, privateFunctionsRoot, publicBytecodeCommitment],
+        DomainSeparator.CONTRACT_CLASS_ID,
+      );
   return { id, artifactHash, privateFunctionsRoot, publicBytecodeCommitment };
 }
 

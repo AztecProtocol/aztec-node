@@ -1,6 +1,7 @@
 import { Buffer } from 'buffer';
 
 import { poseidon2HashWithSeparator } from '../crypto/poseidon/index.js';
+import { type Pq1frTree, isPq1frSelected, pq1frNodeHashBuffers } from '../crypto/pq1fr/index.js';
 import { sha256Trunc } from '../crypto/sha256/index.js';
 
 /**
@@ -51,3 +52,20 @@ export const makePoseidonMerkleHash =
   (separator: number): AsyncHasher['hash'] =>
   async (left: Buffer, right: Buffer) =>
     (await poseidon2HashWithSeparator([left, right], separator)).toBuffer() as Buffer<ArrayBuffer>;
+
+/** Creates a pq1-fr (BLAKE3, T253) merkle hasher for one of the client-facing trees: `H_{T_NODE}(left, right)`. */
+export const makePq1frMerkleHash =
+  (tree: Pq1frTree): AsyncHasher['hash'] =>
+  (left: Uint8Array, right: Uint8Array) =>
+    Promise.resolve(pq1frNodeHashBuffers(tree, left, right));
+
+/**
+ * Creates a merkle hasher that follows the protocol hash scheme switch at call time: Poseidon2 with `separator` by
+ * default, `H_{T_NODE}` when `AZTEC_PROTOCOL_HASH=pq1fr` (or `setProtocolHashScheme('pq1fr')`).
+ */
+export const makeProtocolMerkleHash = (tree: Pq1frTree, separator: number): AsyncHasher['hash'] => {
+  const poseidon = makePoseidonMerkleHash(separator);
+  const pq1fr = makePq1frMerkleHash(tree);
+  return (left: Uint8Array, right: Uint8Array) =>
+    isPq1frSelected() ? pq1fr(left, right) : poseidon(Buffer.from(left), Buffer.from(right));
+};
