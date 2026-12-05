@@ -11,6 +11,7 @@ import type { AztecNode } from '@aztec-labs/stdlib/interfaces/client';
 import type { PXEConfig } from '../../../config/index.js';
 import { PXE } from '../../../pxe.js';
 import { PXE_DATA_SCHEMA_VERSION } from '../../../storage/metadata.js';
+import { createZkVmBackend } from '../../../zkvm/create_zkvm_backend.js';
 import { type PXECreationOptions, isPrivateKernelProver } from '../../pxe_creation_options.js';
 import { openBrowserStore } from '../store.js';
 
@@ -74,6 +75,15 @@ export async function createPXE(
     ],
   };
 
+  // Browser builds cannot import the zkVM package by name; the app injects its wasm build as options.zkvm.module.
+  const zkvm = await createZkVmBackend(
+    configWithContracts,
+    options.zkvm,
+    undefined,
+    createLogger('pxe:zkvm', { actor }),
+    async url => new Uint8Array(await (await fetch(url)).arrayBuffer()),
+  );
+
   const pxeLogger = loggers.pxe ?? createLogger('pxe:service', { actor });
   const pxe = await PXE.create({
     node: aztecNode,
@@ -86,6 +96,7 @@ export async function createPXE(
     config,
     loggerOrSuffix: pxeLogger,
     hooks: options.hooks,
+    zkvm,
   });
   return pxe;
 }

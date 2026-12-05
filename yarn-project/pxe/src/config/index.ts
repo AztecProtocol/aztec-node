@@ -19,7 +19,59 @@ export * from '../hooks/index.js';
 export interface KernelProverConfig {
   /** Whether we are running with real proofs */
   proverEnabled?: boolean;
+  /**
+   * Which backend proves a tx in `proveTx`: `chonk` runs the private kernel loop (bb ChonkProof); `zkvm` runs one
+   * leanVM execute+prove of the tx program and attaches a LeanVmTxProof. Simulation always uses the kernel path.
+   */
+  proverBackend?: ProverBackend;
+  /**
+   * zkVM backend: where the tx program's zkDSL source is (a file path on servers, a URL in browsers); it is read and
+   * passed to `loadProgram` as text. Required when `proverBackend` is `zkvm` unless the entrypoint is given the source.
+   */
+  zkvmTxProgram?: string;
+  /**
+   * zkVM backend: the ZK size class the tx is proved in (leanVM-bake `zk_class::CLASSES`, 1 = c20, 2 = c21; the node's
+   * default policy admits these). 0: an unclassed plain proof, for nodes with `LEANVM_ALLOW_ANY_PROOF=1` only.
+   */
+  zkvmSizeClass?: number;
+  /** zkVM backend: the tx program's bytecode padding, log2 (the node's programs file `minLog` for it). */
+  zkvmMinLog?: number;
+  /** zkVM backend: log2 of the inverse FRI rate passed to prove (package default when unset). */
+  zkvmLogInvRate?: number;
+  /** zkVM backend: verify the proof locally before returning it. */
+  zkvmVerifyAfterProve?: boolean;
+  /**
+   * zkVM backend: the statement binding of the nodes the tx goes to. `strict` (default) refuses statement values >=
+   * the BN254 modulus (spec S1). `digest-only` emits them reduced mod r in `Tx.data` (and logs them), for nodes in
+   * `LEANVM_STATEMENT_BINDING=digest-only` (with `LEANVM_ALLOW_DIGEST_ONLY=1`) until client hashes are on pq1-fr.
+   * Never on a network.
+   */
+  zkvmStatementBinding?: ZkVmStatementBinding;
+  /**
+   * zkVM backend: the TxStatement version the tx program commits to. `v1a` (default) for gen.py's hand-written
+   * programs; `v3` for rev 4 programs, whose statement is built from the kernel public inputs and the block header
+   * the host session gives. It must match the program: the guest's public input is the digest of that statement.
+   */
+  zkvmStatementVersion?: ZkVmStatementVersion;
 }
+
+/** Statement bindings the zkVM backend can build `Tx.data` for. */
+export const ZKVM_STATEMENT_BINDINGS = ['strict', 'digest-only'] as const;
+/** See {@link KernelProverConfig.zkvmStatementBinding}. */
+export type ZkVmStatementBinding = (typeof ZKVM_STATEMENT_BINDINGS)[number];
+
+/**
+ * TxStatement versions the zkVM backend can prove: `v1a` for gen.py's hand-written tx programs, `v3` for rev 4 tx
+ * programs (leanVM-bake docs/vm-rev4/E-interface.md §3b).
+ */
+export const ZKVM_STATEMENT_VERSIONS = ['v1a', 'v3'] as const;
+/** See {@link KernelProverConfig.zkvmStatementVersion}. */
+export type ZkVmStatementVersion = (typeof ZKVM_STATEMENT_VERSIONS)[number];
+
+/** Tx proving backends of the PXE. */
+export const PROVER_BACKENDS = ['chonk', 'zkvm'] as const;
+/** A tx proving backend of the PXE. */
+export type ProverBackend = (typeof PROVER_BACKENDS)[number];
 
 /**
  * Configuration settings for the block synchronizer.
@@ -81,6 +133,45 @@ export const pxeConfigMappings: ConfigMappingsType<PXEConfig> = {
     env: 'PXE_PROVER_ENABLED',
     description: 'Enable real proofs',
     ...booleanConfigHelper(true),
+  },
+  proverBackend: {
+    env: 'PXE_PROVER_BACKEND',
+    description: 'Tx proving backend: chonk (private kernel loop) or zkvm (leanVM tx program, prototype)',
+    ...enumConfigHelper([...PROVER_BACKENDS], 'chonk'),
+  },
+  zkvmTxProgram: {
+    env: 'PXE_ZKVM_TX_PROGRAM',
+    description: 'zkVM backend: path or URL of the leanVM tx program',
+  },
+  zkvmSizeClass: {
+    env: 'PXE_ZKVM_SIZE_CLASS',
+    description: 'zkVM backend: ZK size class id the tx is proved in (1 = c20, 2 = c21; 0 = unclassed plain proof)',
+    ...numberConfigHelper(1),
+  },
+  zkvmMinLog: {
+    env: 'PXE_ZKVM_MIN_LOG',
+    description: "zkVM backend: the tx program's bytecode padding, log2 (the node programs file's minLog)",
+    ...numberConfigHelper(0),
+  },
+  zkvmLogInvRate: {
+    env: 'PXE_ZKVM_LOG_INV_RATE',
+    description: 'zkVM backend: log2 inverse FRI rate (package default when unset)',
+    parseEnv: (val: string) => Number(val),
+  },
+  zkvmVerifyAfterProve: {
+    env: 'PXE_ZKVM_VERIFY_AFTER_PROVE',
+    description: 'zkVM backend: verify the proof locally before returning it',
+    ...booleanConfigHelper(false),
+  },
+  zkvmStatementBinding: {
+    env: 'PXE_ZKVM_STATEMENT_BINDING',
+    description: 'zkVM backend: strict (refuse statement values >= r) or digest-only (emit them reduced; prototype)',
+    ...enumConfigHelper([...ZKVM_STATEMENT_BINDINGS], 'strict'),
+  },
+  zkvmStatementVersion: {
+    env: 'PXE_ZKVM_STATEMENT_VERSION',
+    description: "zkVM backend: the tx program's TxStatement version, v1a (gen.py programs) or v3 (rev 4 programs)",
+    ...enumConfigHelper([...ZKVM_STATEMENT_VERSIONS], 'v1a'),
   },
   syncChainTip: {
     env: 'PXE_SYNC_CHAIN_TIP',

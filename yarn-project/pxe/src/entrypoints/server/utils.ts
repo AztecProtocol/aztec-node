@@ -10,10 +10,12 @@ import { getStandardHandshakeRegistry } from '@aztec-labs/standard-contracts/han
 import { getStandardMultiCallEntrypoint } from '@aztec-labs/standard-contracts/multi-call-entrypoint';
 import { getStandardPostQuantumPublicKeyRegistry } from '@aztec-labs/standard-contracts/post-quantum-public-key-registry';
 import type { AztecNode } from '@aztec-labs/stdlib/interfaces/client';
+import { readFile } from 'fs/promises';
 
 import type { PXEConfig } from '../../config/index.js';
 import { PXE } from '../../pxe.js';
 import { PXE_DATA_SCHEMA_VERSION } from '../../storage/index.js';
+import { createZkVmBackend } from '../../zkvm/create_zkvm_backend.js';
 import { type PXECreationOptions, isPrivateKernelProver } from '../pxe_creation_options.js';
 import { FileCircuitRecorder } from './circuit_recording/file_circuit_recorder.js';
 import { MemoryCircuitRecorder } from './circuit_recording/memory_circuit_recorder.js';
@@ -90,6 +92,16 @@ export async function createPXE(
     ],
   };
 
+  const zkvm = await createZkVmBackend(
+    configWithContracts,
+    options.zkvm,
+    // The package is built in leanVM-bake (bindings/zkvm-js) and not yet a dependency; types come from aztec_zkvm.d.ts.
+    // eslint-disable-next-line import-x/no-unresolved
+    () => import('@aztec/zkvm'),
+    createLogger('pxe:zkvm', { actor }),
+    path => readFile(path, 'utf8'),
+  );
+
   const pxeLogger = loggers.pxe ?? createLogger('pxe:service', { actor });
   const pxe = await PXE.create({
     node: aztecNode,
@@ -102,6 +114,7 @@ export async function createPXE(
     config: configWithContracts,
     loggerOrSuffix: pxeLogger,
     hooks: options.hooks,
+    zkvm,
   });
   return pxe;
 }
