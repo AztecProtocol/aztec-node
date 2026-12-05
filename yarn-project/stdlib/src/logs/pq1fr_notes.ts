@@ -14,8 +14,8 @@ import { PostQuantumPublicKey } from '../keys/post_quantum_public_key.js';
  *
  * Handshake: `(K, ct) = ML-KEM-768.Encaps(ek)`, `H_ct = H_PQ_CT(ct as 36 Fields)`,
  * `S = H_PQ_PAIR(K_lo, K_hi, H_ct, recipient)`, `S_app = H_PQ_APP(S, app)`.
- * Handshake logs: 3 logs of `[j, H_ct, 13 ct Fields]`, each word masked with `H_PQ_HS_MASK(recipient, 15j + i)`; the
- * registry pushes the nullifier `H_PQ_HS_NULLIFIER(S)`.
+ * Handshake logs: 3 logs of `[j, H_ct, 13 ct Fields]`, each word masked with keystream word `15j + i` under
+ * `H_PQ_HS_MASK(recipient)`; the registry pushes the nullifier `H_PQ_HS_NULLIFIER(S)`.
  * Message: `[salt, c_0..c_12, mac]`, `k = H_PQ_KEY(secret, salt)`, `c_j = w_j + ks_j`, `mac = H_PQ_MAC(k, c..)`.
  */
 export const PQ1FR_MLKEM_CIPHERTEXT_BYTES = 1088;
@@ -117,8 +117,14 @@ export function pq1frHandshakeNullifier(s: Fr): Fr {
   return pq1frHash('PQ_HS_NULLIFIER', [s]);
 }
 
+/** The key of the handshake log masks to `recipient`: `k_m = H_PQ_HS_MASK(recipient)`. */
+export function pq1frHandshakeMaskKey(recipient: AztecAddress): Fr {
+  return pq1frHash('PQ_HS_MASK', [recipient]);
+}
+
+/** Mask word `index`: keystream word `index` under `k_m`, so masked words are near-uniform mod r. */
 export function pq1frHandshakeMask(recipient: AztecAddress, index: number): Fr {
-  return pq1frHash('PQ_HS_MASK', [recipient, new Fr(index)]);
+  return pq1frKeystream(pq1frHandshakeMaskKey(recipient), index);
 }
 
 /** The unmasked handshake log bodies: log `j` is `[j, H_ct, ct_{13j}..ct_{13j+12}]` (zero-padded). */
@@ -132,8 +138,9 @@ export function pq1frHandshakeLogBodies(hCt: Fr, ctFields: Fr[]): Fr[][] {
 
 /** The handshake log payloads the registry emits (without the tag): every word `i` of log `j` plus its mask. */
 export function pq1frHandshakeLogPayloads(recipient: AztecAddress, hCt: Fr, ctFields: Fr[]): Fr[][] {
+  const k = pq1frHandshakeMaskKey(recipient);
   return pq1frHandshakeLogBodies(hCt, ctFields).map((body, j) =>
-    body.map((w, i) => w.add(pq1frHandshakeMask(recipient, PQ1FR_HANDSHAKE_LOG_LEN * j + i))),
+    body.map((w, i) => w.add(pq1frKeystream(k, PQ1FR_HANDSHAKE_LOG_LEN * j + i))),
   );
 }
 
@@ -142,10 +149,11 @@ export function pq1frUnmaskHandshakeLog(recipient: AztecAddress, payload: Fr[]):
   if (payload.length !== PQ1FR_HANDSHAKE_LOG_LEN) {
     return undefined;
   }
+  const k = pq1frHandshakeMaskKey(recipient);
   for (let j = 0; j < PQ1FR_HANDSHAKE_LOGS; j++) {
     const base = PQ1FR_HANDSHAKE_LOG_LEN * j;
-    if (payload[0].sub(pq1frHandshakeMask(recipient, base)).equals(new Fr(j))) {
-      return { j, body: payload.map((w, i) => w.sub(pq1frHandshakeMask(recipient, base + i))) };
+    if (payload[0].sub(pq1frKeystream(k, base)).equals(new Fr(j))) {
+      return { j, body: payload.map((w, i) => w.sub(pq1frKeystream(k, base + i))) };
     }
   }
   return undefined;

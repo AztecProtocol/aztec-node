@@ -24,6 +24,7 @@ import {
   pq1frHandshakeLogBodies,
   pq1frHandshakeLogPayloads,
   pq1frHandshakeMask,
+  pq1frHandshakeMaskKey,
   pq1frHandshakeNullifier,
   pq1frIsCanonicalCiphertext,
   pq1frKeystream,
@@ -95,6 +96,7 @@ describe('pq1-fr notes v1', () => {
     const ct = frs(V.handshake.ct_fields);
     const hCt = fr(V.handshake.H_ct);
     expect(pq1frHandshakeNullifier(fr(V.handshake.S))).toEqual(fr(V.handshake.nullifier));
+    expect(pq1frHandshakeMaskKey(recipient)).toEqual(fr(V.handshake.mask_key));
     expect(V.handshake.masks.map((_: string, i: number) => pq1frHandshakeMask(recipient, i))).toEqual(
       frs(V.handshake.masks),
     );
