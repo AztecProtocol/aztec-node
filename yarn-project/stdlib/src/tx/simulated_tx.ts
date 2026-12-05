@@ -21,6 +21,7 @@ import {
 } from './private_execution_result.js';
 import { type SimulationStats, SimulationStatsSchema } from './profiling.js';
 import { NestedProcessReturnValues, PublicSimulationOutput } from './public_simulation_output.js';
+import type { PxeWarning } from './pxe_warning.js';
 import { Tx } from './tx.js';
 
 /*
@@ -102,6 +103,11 @@ export class TxSimulationResult {
     return collectOffchainEffects(this.privateExecutionResult);
   }
 
+  /** Warnings PXE raised during private execution (see {@link PxeWarning}). */
+  get warnings(): PxeWarning[] {
+    return this.privateExecutionResult.warnings;
+  }
+
   get gasUsed(): GasUsed {
     return (
       this.publicOutput?.gasUsed ?? {
@@ -124,7 +130,7 @@ export class TxSimulationResult {
       .transform(TxSimulationResult.from);
   }
 
-  static from(fields: Omit<FieldsOf<TxSimulationResult>, 'gasUsed' | 'offchainEffects'>) {
+  static from(fields: Omit<FieldsOf<TxSimulationResult>, 'gasUsed' | 'offchainEffects' | 'warnings'>) {
     return new TxSimulationResult(
       fields.privateExecutionResult,
       fields.publicInputs,

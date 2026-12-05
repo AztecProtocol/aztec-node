@@ -21,6 +21,7 @@ import { Note } from '../note/note.js';
 import { type ZodFor, mapSchema, schemas } from '../schemas/index.js';
 import { HashedValues } from './hashed_values.js';
 import type { OffchainEffect } from './offchain_effect.js';
+import { type PxeWarning, PxeWarningSchema } from './pxe_warning.js';
 import { MAX_PUBLIC_FUNCTION_CALLDATA_PER_TX } from './tx.js';
 
 /**
@@ -89,6 +90,8 @@ export class PrivateExecutionResult {
     public firstNullifier: Fr,
     /** An array of calldata for the enqueued public function calls and the teardown function call. */
     public publicFunctionCalldata: HashedValues[],
+    /** Warnings PXE raised while executing, for the wallet to see. */
+    public warnings: PxeWarning[] = [],
   ) {}
 
   static get schema(): ZodFor<PrivateExecutionResult> {
@@ -99,12 +102,18 @@ export class PrivateExecutionResult {
         publicFunctionCalldata: z
           .array(HashedValues.schemaFor(MAX_FR_CALLDATA_TO_ALL_ENQUEUED_CALLS))
           .max(MAX_PUBLIC_FUNCTION_CALLDATA_PER_TX),
+        warnings: z.array(PxeWarningSchema).optional(),
       })
       .transform(PrivateExecutionResult.from);
   }
 
-  static from(fields: FieldsOf<PrivateExecutionResult>) {
-    return new PrivateExecutionResult(fields.entrypoint, fields.firstNullifier, fields.publicFunctionCalldata);
+  static from(fields: Omit<FieldsOf<PrivateExecutionResult>, 'warnings'> & { warnings?: PxeWarning[] }) {
+    return new PrivateExecutionResult(
+      fields.entrypoint,
+      fields.firstNullifier,
+      fields.publicFunctionCalldata,
+      fields.warnings ?? [],
+    );
   }
 
   static async random(nested = 1): Promise<PrivateExecutionResult> {

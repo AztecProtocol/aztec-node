@@ -103,11 +103,23 @@ export interface ContractSyncConfig {
   concurrentContractSyncEnabled: boolean;
 }
 
+/** Message delivery policy. */
+export interface MessagingConfig {
+  /**
+   * pq1-fr: refuse unconstrained delivery to a recipient with no registered post-quantum public key instead of falling
+   * back to a random secret (which raises a `Pq1frRecipientUnregistered` warning). The fallback trusts the node's
+   * answer that the recipient has no key; with this set, a node that withholds the registry's logs blocks the send
+   * rather than making the message undiscoverable.
+   */
+  requireRecipientRegistration?: boolean;
+}
+
 export type PXEConfig = KernelProverConfig &
   DataStoreConfig &
   ChainConfig &
   BlockSynchronizerConfig &
-  ContractSyncConfig;
+  ContractSyncConfig &
+  MessagingConfig;
 
 export type CliPXEOptions = {
   /** Custom Aztec Node URL to connect to  */
@@ -157,6 +169,12 @@ export const pxeConfigMappings: ConfigMappingsType<PXEConfig> = {
     env: 'PXE_ZKVM_LOG_INV_RATE',
     description: 'zkVM backend: log2 inverse FRI rate (package default when unset)',
     parseEnv: (val: string) => Number(val),
+  },
+  requireRecipientRegistration: {
+    env: 'PXE_REQUIRE_RECIPIENT_REGISTRATION',
+    description:
+      'pq1-fr: refuse unconstrained delivery to a recipient with no registered post-quantum public key instead of using a random secret',
+    ...booleanConfigHelper(false),
   },
   zkvmVerifyAfterProve: {
     env: 'PXE_ZKVM_VERIFY_AFTER_PROVE',

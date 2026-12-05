@@ -31,6 +31,7 @@ import {
   CountedContractClassLog,
   NoteAndSlot,
   PrivateCallExecutionResult,
+  type PxeWarning,
   type TxContext,
 } from '@aztec-labs/stdlib/tx';
 
@@ -64,6 +65,10 @@ export type PrivateExecutionOracleArgs = UtilityExecutionOracleArgs & {
   totalPublicCalldataCount?: number;
   sideEffectCounter?: number;
   senderForTags?: AztecAddress;
+  /** Warnings for the whole tx, shared with nested calls and returned on the execution result. */
+  warnings?: PxeWarning[];
+  /** Refuse the pq1-fr random-secret fallback for an unregistered recipient. */
+  requireRecipientRegistration?: boolean;
 };
 
 /**
@@ -96,6 +101,8 @@ export class PrivateExecutionOracle extends UtilityExecutionOracle implements IP
   private readonly initialSideEffectCounter: number;
   /** Sender for tags passed in at oracle construction time. Returned by `getSenderForTags`. */
   private readonly defaultSenderForTags: AztecAddress | undefined;
+  private readonly warnings: PxeWarning[];
+  private readonly requireRecipientRegistration: boolean;
 
   constructor(args: PrivateExecutionOracleArgs) {
     super({
@@ -107,6 +114,8 @@ export class PrivateExecutionOracle extends UtilityExecutionOracle implements IP
     this.protocolNullifier = args.protocolNullifier;
     this.executionCache = args.executionCache;
     this.taggingIndexCache = args.taggingIndexCache;
+    this.warnings = args.warnings ?? [];
+    this.requireRecipientRegistration = args.requireRecipientRegistration ?? false;
     this.senderTaggingStore = args.senderTaggingStore;
     this.totalPublicCalldataCount = args.totalPublicCalldataCount ?? 0;
     this.initialSideEffectCounter = args.sideEffectCounter ?? 0;
@@ -276,7 +285,23 @@ export class PrivateExecutionOracle extends UtilityExecutionOracle implements IP
           deliveryMode === OnchainDeliveryMode.UNCONSTRAINED &&
           !(await this.#getPq1frRegistration(recipient))
         ) {
+          // The fallback trusts the node's view of the registry, so it is surfaced to the wallet or refused.
+          if (this.requireRecipientRegistration) {
+            throw new Error(
+              `Recipient ${recipient} has no registered post-quantum public key at the anchor block: refusing the ` +
+                `random-secret fallback (requireRecipientRegistration)`,
+            );
+          }
           this.logger.warn(`Recipient ${recipient} has no post-quantum public key: delivering with a random secret`);
+          if (
+            !this.warnings.some(w => w.contractAddress.equals(this.contractAddress) && w.recipient.equals(recipient))
+          ) {
+            this.warnings.push({
+              kind: 'Pq1frRecipientUnregistered',
+              contractAddress: this.contractAddress,
+              recipient,
+            });
+          }
           return { type: 'unconstrained-secret', secret: Fr.random() };
         }
         return { type: strategy.type };
@@ -692,6 +717,8 @@ export class PrivateExecutionOracle extends UtilityExecutionOracle implements IP
       executionCache: this.executionCache,
       noteCache: this.noteCache,
       taggingIndexCache: this.taggingIndexCache,
+      warnings: this.warnings,
+      requireRecipientRegistration: this.requireRecipientRegistration,
       anchoredContractData: this.anchoredContractData,
       noteStore: this.noteStore,
       keyStore: this.keyStore,

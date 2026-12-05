@@ -285,6 +285,7 @@ export class PXE {
     public debug: PXEDebugUtils,
     private hooks: ExecutionHooks | undefined,
     private zkvm: ZkVmBackend | undefined,
+    private requireRecipientRegistration: boolean,
   ) {}
 
   /**
@@ -428,6 +429,7 @@ export class PXE {
       debugUtils,
       hooks,
       config.proverBackend === 'zkvm' ? zkvm : undefined,
+      config.requireRecipientRegistration ?? false,
     );
 
     debugUtils.setPXEHelpers(
@@ -466,6 +468,7 @@ export class PXE {
       contractSyncService: this.contractSyncService,
       txResolver: this.txResolver,
       hooks: this.hooks,
+      requireRecipientRegistration: this.requireRecipientRegistration,
     });
   }
 

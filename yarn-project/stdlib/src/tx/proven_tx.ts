@@ -12,6 +12,7 @@ import {
   collectSortedContractClassLogs,
 } from './private_execution_result.js';
 import { type ProvingStats, ProvingTimingsSchema } from './profiling.js';
+import type { PxeWarning } from './pxe_warning.js';
 import { Tx } from './tx.js';
 import type { TxHash } from './tx_hash.js';
 
@@ -44,6 +45,11 @@ export class TxProvingResult {
 
   getOffchainEffects(): OffchainEffect[] {
     return collectOffchainEffects(this.privateExecutionResult);
+  }
+
+  /** Warnings PXE raised during private execution (see {@link PxeWarning}). */
+  getWarnings(): PxeWarning[] {
+    return this.privateExecutionResult.warnings;
   }
 
   static get schema() {

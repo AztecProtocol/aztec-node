@@ -89,6 +89,7 @@ import {
   HashedValues,
   type OffchainEffect,
   PrivateExecutionResult,
+  type PxeWarning,
   TxConstantData,
   TxExecutionRequest,
   collectNested,
@@ -164,6 +165,8 @@ export type ContractFunctionSimulatorArgs = {
   contractSyncService: ContractSyncService;
   txResolver: TxResolverService;
   hooks?: ExecutionHooks;
+  /** See {@link MessagingConfig.requireRecipientRegistration}. */
+  requireRecipientRegistration?: boolean;
 };
 
 /**
@@ -190,6 +193,7 @@ export class ContractFunctionSimulator {
   private readonly contractSyncService: ContractSyncService;
   private readonly txResolver: TxResolverService;
   private readonly hooks: ExecutionHooks | undefined;
+  private readonly requireRecipientRegistration: boolean;
 
   constructor(args: ContractFunctionSimulatorArgs) {
     this.contractStore = args.contractStore;
@@ -211,6 +215,7 @@ export class ContractFunctionSimulator {
     this.contractSyncService = args.contractSyncService;
     this.txResolver = args.txResolver;
     this.hooks = args.hooks;
+    this.requireRecipientRegistration = args.requireRecipientRegistration ?? false;
     this.log = createLogger('simulator');
   }
 
@@ -275,6 +280,7 @@ export class ContractFunctionSimulator {
     const protocolNullifier = await request.toTxRequest().computeProtocolNullifier();
     const noteCache = new ExecutionNoteCache(protocolNullifier);
     const taggingIndexCache = new ExecutionTaggingIndexCache();
+    const warnings: PxeWarning[] = [];
 
     // One shared transient store for the whole execution tree rooted at this transaction. Threaded into every child
     // private oracle and inherited by nested utility frames, so that frames of the same contract see each other's
@@ -318,6 +324,8 @@ export class ContractFunctionSimulator {
       l2TipsStore: this.l2TipsStore,
       hooks: this.hooks,
       transientArrayService,
+      warnings,
+      requireRecipientRegistration: this.requireRecipientRegistration,
     });
 
     const setupTime = simulatorSetupTimer.ms();
@@ -361,7 +369,7 @@ export class ContractFunctionSimulator {
       // Not to be confused with a PrivateCallExecutionResult. This is a superset
       // of the PrivateCallExecutionResult, containing also firstNullifierHint
       // and publicFunctionsCalldata.
-      return new PrivateExecutionResult(executionResult, firstNullifierHint, publicFunctionsCalldata);
+      return new PrivateExecutionResult(executionResult, firstNullifierHint, publicFunctionsCalldata, warnings);
     } catch (err) {
       throw createSimulationError(err instanceof Error ? err : new Error('Unknown error during private execution'));
     }
