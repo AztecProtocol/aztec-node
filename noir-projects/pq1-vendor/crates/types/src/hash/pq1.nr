@@ -1,5 +1,7 @@
 //! pq1-fr protocol hash (bake `aztec_state/pq1fr/SPEC.md`):
-//!   H_D(x_1..x_n) = T253(BLAKE3.keyed_hash(K_D, LE32(x_1) || .. || LE32(x_n))),  H_D() = 0,
+//!   H_D(x_1..x_n) = T253(BLAKE3.keyed_hash(K_D, LE32(x_1) || .. || LE32(x_n))),
+//!   H_D() = 0 for D = FUNCTION_ARGS, FUNCTION_RETURNS; an empty list in any other domain is REFUSED (assert), as
+//!   bake `aztec_state/pq1fr/pq1fr.py` `H` (`EMPTY_IS_ZERO`) does (T253X N1),
 //! K_D = BLAKE3("aztec-pq/fr1/" || D), T253 = the digest's low 253 bits.
 //!
 //! !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
@@ -14,8 +16,10 @@
 
 /// The pq1-fr hash of `inputs` under the domain key `key = [lo, hi]` (the 32-byte key's little-endian 128-bit halves).
 /// NO CONSTRAINTS HERE: see the module comment. Only sound when compiled with noir2lean.
+/// An empty `inputs` is 0 under FUNCTION_ARGS / FUNCTION_RETURNS and aborts under any other key.
 pub fn pq1_fr_hash<let N: u32>(key: [Field; 2], inputs: [Field; N]) -> Field {
     if N == 0 {
+        assert(pq1_empty_is_zero(key), "pq1-fr: empty list outside FUNCTION_ARGS/FUNCTION_RETURNS");
         0
     } else {
         // Safety: constrained by the noir2lean backend (the VM BLAKE3 intrinsic), not by this circuit.
@@ -23,6 +27,19 @@ pub fn pq1_fr_hash<let N: u32>(key: [Field; 2], inputs: [Field; N]) -> Field {
             __pq1_fr_hash_hint(key[0], key[1], inputs)
         }
     }
+}
+
+/// Whether the hash of no inputs is defined (as 0) under `key`: pq1fr.py `EMPTY_IS_ZERO`, the argument and return
+/// value lists. Every other domain refuses an empty list. The key is a compile-time constant at every constrained call.
+/// The two keys are written as literals, not as globals: naming a key global here reorders the Brillig constant table
+/// of unrelated functions (bytecode churn, same semantics). FUNCTION_ARGS = pq1_domains.nr PQ1_KEY_FUNCTION_ARGS;
+/// FUNCTION_RETURNS has no pq1_domains.nr entry (aztec-nr hashes return values under DOM_SEP__FUNCTION_ARGS).
+/// Test `empty_is_zero_keys_match_pq1_domains` pins both.
+pub fn pq1_empty_is_zero(key: [Field; 2]) -> bool {
+    // FUNCTION_ARGS
+    ((key[0] == 0x46af80139c36b4ec75fbfa344ba53344) & (key[1] == 0x10e19db7103d5b03909cbfde940ef688))
+        // FUNCTION_RETURNS
+        | ((key[0] == 0x45d1e728b79b5c3a83aa378279f5389d) & (key[1] == 0xcbb35522a0d406427cb7f0cbbbf313aa))
 }
 
 /// The intrinsic. noir2lean matches this exact Brillig function name; do not rename or inline it.
@@ -38,6 +55,7 @@ pub unconstrained fn pq1_fr_hash_len<let N: u32>(
     len: u32,
 ) -> Field {
     if len == 0 {
+        assert(pq1_empty_is_zero([key_lo, key_hi]), "pq1-fr: empty list outside FUNCTION_ARGS/FUNCTION_RETURNS");
         0
     } else {
         let key = key_words(key_lo, key_hi);
@@ -227,7 +245,21 @@ unconstrained fn t253(d: [u32; 8]) -> Field {
 }
 
 mod tests {
-    use super::{__pq1_fr_hash_hint, pq1_fr_hash_len};
+    use super::{__pq1_fr_hash_hint, pq1_empty_is_zero, pq1_fr_hash, pq1_fr_hash_len};
+    use super::super::pq1_domains::{PQ1_KEY_FUNCTION_ARGS, PQ1_KEY_NOTE_HASH, PQ1_KEY_PUBLIC_CALLDATA};
+
+    // aztec_state/pq1fr/vectors.json `keys.FUNCTION_RETURNS` (9d38f579...2255b3cb) as [lo, hi].
+    global PQ1_KEY_FUNCTION_RETURNS: [Field; 2] = [0x45d1e728b79b5c3a83aa378279f5389d, 0xcbb35522a0d406427cb7f0cbbbf313aa];
+
+    #[test]
+    fn empty_is_zero_keys_match_pq1_domains() {
+        assert(pq1_empty_is_zero(PQ1_KEY_FUNCTION_ARGS));
+        assert(pq1_empty_is_zero(PQ1_KEY_FUNCTION_RETURNS));
+        assert(!pq1_empty_is_zero(PQ1_KEY_NOTE_HASH));
+        assert(!pq1_empty_is_zero(PQ1_KEY_PUBLIC_CALLDATA));
+        // Half-matching keys are not enough.
+        assert(!pq1_empty_is_zero([PQ1_KEY_FUNCTION_ARGS[0], PQ1_KEY_FUNCTION_RETURNS[1]]));
+    }
 
     // aztec_state/pq1fr/vectors.json (bake hash/s2-pq1fr)
     #[test]
@@ -238,6 +270,39 @@ mod tests {
             __pq1_fr_hash_hint(k[0], k[1], [0x12345c9, 0x2468b30]),
             0x1ce8de670fcbed8568f4ba1bef2baf4a9680aebbd26245d23bf59097fc30d262,
         );
-        assert_eq(pq1_fr_hash_len(k[0], k[1], [1, 2, 3], 0), 0);
+    }
+
+    // T253X N1, pq1fr.py `H(dom, [])`: 0 for FUNCTION_ARGS / FUNCTION_RETURNS (constrained and unconstrained forms).
+    #[test]
+    fn empty_args_and_returns_are_zero() {
+        let none: [Field; 0] = [];
+        assert_eq(pq1_fr_hash(PQ1_KEY_FUNCTION_ARGS, none), 0);
+        assert_eq(pq1_fr_hash(PQ1_KEY_FUNCTION_RETURNS, none), 0);
+        // Safety: test.
+        unsafe {
+            assert_eq(__pq1_fr_hash_hint(PQ1_KEY_FUNCTION_ARGS[0], PQ1_KEY_FUNCTION_ARGS[1], none), 0);
+            assert_eq(pq1_fr_hash_len(PQ1_KEY_FUNCTION_ARGS[0], PQ1_KEY_FUNCTION_ARGS[1], [7, 8], 0), 0);
+            assert_eq(pq1_fr_hash_len(PQ1_KEY_FUNCTION_RETURNS[0], PQ1_KEY_FUNCTION_RETURNS[1], [7, 8], 0), 0);
+        }
+    }
+
+    // T253X N1: an empty list in any other domain aborts (pq1fr.py asserts `dom in EMPTY_IS_ZERO`).
+    #[test(should_fail_with = "pq1-fr: empty list outside FUNCTION_ARGS/FUNCTION_RETURNS")]
+    fn empty_note_hash_aborts() {
+        let none: [Field; 0] = [];
+        let _ = pq1_fr_hash(PQ1_KEY_NOTE_HASH, none);
+    }
+
+    #[test(should_fail_with = "pq1-fr: empty list outside FUNCTION_ARGS/FUNCTION_RETURNS")]
+    unconstrained fn empty_public_calldata_hint_aborts() {
+        let none: [Field; 0] = [];
+        let _ = __pq1_fr_hash_hint(PQ1_KEY_PUBLIC_CALLDATA[0], PQ1_KEY_PUBLIC_CALLDATA[1], none);
+    }
+
+    // The variable-length form (BoundedVec callers): length 0 under NOTE_HASH_NODE aborts, whatever the storage holds.
+    #[test(should_fail_with = "pq1-fr: empty list outside FUNCTION_ARGS/FUNCTION_RETURNS")]
+    unconstrained fn empty_len_note_hash_node_aborts() {
+        let k = [0x8f0ae3b8c1d40ff0e2132d76a051a4c6, 0x0835d63afbababbe83c1e475da919a1e];
+        let _ = pq1_fr_hash_len(k[0], k[1], [1, 2, 3], 0);
     }
 }
