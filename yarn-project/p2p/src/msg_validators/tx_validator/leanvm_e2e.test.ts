@@ -3,7 +3,9 @@
 // Skipped unless ZKVM_E2E_TX_BIN is set. Env: LEANVM_VERIFIER_ADDON, LEANVM_PROGRAMS_FILE, LEANVM_STATEMENT_BINDING
 // (digest-only also needs LEANVM_ALLOW_DIGEST_ONLY=1, or the node config refuses it), LEANVM_KEYS, LEANVM_ALLOW_ANY_PROOF=1 only for a programs file with an empty class list (unclassed proofs),
 // ZKVM_E2E_EXPECT=accept|refuse (the untampered Tx), ZKVM_E2E_TX_BIN_WRONG_CLASS=<the same tx proved in a size class
-// the programs file does not list> (refused).
+// the programs file does not list> (refused). Every refusal is checked for its specific reason: the p2p validator maps
+// all of them to TX_ERROR_INVALID_PROOF on purpose, so the reason is read from the verifier's warn log
+// (bb-prover:leanvm_verifier "Refusing leanVM proof of tx ...: <reason>", which carries native.verify's result.error).
 import { Fr } from '@aztec-labs/foundation/curves/bn254';
 import { createLogger } from '@aztec-labs/foundation/log';
 import { LeanVmTxProof, parseLeanVmStatementV1a, statementMatchesKernel } from '@aztec-labs/stdlib/proofs';
@@ -73,15 +75,37 @@ function fieldDiff(tx: Tx): { field: string; statement: string; kernel: string; 
     const config = leanVmVerifierConfigFromEnv();
     expect(config).toBeDefined();
     const verifier = LeanVmVerifier.new(config!);
+    // The refusal reason, as the verifier logs it.
+    const reasons: string[] = [];
+    const logger = (verifier as unknown as { logger: { warn: (msg: string, ...rest: unknown[]) => void } }).logger;
+    const warn = logger.warn.bind(logger);
+    logger.warn = (msg: string, ...rest: unknown[]) => {
+      const m = /^Refusing leanVM proof of tx \S+: (.*)$/s.exec(msg);
+      if (m) {
+        reasons.push(m[1]);
+      }
+      warn(msg, ...rest);
+    };
     // The gossip second stage's proofValidator (factory.ts), built directly: factory.ts also pulls in the protocol
     // circuits' vk tree, which needs noir artifacts.
     const validator = new TxProofValidator(verifier);
     // Through the wire encoding, as a gossiped tx arrives.
     const received = Tx.fromBuffer(tx.toBuffer());
     const result = await validator.validateTx(received);
-    results[name] = { binding: config!.leanVmStatementBinding, result };
-    log.info(`leanVM e2e ${name}: ${result.result}`, { binding: config!.leanVmStatementBinding, result });
-    return result;
+    const reason = reasons.at(-1);
+    results[name] = { binding: config!.leanVmStatementBinding, result, refusal: reason };
+    log.info(`leanVM e2e ${name}: ${result.result}`, {
+      binding: config!.leanVmStatementBinding,
+      result,
+      refusal: reason,
+    });
+    return { result, reason, binding: config!.leanVmStatementBinding };
+  }
+
+  async function expectRefused(name: string, tx: Tx, reason: RegExp) {
+    const r = await validate(name, tx);
+    expect(r.result).toEqual({ result: 'invalid', reason: [TX_ERROR_INVALID_PROOF] });
+    expect(r.reason).toMatch(reason);
   }
 
   function withProof(tx: Tx, edit: (p: LeanVmTxProof) => LeanVmTxProof): Tx {
@@ -113,8 +137,11 @@ function fieldDiff(tx: Tx): { field: string; statement: string; kernel: string; 
   });
 
   it('the untampered Tx', async () => {
-    const result = await validate('untampered', load());
+    const { result, reason } = await validate('untampered', load());
     expect(result.result).toBe(process.env.ZKVM_E2E_EXPECT === 'refuse' ? 'invalid' : 'valid');
+    if (result.result === 'valid') {
+      expect(reason).toBeUndefined();
+    }
   });
 
   it('refuses one tampered proof byte', async () => {
@@ -123,12 +150,38 @@ function fieldDiff(tx: Tx): { field: string; statement: string; kernel: string; 
       proof[proof.length >> 1] ^= 0x01;
       return new LeanVmTxProof(p.version, p.sizeClass, p.programId, p.statement, proof);
     });
-    expect(await validate('tamperedProofByte', tx)).toEqual({ result: 'invalid', reason: [TX_ERROR_INVALID_PROOF] });
+    await expectRefused('tamperedProofByte', tx, /^proof refused: /);
+  });
+
+  it('refuses the proof without its leanVM protocol version header', async () => {
+    // leanVM PROTOCOL_VERSION 5: the proof starts with "LVMp" and the version (u32 LE); stripped, the native verifier
+    // refuses it at decode, before reading the body.
+    const tx0 = load();
+    expect(tx0.leanVmProof.proof.subarray(0, 4).toString('latin1')).toBe('LVMp');
+    expect(tx0.leanVmProof.proof.readUInt32LE(4)).toBe(5);
+    const tx = withProof(
+      tx0,
+      p => new LeanVmTxProof(p.version, p.sizeClass, p.programId, p.statement, p.proof.subarray(8)),
+    );
+    await expectRefused('headerlessProof', tx, /^proof does not decode: no protocol version header/);
+  });
+
+  it('refuses the proof behind a header naming protocol version 3', async () => {
+    const tx = withProof(load(), p => {
+      const proof = Buffer.from(p.proof);
+      proof.writeUInt32LE(3, 4);
+      return new LeanVmTxProof(p.version, p.sizeClass, p.programId, p.statement, proof);
+    });
+    await expectRefused(
+      'version3Header',
+      tx,
+      /^proof does not decode: a protocol version 3 proof; this build reads 5$/,
+    );
   });
 
   (process.env.ZKVM_E2E_TX_BIN_WRONG_CLASS ? it : it.skip)('refuses a proof in another size class', async () => {
     const tx = Tx.fromBuffer(readFileSync(process.env.ZKVM_E2E_TX_BIN_WRONG_CLASS!));
-    expect(await validate('wrongSizeClass', tx)).toEqual({ result: 'invalid', reason: [TX_ERROR_INVALID_PROOF] });
+    await expectRefused('wrongSizeClass', tx, /^proof refused: the proof's size class is not allowed/);
   });
 
   it('refuses one tampered statement byte', async () => {
@@ -139,9 +192,11 @@ function fieldDiff(tx: Tx): { field: string; statement: string; kernel: string; 
       statement[20 * 16] ^= 0x01;
       return new LeanVmTxProof(p.version, p.sizeClass, p.programId, statement, p.proof);
     });
-    expect(await validate('tamperedStatementByte', tx)).toEqual({
-      result: 'invalid',
-      reason: [TX_ERROR_INVALID_PROOF],
-    });
+    const strict = (process.env.LEANVM_STATEMENT_BINDING ?? 'strict') === 'strict';
+    await expectRefused(
+      'tamperedStatementByte',
+      tx,
+      strict ? /^statement disagrees with the tx on gasUsed\.l2/ : /^proof refused: /,
+    );
   });
 });
