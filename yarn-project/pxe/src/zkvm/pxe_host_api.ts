@@ -1,3 +1,4 @@
+import { MAX_TX_LIFETIME } from '@aztec-labs/constants';
 import { BlockNumber } from '@aztec-labs/foundation/branded-types';
 import { Fr } from '@aztec-labs/foundation/curves/bn254';
 import type { KeyStore } from '@aztec-labs/key-store';
@@ -39,6 +40,8 @@ export type ZkVmPxeHostApi = {
     noteHashTreeRoot: bigint;
     nullifierTreeRoot: bigint;
     publicDataTreeRoot: bigint;
+    /** globalVariables.timestamp; set for GEN_FR programs only (getBlockHeader's 5th value). */
+    timestamp?: bigint;
   };
   txRequest: {
     origin: bigint;
@@ -47,6 +50,9 @@ export type ZkVmPxeHostApi = {
     authWitnesses: { requestHash: bigint; witness: bigint[] }[];
     argsOfCalls: { hash: bigint; values: bigint[] }[];
     capsules: { contract: bigint; slot: bigint; data: bigint[] }[];
+    /** The tx's expiration timestamp, anchor timestamp + MAX_TX_LIFETIME; set for GEN_FR programs only (zkvm_input's
+     * last value). */
+    expirationTimestamp?: bigint;
   };
   account?: bigint;
   getNotes(
@@ -88,13 +94,18 @@ const addr = (v: bigint) => AztecAddress.fromBigIntUnsafe(v);
  * - capsules: `CapsuleStore.getCapsule` in the proving operation's change set.
  *
  * `account` is the PXE account the program proves for (the notes' scope and the key owner); default the tx origin.
+ * `genFr`: the program is a GEN_FR one (leanVM-bake genfr-align "Expiration timestamp"), which also reads the anchor
+ * timestamp (`globalVariables.timestamp`) and the tx's expiration timestamp, anchor timestamp + `MAX_TX_LIFETIME`: the
+ * kernel tail's include_by_timestamp under the PXE's default rounding (`roundDownTxExpirationTimestamp`) when no call
+ * or class-upgrade horizon sets an earlier one.
  */
 export function createZkVmPxeHostApi(
   pxe: ZkVmPxeContext,
   tx: { txRequest: TxExecutionRequest; anchorBlockHeader: BlockHeader },
-  opts: { account?: AztecAddress } = {},
+  opts: { account?: AztecAddress; genFr?: boolean } = {},
 ): ZkVmPxeHostApi {
   const h = tx.anchorBlockHeader;
+  const ts = h.globalVariables.timestamp;
   const r = tx.txRequest;
   const partial = h.state.partial;
   return {
@@ -104,6 +115,7 @@ export function createZkVmPxeHostApi(
       noteHashTreeRoot: big(partial.noteHashTree.root),
       nullifierTreeRoot: big(partial.nullifierTree.root),
       publicDataTreeRoot: big(partial.publicDataTree.root),
+      ...(opts.genFr ? { timestamp: ts } : {}),
     },
     txRequest: {
       origin: big(r.origin),
@@ -116,6 +128,7 @@ export function createZkVmPxeHostApi(
         slot: big(c.storageSlot),
         data: c.data.map(big),
       })),
+      ...(opts.genFr ? { expirationTimestamp: ts + BigInt(MAX_TX_LIFETIME) } : {}),
     },
     account: opts.account ? big(opts.account) : undefined,
     async getNotes(contract, storageSlot, scope) {
