@@ -52,6 +52,7 @@ export async function createZkVmBackend(
     {
       program,
       sizeClass: config.zkvmSizeClass ?? 1,
+      minLog: config.zkvmMinLog,
       logInvRate: config.zkvmLogInvRate,
       verifyAfterProve: config.zkvmVerifyAfterProve,
     },
