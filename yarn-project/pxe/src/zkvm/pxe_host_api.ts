@@ -2,9 +2,9 @@ import { MAX_TX_LIFETIME } from '@aztec-labs/constants';
 import { BlockNumber } from '@aztec-labs/foundation/branded-types';
 import { Fr } from '@aztec-labs/foundation/curves/bn254';
 import type { KeyStore } from '@aztec-labs/key-store';
-import { PqPublicKeys } from '@aztec-labs/stdlib/keys';
 import { AztecAddress } from '@aztec-labs/stdlib/aztec-address';
 import type { AztecNode } from '@aztec-labs/stdlib/interfaces/client';
+import { PqPublicKeys } from '@aztec-labs/stdlib/keys';
 import { NoteStatus } from '@aztec-labs/stdlib/note';
 import type { BlockHeader, TxExecutionRequest } from '@aztec-labs/stdlib/tx';
 
