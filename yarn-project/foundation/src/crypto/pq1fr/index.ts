@@ -59,6 +59,8 @@ export const PQ1FR_DOMAINS = {
   // keys
   NPK_M: 1,
   NSK_APP: 2, // (nsk_m, contract)
+  OVSK_APP: 2, // SPEC rev 5 §10.1: (ovsk_m, contract)
+  TSK_APP: 2, // SPEC rev 5 §10.1: (tsk_m, contract)
   OVPK_M: 1,
   TPK_M: 1,
   MSPK_M: 1,

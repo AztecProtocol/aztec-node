@@ -1,5 +1,6 @@
 import type { GrumpkinScalar } from '@aztec-labs/foundation/curves/grumpkin';
-import type { PublicKey } from '@aztec-labs/stdlib/keys';
+import type { Fr } from '@aztec-labs/foundation/curves/bn254';
+import type { PostQuantumPublicKey, PublicKey } from '@aztec-labs/stdlib/keys';
 
 /**
  * The four master privacy secret keys the key store holds for an account: the nullifier-hiding, incoming-viewing,
@@ -21,4 +22,18 @@ export type AccountPrivacySecretKeys = {
 export type AccountPrivacyKeys = AccountPrivacySecretKeys & {
   masterMessageSigningPublicKey: PublicKey;
   masterFallbackPublicKey: PublicKey;
+};
+
+/**
+ * The keys a key store holds for a pq1-fr account (`aztec_state/pq1fr/SPEC.md` §10.2): Field master secrets for the
+ * nullifier, outgoing viewing and tagging keys, the ML-KEM-768 pair as the incoming viewing key, and only the hashes of
+ * the message-signing and fallback public keys.
+ */
+export type Pq1frAccountKeys = {
+  masterNullifierSecretKey: Fr;
+  masterOutgoingViewingSecretKey: Fr;
+  masterTaggingSecretKey: Fr;
+  postQuantumKeyPair: { publicKey: PostQuantumPublicKey; secretKey: Uint8Array };
+  mspkMHash: Fr;
+  fbpkMHash: Fr;
 };

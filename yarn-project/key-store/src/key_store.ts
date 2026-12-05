@@ -1,5 +1,6 @@
 import { DomainSeparator } from '@aztec-labs/constants';
 import { poseidon2HashWithSeparator } from '@aztec-labs/foundation/crypto/poseidon';
+import { pq1frHash, pq1frIvpkHash } from '@aztec-labs/foundation/crypto/pq1fr';
 import { Fr } from '@aztec-labs/foundation/curves/bn254';
 import { GrumpkinScalar, Point } from '@aztec-labs/foundation/curves/grumpkin';
 import { toArray } from '@aztec-labs/foundation/iterable';
@@ -12,6 +13,8 @@ import {
   KEY_PREFIXES,
   type KeyPrefix,
   type PublicKey,
+  PostQuantumPublicKey,
+  PqPublicKeys,
   PublicKeys,
   computeAppSecretKey,
   derivePublicKeyFromSecretKey,
@@ -19,7 +22,22 @@ import {
 } from '@aztec-labs/stdlib/keys';
 import { Buffer } from 'buffer';
 
-import type { AccountPrivacyKeys, AccountPrivacySecretKeys } from './account_privacy_keys.js';
+import type { AccountPrivacyKeys, AccountPrivacySecretKeys, Pq1frAccountKeys } from './account_privacy_keys.js';
+
+/**
+ * Storage suffixes of a pq1-fr account (`aztec_state/pq1fr/SPEC.md` §10.2). They differ from the Grumpkin account's
+ * suffixes, so an account's scheme is read from which keys it has, whatever the process-wide hash switch says.
+ */
+const PQ1FR_SECRET_SUFFIX = { n: 'nsk_m_fr', ov: 'ovsk_m_fr', t: 'tsk_m_fr' } as const;
+const PQ1FR_MLKEM_EK = 'ivek_mlkem';
+const PQ1FR_MLKEM_DK = 'ivdk_mlkem';
+const PQ1FR_PUBLIC_KEY_DOMAIN = { n: 'NPK_M', ov: 'OVPK_M', t: 'TPK_M' } as const;
+const PQ1FR_APP_KEY_DOMAIN = { n: 'NSK_APP', ov: 'OVSK_APP', t: 'TSK_APP' } as const;
+type Pq1frKeyPrefix = keyof typeof PQ1FR_SECRET_SUFFIX;
+
+function isPq1frKeyPrefix(prefix: KeyPrefix): prefix is Pq1frKeyPrefix {
+  return prefix in PQ1FR_SECRET_SUFFIX;
+}
 
 /** Maps a key prefix to the storage suffix for the corresponding master secret key. */
 function secretKeyStorageSuffix(prefix: KeyPrefix): string {
@@ -114,19 +132,96 @@ export class KeyStore {
   }
 
   /**
+   * Adds a pq1-fr account (`aztec_state/pq1fr/SPEC.md` §4, §10.2): Field master secrets for the nullifier, outgoing
+   * viewing and tagging keys, the ML-KEM-768 pair as the incoming viewing key, and the message-signing and fallback key
+   * hashes (their secrets are withheld, as for {@link addAccount}). The address is hash-only.
+   *
+   * @param keys - The account's pq1-fr keys.
+   * @param partialAddress - The partial address of the account.
+   * @returns The account's complete address.
+   */
+  public async addPq1frAccount(keys: Pq1frAccountKeys, partialAddress: PartialAddress): Promise<CompleteAddress> {
+    const publicKeys = new PqPublicKeys(
+      pq1frHash('NPK_M', [keys.masterNullifierSecretKey]),
+      pq1frIvpkHash(keys.postQuantumKeyPair.publicKey.toBuffer()),
+      pq1frHash('OVPK_M', [keys.masterOutgoingViewingSecretKey]),
+      pq1frHash('TPK_M', [keys.masterTaggingSecretKey]),
+      keys.mspkMHash,
+      keys.fbpkMHash,
+    );
+    const completeAddress = await CompleteAddress.fromPublicKeysAndPartialAddress(publicKeys, partialAddress);
+    const account = completeAddress.address.toString();
+
+    await this.#db.transactionAsync(async () => {
+      await this.#keys.set(`${account}-${PQ1FR_SECRET_SUFFIX.n}`, keys.masterNullifierSecretKey.toBuffer());
+      await this.#keys.set(`${account}-${PQ1FR_SECRET_SUFFIX.ov}`, keys.masterOutgoingViewingSecretKey.toBuffer());
+      await this.#keys.set(`${account}-${PQ1FR_SECRET_SUFFIX.t}`, keys.masterTaggingSecretKey.toBuffer());
+      await this.#keys.set(`${account}-${PQ1FR_MLKEM_EK}`, keys.postQuantumKeyPair.publicKey.toBuffer());
+      await this.#keys.set(`${account}-${PQ1FR_MLKEM_DK}`, Buffer.from(keys.postQuantumKeyPair.secretKey));
+
+      // Indexed by getKeyPrefixAndAccount, as for Grumpkin accounts.
+      await this.#keys.set(`${account}-npk_m_hash`, publicKeys.npkMHash.toBuffer());
+      await this.#keys.set(`${account}-ivpk_m_hash`, publicKeys.ivpkMHash.toBuffer());
+      await this.#keys.set(`${account}-ovpk_m_hash`, publicKeys.ovpkMHash.toBuffer());
+      await this.#keys.set(`${account}-tpk_m_hash`, publicKeys.tpkMHash.toBuffer());
+    });
+
+    return completeAddress;
+  }
+
+  /** Whether `account` was registered with {@link addPq1frAccount}. */
+  public isPq1frAccount(account: AztecAddress): Promise<boolean> {
+    return this.#db.transactionAsync(() => this.#isPq1frAccount(account));
+  }
+
+  /**
+   * The pq1-fr app secret key (`H_{NSK|OVSK|TSK}_APP(sk_m, app)`) of a pq1-fr account for key prefix `n`, `ov` or `t`.
+   * @throws If the account is not a pq1-fr account or the prefix has no app key.
+   */
+  public getPq1frAppSecretKey(account: AztecAddress, app: AztecAddress, keyPrefix: KeyPrefix): Promise<Fr> {
+    return this.#db.transactionAsync(async () => {
+      if (!isPq1frKeyPrefix(keyPrefix)) {
+        throw new Error(`pq1-fr accounts have no app secret key for prefix ${keyPrefix}`);
+      }
+      const buffer = await this.#keys.getAsync(`${account.toString()}-${PQ1FR_SECRET_SUFFIX[keyPrefix]}`);
+      if (!buffer) {
+        throw new Error(`Account ${account.toString()} is not a pq1-fr account in this key store.`);
+      }
+      return pq1frHash(PQ1FR_APP_KEY_DOMAIN[keyPrefix], [Fr.fromBuffer(buffer), app]);
+    });
+  }
+
+  /**
+   * The ML-KEM-768 key pair that is a pq1-fr account's incoming viewing key.
+   * @throws If the account is not a pq1-fr account.
+   */
+  public async getPq1frIncomingViewingKeyPair(
+    account: AztecAddress,
+  ): Promise<{ publicKey: PostQuantumPublicKey; secretKey: Buffer }> {
+    const [ek, dk] = await this.#getMasterKeyBuffers(account, [PQ1FR_MLKEM_EK, PQ1FR_MLKEM_DK]);
+    return { publicKey: PostQuantumPublicKey.fromBuffer(Buffer.from(ek)), secretKey: Buffer.from(dk) };
+  }
+
+  /**
    * Retrieves addresses of accounts stored in the key store.
    * @returns A Promise that resolves to an array of account addresses.
    */
   public async getAccounts(): Promise<AztecAddress[]> {
     const allMapKeys = await this.#db.transactionAsync(() => toArray(this.#keys.keysAsync()));
     // We return account addresses based on the map keys that end with '-ivsk_m'
-    const accounts = allMapKeys.filter(key => key.endsWith('-ivsk_m')).map(key => key.split('-')[0]);
+    const accounts = allMapKeys
+      .filter(key => key.endsWith('-ivsk_m') || key.endsWith(`-${PQ1FR_MLKEM_DK}`))
+      .map(key => key.split('-')[0]);
     return accounts.map(account => AztecAddress.fromStringUnsafe(account));
   }
 
   /** Checks whether an account is registered in the key store. */
   public async hasAccount(account: AztecAddress): Promise<boolean> {
-    return !!(await this.#db.transactionAsync(() => this.#keys.getAsync(`${account.toString()}-ivsk_m`)));
+    return await this.#db.transactionAsync(
+      async () =>
+        !!(await this.#keys.getAsync(`${account.toString()}-ivsk_m`)) ||
+        !!(await this.#keys.getAsync(`${account.toString()}-${PQ1FR_MLKEM_DK}`)),
+    );
   }
 
   /**
@@ -139,6 +234,14 @@ export class KeyStore {
   public getKeyValidationRequest(pkMHash: Fr, contractAddress: AztecAddress): Promise<KeyValidationRequest> {
     return this.#db.transactionAsync(async () => {
       const [keyPrefix, account] = await this.getKeyPrefixAndAccount(pkMHash);
+
+      if (await this.#isPq1frAccount(account)) {
+        const skM = await this.#getPq1frMasterSecret(account, keyPrefix, pkMHash);
+        return new KeyValidationRequest(
+          pkMHash,
+          pq1frHash(PQ1FR_APP_KEY_DOMAIN[keyPrefix as Pq1frKeyPrefix], [skM, contractAddress]),
+        );
+      }
 
       // Load the stored master public key point. The returned KVR carries only the hash, but we
       // use the point here as a witness for two integrity checks below: (1) it matches the supplied
@@ -391,6 +494,26 @@ export class KeyStore {
     });
 
     return completeAddress;
+  }
+
+  async #isPq1frAccount(account: AztecAddress): Promise<boolean> {
+    return !!(await this.#keys.getAsync(`${account.toString()}-${PQ1FR_MLKEM_DK}`));
+  }
+
+  /** A pq1-fr master secret, checked against the public key hash it was looked up by. */
+  async #getPq1frMasterSecret(account: AztecAddress, keyPrefix: KeyPrefix, pkMHash: Fr): Promise<Fr> {
+    if (!isPq1frKeyPrefix(keyPrefix)) {
+      throw new Error(`pq1-fr accounts have no master secret for prefix ${keyPrefix}`);
+    }
+    const buffer = await this.#keys.getAsync(`${account.toString()}-${PQ1FR_SECRET_SUFFIX[keyPrefix]}`);
+    if (!buffer) {
+      throw new Error(`Could not find ${PQ1FR_SECRET_SUFFIX[keyPrefix]} for account ${account.toString()}.`);
+    }
+    const skM = Fr.fromBuffer(buffer);
+    if (!pq1frHash(PQ1FR_PUBLIC_KEY_DOMAIN[keyPrefix], [skM]).equals(pkMHash)) {
+      throw new Error(`Could not derive ${keyPrefix}pk_m_hash ${pkMHash.toString()} from the stored secret.`);
+    }
+    return skM;
   }
 
   /**
