@@ -30,12 +30,13 @@ import {
 import { AccountFeePaymentMethodOptions, type DefaultAccountEntrypointOptions } from '@aztec-labs/entrypoints/account';
 import { DefaultEntrypoint } from '@aztec-labs/entrypoints/default';
 import type { ChainInfo } from '@aztec-labs/entrypoints/interfaces';
+import { isPq1frSelected } from '@aztec-labs/foundation/crypto/pq1fr';
 import { Fr } from '@aztec-labs/foundation/curves/bn254';
 import { inspect } from '@aztec-labs/foundation/inspect';
 import { createLogger } from '@aztec-labs/foundation/log';
 import type { FieldsOf } from '@aztec-labs/foundation/types';
 import { displayDebugLogs } from '@aztec-labs/pxe/client/lazy';
-import type { PXE, PackedPrivateEvent } from '@aztec-labs/pxe/server';
+import { type PXE, type PackedPrivateEvent, pq1frAccountKeysFromSecret } from '@aztec-labs/pxe/server';
 import {
   type ContractArtifact,
   type EventMetadataDefinition,
@@ -378,11 +379,25 @@ export abstract class BaseWallet implements Wallet {
       //
       // Since PXE recomputes the address from those keys, we assert it matches the instance's address: a mismatch means
       // the provided keys don't correspond to this account.
-      const derivedKeys =
-        secretKeyOrKeys instanceof Fr
-          ? await deriveKeys(secretKeyOrKeys)
-          : await deriveKeysFromMasterSecretKeys(secretKeyOrKeys);
-      const { address } = await this.pxe.registerAccount(derivedKeys, await computePartialAddress(instance));
+      const partialAddress = await computePartialAddress(instance);
+      let address;
+      if (isPq1frSelected()) {
+        // pq1-fr (aztec_state/pq1fr/SPEC.md §4, §10.2): Field master secrets and an ML-KEM incoming viewing key, held
+        // by the key store's pq1-fr account record. There are no Grumpkin master keys to pass in.
+        if (!(secretKeyOrKeys instanceof Fr)) {
+          throw new Error('Under pq1-fr an account is registered from its secret key: master secret keys are Grumpkin');
+        }
+        ({ address } = await this.pxe.registerPq1frAccount(
+          pq1frAccountKeysFromSecret(secretKeyOrKeys),
+          partialAddress,
+        ));
+      } else {
+        const derivedKeys =
+          secretKeyOrKeys instanceof Fr
+            ? await deriveKeys(secretKeyOrKeys)
+            : await deriveKeysFromMasterSecretKeys(secretKeyOrKeys);
+        ({ address } = await this.pxe.registerAccount(derivedKeys, partialAddress));
+      }
       if (!address.equals(contractAddress)) {
         throw new Error(
           `Registered account address ${address.toString()} does not match contract instance address ${contractAddress.toString()}: the provided keys do not correspond to this account.`,

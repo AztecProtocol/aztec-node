@@ -6,7 +6,7 @@ import {
   getContractInstanceFromInstantiationParams,
 } from '@aztec-labs/stdlib/contract';
 import type { PublicKeys } from '@aztec-labs/stdlib/keys';
-import { deriveKeys } from '@aztec-labs/stdlib/keys';
+import { deriveAccountPublicKeys } from '@aztec-labs/stdlib/keys';
 
 import type { AccountContract } from '../account/account_contract.js';
 import type { Account, Salt } from '../account/index.js';
@@ -47,7 +47,7 @@ export class AccountManager {
     accountContract: AccountContract,
     opts?: AccountManagerCreateOptions,
   ) {
-    const { publicKeys } = await deriveKeys(secretKey);
+    const publicKeys = await deriveAccountPublicKeys(secretKey);
     const salt = opts?.salt !== undefined ? new Fr(opts.salt) : Fr.random();
 
     const { constructorName, constructorArgs } = (await accountContract.getInitializationFunctionAndArgs()) ?? {

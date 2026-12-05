@@ -21,6 +21,7 @@ import { AccountManager, TxSimulationResultWithAppOffset } from '@aztec-labs/azt
 import type { DefaultAccountEntrypointOptions } from '@aztec-labs/entrypoints/account';
 import { DefaultEntrypoint } from '@aztec-labs/entrypoints/default';
 import { poseidon2Hash } from '@aztec-labs/foundation/crypto/poseidon';
+import { isPq1frSelected, pq1frHash } from '@aztec-labs/foundation/crypto/pq1fr';
 import { Schnorr } from '@aztec-labs/foundation/crypto/schnorr';
 import { Fq, Fr } from '@aztec-labs/foundation/curves/bn254';
 import type { Logger } from '@aztec-labs/foundation/log';
@@ -395,7 +396,10 @@ export class EmbeddedWallet extends BaseWallet {
       case 'schnorr_initializerless': {
         contract = await this.accountContracts.getSchnorrInitializerlessAccountContract(Fq.fromBuffer(signingKey));
         publicKey = await new Schnorr().computePublicKey(Fq.fromBuffer(signingKey));
-        immutablesHash = await poseidon2Hash([publicKey.x, publicKey.y]);
+        // The account contract's immutables hash, as aztec-nr computes it (poseidon2_hash; pq1-fr: APP_HASH, SPEC §9.1).
+        immutablesHash = isPq1frSelected()
+          ? pq1frHash('APP_HASH', [publicKey.x, publicKey.y])
+          : await poseidon2Hash([publicKey.x, publicKey.y]);
         break;
       }
       case 'ecdsasecp256k1': {
