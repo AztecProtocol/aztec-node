@@ -66,8 +66,17 @@ export class StubChain {
     return BlockNumber(this.blocks.length - 1);
   }
 
-  /** Appends a block holding `txs`. */
+  /** Appends a block holding `txs`; refuses a tx whose nullifier is already in the chain, as a sequencer does. */
   async mine(txs: MinedTx[]): Promise<BlockNumber> {
+    const seen = new Set(this.blocks.flatMap(b => b.txs.flatMap(tx => tx.nullifiers.map(n => n.toString()))));
+    for (const tx of txs) {
+      for (const n of tx.nullifiers) {
+        if (seen.has(n.toString())) {
+          throw new Error(`stub chain: duplicate nullifier ${n} in tx ${tx.txHash}`);
+        }
+        seen.add(n.toString());
+      }
+    }
     const blockNumber = BlockNumber(this.blocks.length);
     const header = BlockHeader.empty({
       globalVariables: GlobalVariables.empty({

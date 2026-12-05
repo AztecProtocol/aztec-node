@@ -13,12 +13,18 @@
 //   block 2: the sender's EcdsaR account deployment; its constructor delivers the signing-key note to the account,
 //            and the sender's PXE finds it by normal sync (recipient-tsk tag) before the transfer reads it.
 //   block 3: the recipient's EcdsaR account deployment, found the same way by the recipient's PXE.
-//   block 4: the recipient registers its ML-KEM-768 key in the PostQuantumPublicKeyRegistry.
+//   block 4: the recipient registers its ML-KEM-768 key in the PostQuantumPublicKeyRegistry, with the rest of its
+//            address preimage (constrained against its address).
 //   block 5: Token's deployment, a stand-in holding only its initialization nullifiers (its constructor is public).
-//   block 6: Token.transfer(to, 100): HandshakeRegistry encapsulates to that key (3 handshake logs), the note goes to
+//   block 6: Token.transfer(to, 100): the sender's PXE checks the registered key against the recipient's address and
+//            HandshakeRegistry encapsulates to it (handshake nullifier, 3 masked handshake logs), the note goes to
 //            the recipient under the handshake's secret, the change note to the sender under its tsk secret.
+//   block 7: a third account's (eve's) deployment.
 // The recipient's PXE (a second PXE with its own keys) then syncs and lists the delivered note. Fresh recipient PXEs
-// served tampered views of block 6 (ciphertext word, MAC, tag) and a third account's PXE find nothing.
+// served tampered views of block 6 (ciphertext word, MAC, tag) and eve's PXE find nothing. Review fixes (G8 P4): an
+// interactive handshake is refused (F2); eve replaying the recipient's handshake from her account pushes the same
+// handshake nullifier, so the chain refuses it (F3); a transfer to eve, who has no registered key, falls back to a
+// random secret without a handshake (F5); eve's PXE served a swapped registered key refuses to encapsulate (F6).
 //
 // Stand-ins (see the write-up): the sender's balance notes (60 + 70) are written into the note store (no mint: the stub
 // has no public execution); the proof is gen.py's hand-written pq1-fr transfer (GEN_STMT=1 GEN_FR=1, config b) with
@@ -39,6 +45,11 @@ import { createLogger } from '@aztec-labs/foundation/log';
 import { getVKTreeRoot } from '@aztec-labs/noir-protocol-circuits-types/vk-tree';
 import { protocolContractsHash } from '@aztec-labs/protocol-contracts';
 import {
+  type MessagingSecretStrategy,
+  type MessagingSecretStrategyRequest,
+  defaultMessagingSecretStrategy,
+} from '@aztec-labs/pxe/config';
+import {
   type PXEConfig,
   type ZkVmHostCallbacks,
   type ZkVmModule,
@@ -47,7 +58,8 @@ import {
   getPXEConfig,
   proveTxWithZkVm,
 } from '@aztec-labs/pxe/server';
-import { generateSimulatedProvingResult } from '@aztec-labs/pxe/simulator';
+import { PrivateExecutionOracle, generateSimulatedProvingResult } from '@aztec-labs/pxe/simulator';
+import { getStandardHandshakeRegistry } from '@aztec-labs/standard-contracts/handshake-registry';
 import { STANDARD_HANDSHAKE_REGISTRY_ADDRESS } from '@aztec-labs/standard-contracts/handshake-registry/constants';
 import { getStandardPostQuantumPublicKeyRegistry } from '@aztec-labs/standard-contracts/post-quantum-public-key-registry';
 import { FunctionSelector, loadContractArtifact } from '@aztec-labs/stdlib/abi';
@@ -59,17 +71,24 @@ import {
   computeSiloedPrivateInitializationNullifier,
   computeSiloedPrivateLogFirstField,
   computeSiloedPublicInitializationNullifier,
+  siloNullifier,
 } from '@aztec-labs/stdlib/hash';
 import type { AztecNode } from '@aztec-labs/stdlib/interfaces/client';
 import {
   MessagingSecret,
   OnchainDeliveryMode,
+  PQ1FR_HANDSHAKE_LOG_DATA,
   PQ1FR_MESSAGE_CIPHERTEXT_LEN,
   PQ1FR_MLKEM_CIPHERTEXT_FIELDS,
   SiloedTag,
   pq1frCiphertextHash,
+  pq1frDecapsulate,
   pq1frDecrypt,
   pq1frHandshakeAppSecret,
+  pq1frHandshakeNullifier,
+  pq1frKeyHalves,
+  pq1frPairSecret,
+  pq1frUnmaskHandshakeLog,
 } from '@aztec-labs/stdlib/logs';
 import type { NoirCompiledContract } from '@aztec-labs/stdlib/noir';
 import { Note, NoteDao } from '@aztec-labs/stdlib/note';
@@ -94,7 +113,6 @@ import { type LogView, type MinedTx, StubChain } from './pq1fr_stub_chain.js';
 const TX = process.env.ZKVM_PQ1_TX;
 const CHAIN_ID = 31337; // gen.py's statement chain id (0x7a69) and version 1
 const ROLLUP_VERSION = 1;
-const HANDSHAKE_LOG_DATA = 13;
 
 const loadArtifact = (path: string) =>
   loadContractArtifact(JSON.parse(readFileSync(path, 'utf8')) as NoirCompiledContract);
@@ -185,10 +203,19 @@ function captureSimulations(wallet: TestWallet) {
       },
     };
 
+    // The sender wallet's strategy hook: the default, unless a negative overrides it.
+    let strategyOverride: ((r: MessagingSecretStrategyRequest) => MessagingSecretStrategy) | undefined;
     const wallet = await TestWallet.create(
       node,
       { proverEnabled: true },
-      { loggers: {}, zkvm: { module: zkvm, hostFactory } },
+      {
+        loggers: {},
+        zkvm: { module: zkvm, hostFactory },
+        hooks: {
+          resolveMessagingSecretStrategy: r =>
+            Promise.resolve(strategyOverride?.(r) ?? defaultMessagingSecretStrategy(r)),
+        },
+      },
     );
     const pxe = wallet['pxe'];
     expect(pxe['zkvm']).toBeDefined();
@@ -344,6 +371,20 @@ function captureSimulations(wallet: TestWallet) {
       return proven;
     };
 
+    // F2: an interactive handshake is refused under pq1-fr (its recipient signature is not post-quantum).
+    const reviewFixes: Record<string, unknown> = {};
+    strategyOverride = () => ({ type: 'interactive-handshake' });
+    const interactive = await token.methods
+      .transfer(to, 1n)
+      .simulate({ from })
+      .then(
+        () => 'accepted',
+        (err: Error) => err.message,
+      );
+    strategyOverride = undefined;
+    reviewFixes.f2InteractiveHandshake = interactive;
+    expect(interactive).toContain('pq1-fr: interactive handshakes are unavailable');
+
     log.info(`sending Token.transfer(${to}, 100) from ${from}`);
     const { txHash } = await step('transfer send', () =>
       token.methods.transfer(to, 100n).send({ from, wait: NO_WAIT }),
@@ -432,11 +473,30 @@ function captureSimulations(wallet: TestWallet) {
     );
     const hsLogs = chain.logsWithTag(hsTag).filter(l => l.tx.txHash.equals(transfer.txHash));
     expect(hsLogs.length).toBe(3);
-    const ordered = [0, 1, 2].map(j => hsLogs.find(l => l.logData[1].equals(new Fr(j)))!);
-    const hCt = ordered[0].logData[2];
-    const ct = ordered.flatMap(l => l.logData.slice(3, 3 + HANDSHAKE_LOG_DATA)).slice(0, PQ1FR_MLKEM_CIPHERTEXT_FIELDS);
+    // F4: the logs are masked to the recipient; no word repeats across them, and only the recipient unmasks them.
+    const hsWords = hsLogs.flatMap(l => l.logData.slice(1).map(w => w.toString()));
+    const unmasked = hsLogs.map(l => pq1frUnmaskHandshakeLog(to, l.logData.slice(1))!);
+    expect(unmasked.map(u => u?.j).sort()).toEqual([0, 1, 2]);
+    const ordered = [0, 1, 2].map(j => unmasked.find(u => u.j === j)!.body);
+    const hCt = ordered[0][1];
+    expect(ordered.every(b => b[1].equals(hCt))).toBe(true);
+    const ct = ordered.flatMap(b => b.slice(2, 2 + PQ1FR_HANDSHAKE_LOG_DATA)).slice(0, PQ1FR_MLKEM_CIPHERTEXT_FIELDS);
     expect(pq1frCiphertextHash(ct).equals(hCt)).toBe(true);
+    reviewFixes.f4HandshakeLogs = {
+      distinctWords: new Set(hsWords).size,
+      words: hsWords.length,
+      hCtInClear: hsWords.includes(hCt.toString()),
+      senderUnmasks: hsLogs.filter(l => pq1frUnmaskHandshakeLog(from, l.logData.slice(1))).length,
+    };
+    expect(reviewFixes.f4HandshakeLogs).toEqual({ distinctWords: 45, words: 45, hCtInClear: false, senderUnmasks: 0 });
     const sApp = pq1frHandshakeAppSecret(recipientDk, to, hCt, ct, tokenInstance.address)!;
+    // F3: the registry pushed the handshake nullifier H_PQ_HS_NULLIFIER(S), siloed by its address.
+    const kRecipient = pq1frDecapsulate(recipientDk, hCt, ct)!;
+    const hsNullifier = await siloNullifier(
+      STANDARD_HANDSHAKE_REGISTRY_ADDRESS,
+      pq1frHandshakeNullifier(pq1frPairSecret(kRecipient, hCt, to)),
+    );
+    expect(transfer.nullifiers.some(n => n.equals(hsNullifier))).toBe(true);
     const noteLogOf = async (secret: Fr, index: number) => {
       for (const mode of [OnchainDeliveryMode.UNCONSTRAINED, OnchainDeliveryMode.CONSTRAINED]) {
         const tag = await SiloedTag.compute({
@@ -475,8 +535,11 @@ function captureSimulations(wallet: TestWallet) {
     // Negatives at decryption (TS, on the mined ciphertext): a wrong recipient's handshake secret, and a tampered
     // ciphertext word, salt or MAC, fail the MAC; an unused tag index or a tampered tag finds no log.
     const eveWallet = await TestWallet.create(chain.node(), { proverEnabled: false, proverBackend: 'chonk' });
-    const eve = await addAccount(eveWallet, { secret: Fr.random(), salt: Fr.random(), signingKey: randomBytes(32) });
-    const { secretKey: eveDk } = await eveWallet['pxe']['keyStore'].getPq1frIncomingViewingKeyPair(eve.address);
+    const eveSims = captureSimulations(eveWallet);
+    const eve = await step('eve account', () => deployAccount('eve', eveWallet, eveSims));
+    const { secretKey: eveDk, publicKey: eveEk } = await eveWallet['pxe']['keyStore'].getPq1frIncomingViewingKeyPair(
+      eve.address,
+    );
     const eveSecret = pq1frHandshakeAppSecret(eveDk, eve.address, hCt, ct, tokenInstance.address);
     const tamper = (fields: Fr[], i: number) => fields.map((f, k) => (k === i ? f.add(Fr.ONE) : f));
     const negatives = {
@@ -524,6 +587,83 @@ function captureSimulations(wallet: TestWallet) {
     expect(Object.values(negatives).every(Boolean)).toBe(true);
     expect(discovery).toEqual({ tamperedCiphertext: 0, tamperedMac: 0, wrongTag: 0, wrongRecipient: 0 });
 
+    // F5: eve has registered no ML-KEM key, so unconstrained delivery to her uses a random secret: the transfer
+    // simulates without a HandshakeRegistry call instead of aborting. It is sent by the recipient, whose 100 note is on
+    // the chain (the sender's stand-in balance notes are not).
+    const toEve = await step('F5 transfer to eve', () =>
+      Contract.at(tokenInstance.address, tokenArtifact, recipientWallet)
+        .methods.transfer(eve.address, 1n)
+        .simulate({ from: to }),
+    );
+    const calledContracts = (c: PrivateCallExecutionResult): string[] => [
+      c.publicInputs.callContext.contractAddress.toString(),
+      ...c.nestedExecutionResults.flatMap(calledContracts),
+    ];
+    const toEveCalls = calledContracts(recipientSims.last!.privateExecutionResult.entrypoint);
+    reviewFixes.f5NoKeyFallback = {
+      simulated: toEve !== undefined,
+      handshakeRegistryCalled: toEveCalls.includes(STANDARD_HANDSHAKE_REGISTRY_ADDRESS.toString()),
+    };
+    expect(reviewFixes.f5NoKeyFallback).toEqual({ simulated: true, handshakeRegistryCalled: false });
+
+    // F3: eve replays the recipient's handshake (the honest K and ct, which the recipient can always recompute) from
+    // her own account. Same pair secret, same handshake nullifier: the chain refuses the tx.
+    const registryArtifact = (await getStandardHandshakeRegistry()).artifact;
+    const replayAnswer = [...pq1frKeyHalves(kRecipient), ...ct];
+    const realEncapsulate = PrivateExecutionOracle.prototype.pq1frMlkemEncapsulate;
+    PrivateExecutionOracle.prototype.pq1frMlkemEncapsulate = () => Promise.resolve(replayAnswer);
+    try {
+      await step('F3 replay simulate', () =>
+        Contract.at(STANDARD_HANDSHAKE_REGISTRY_ADDRESS, registryArtifact, eveWallet)
+          .methods.non_interactive_handshake(eve.address, to)
+          .simulate({ from: eve.address }),
+      );
+    } finally {
+      PrivateExecutionOracle.prototype.pq1frMlkemEncapsulate = realEncapsulate;
+    }
+    const replay = await StubChain.minedTxOf(eveSims.last!.privateExecutionResult, eveSims.last!.publicInputs);
+    const replayMined = await chain.mine([replay]).then(
+      () => 'mined',
+      (err: Error) => err.message,
+    );
+    reviewFixes.f3Replay = {
+      sameNullifier: replay.nullifiers.some(n => n.equals(hsNullifier)),
+      chain: replayMined,
+    };
+    expect(reviewFixes.f3Replay).toEqual({
+      sameNullifier: true,
+      chain: `stub chain: duplicate nullifier ${hsNullifier} in tx ${replay.txHash}`,
+    });
+
+    // F6: eve's honest PXE encapsulates to the recipient (the registered key matches its address); a fresh PXE of eve
+    // served a view of block 4 in which the recipient's registered key is eve's own refuses to.
+    const honest = await step('F6 honest simulate', () =>
+      Contract.at(STANDARD_HANDSHAKE_REGISTRY_ADDRESS, registryArtifact, eveWallet)
+        .methods.non_interactive_handshake(eve.address, to)
+        .simulate({ from: eve.address }),
+    );
+    const registration = diag.mined.registerPostQuantumKey.txHash as string;
+    const eveEkFields: Fr[] = eveEk.toFields();
+    const swap = new Map<string, Fr>(recipientEk.toFields().map((f: Fr, i: number) => [f.toString(), eveEkFields[i]]));
+    const swapped = await TestWallet.create(
+      chain.node((l, t) =>
+        t.txHash.toString() === registration ? l.map((f, i) => (i > 0 ? (swap.get(f.toString()) ?? f) : f)) : l,
+      ),
+      { proverEnabled: false, proverBackend: 'chonk' },
+    );
+    const eveAgain = await addAccount(swapped, eve.keys);
+    const swappedResult = await Contract.at(STANDARD_HANDSHAKE_REGISTRY_ADDRESS, registryArtifact, swapped)
+      .methods.non_interactive_handshake(eveAgain.address, to)
+      .simulate({ from: eveAgain.address })
+      .then(
+        () => 'accepted',
+        (err: Error) => err.message,
+      );
+    reviewFixes.f6KeyCheck = { honest: honest !== undefined, swappedKey: swappedResult };
+    expect(swappedResult).toContain(`The post-quantum public key registered for ${to} does not match its address`);
+    diag.reviewFixes = reviewFixes;
+    writeDiag();
+
     await nameCalls(per.entrypoint);
     const simCalls = summarizeCalls(per.entrypoint, names);
     const total = (k: string) => simCalls.reduce((n, c) => n + Number(c[k] ?? 0), 0);
@@ -536,6 +676,7 @@ function captureSimulations(wallet: TestWallet) {
       vkTreeRoot: getVKTreeRoot().toString(),
       delivery: {
         handshakeLogs: hsLogs.length,
+        handshakeNullifier: hsNullifier.toString(),
         hCt: hCt.toString(),
         noteLogMode: noteLog.mode,
         noteLogTag: noteLog.tag.toString(),
