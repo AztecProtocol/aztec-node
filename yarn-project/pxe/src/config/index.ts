@@ -43,15 +43,30 @@ export interface KernelProverConfig {
   /**
    * zkVM backend: the statement binding of the nodes the tx goes to. `strict` (default) refuses statement values >=
    * the BN254 modulus (spec S1). `digest-only` emits them reduced mod r in `Tx.data` (and logs them), for nodes in
-   * `LEANVM_STATEMENT_BINDING=digest-only` until client hashes are on pq1-fr. Never on a network.
+   * `LEANVM_STATEMENT_BINDING=digest-only` (with `LEANVM_ALLOW_DIGEST_ONLY=1`) until client hashes are on pq1-fr.
+   * Never on a network.
    */
   zkvmStatementBinding?: ZkVmStatementBinding;
+  /**
+   * zkVM backend: the TxStatement version the tx program commits to. `v1a` (default) for gen.py's hand-written
+   * programs; `v3` for rev 4 programs, whose statement is built from the kernel public inputs and the block header
+   * the host session gives. It must match the program: the guest's public input is the digest of that statement.
+   */
+  zkvmStatementVersion?: ZkVmStatementVersion;
 }
 
 /** Statement bindings the zkVM backend can build `Tx.data` for. */
 export const ZKVM_STATEMENT_BINDINGS = ['strict', 'digest-only'] as const;
 /** See {@link KernelProverConfig.zkvmStatementBinding}. */
 export type ZkVmStatementBinding = (typeof ZKVM_STATEMENT_BINDINGS)[number];
+
+/**
+ * TxStatement versions the zkVM backend can prove: `v1a` for gen.py's hand-written tx programs, `v3` for rev 4 tx
+ * programs (leanVM-bake docs/vm-rev4/E-interface.md §3b).
+ */
+export const ZKVM_STATEMENT_VERSIONS = ['v1a', 'v3'] as const;
+/** See {@link KernelProverConfig.zkvmStatementVersion}. */
+export type ZkVmStatementVersion = (typeof ZKVM_STATEMENT_VERSIONS)[number];
 
 /** Tx proving backends of the PXE. */
 export const PROVER_BACKENDS = ['chonk', 'zkvm'] as const;
@@ -152,6 +167,11 @@ export const pxeConfigMappings: ConfigMappingsType<PXEConfig> = {
     env: 'PXE_ZKVM_STATEMENT_BINDING',
     description: 'zkVM backend: strict (refuse statement values >= r) or digest-only (emit them reduced; prototype)',
     ...enumConfigHelper([...ZKVM_STATEMENT_BINDINGS], 'strict'),
+  },
+  zkvmStatementVersion: {
+    env: 'PXE_ZKVM_STATEMENT_VERSION',
+    description: "zkVM backend: the tx program's TxStatement version, v1a (gen.py programs) or v3 (rev 4 programs)",
+    ...enumConfigHelper([...ZKVM_STATEMENT_VERSIONS], 'v1a'),
   },
   syncChainTip: {
     env: 'PXE_SYNC_CHAIN_TIP',

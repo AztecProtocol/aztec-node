@@ -829,8 +829,8 @@ export class PXE {
 
   /**
    * zkVM backend of `#proveTx`: one execute+prove of the tx program instead of the private kernel loop. The kernel
-   * tail public inputs are rebuilt from the proven v1a statement (S1 map) and checked against it, so `Tx.data` is what
-   * the proof binds. The Tx carries the proof as `leanVmProof`; its `chonkProof` is empty.
+   * tail public inputs are rebuilt from the proven v1a statement (S1 map), or for a v3 program are the ones the v3
+   * statement was built from, and are checked against the statement, so `Tx.data` is what the proof binds. The Tx carries the proof as `leanVmProof`; its `chonkProof` is empty.
    */
   async #proveTxWithZkVm(
     { changeSetId, syncTime, anchorBlockHeader, recording, totalMs }: SyncedOperationContext,

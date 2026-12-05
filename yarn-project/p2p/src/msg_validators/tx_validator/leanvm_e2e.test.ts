@@ -1,7 +1,7 @@
 // Node side of the zkVM end to end (PXE-bridge P3): the Tx the PXE's zkVM backend wrote (pxe zkvm_e2e.test.ts) through
 // the gossip proof validator with the real LeanVmVerifier, configured from the environment as the node factory does.
-// Skipped unless ZKVM_E2E_TX_BIN is set. Env: LEANVM_VERIFIER_ADDON, LEANVM_PROGRAMS_FILE, LEANVM_STATEMENT_BINDING,
-// LEANVM_KEYS, LEANVM_ALLOW_ANY_PROOF=1 only for a programs file with an empty class list (unclassed proofs),
+// Skipped unless ZKVM_E2E_TX_BIN is set. Env: LEANVM_VERIFIER_ADDON, LEANVM_PROGRAMS_FILE, LEANVM_STATEMENT_BINDING
+// (digest-only also needs LEANVM_ALLOW_DIGEST_ONLY=1, or the node config refuses it), LEANVM_KEYS, LEANVM_ALLOW_ANY_PROOF=1 only for a programs file with an empty class list (unclassed proofs),
 // ZKVM_E2E_EXPECT=accept|refuse (the untampered Tx), ZKVM_E2E_TX_BIN_WRONG_CLASS=<the same tx proved in a size class
 // the programs file does not list> (refused).
 import { Fr } from '@aztec-labs/foundation/curves/bn254';
