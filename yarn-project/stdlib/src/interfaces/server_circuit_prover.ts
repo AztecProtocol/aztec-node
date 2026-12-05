@@ -1,4 +1,5 @@
 import type { EpochZkvmProofInputs, EpochZkvmProofResult } from '../proofs/epoch_zkvm_job.js';
+import type { LeanVmMergeInputs, LeanVmMergeResult } from '../proofs/leanvm_merge_job.js';
 import type { Tx } from '../tx/tx.js';
 
 /**
@@ -16,6 +17,14 @@ export interface ServerCircuitProver {
     signal?: AbortSignal,
     epochNumber?: number,
   ): Promise<EpochZkvmProofResult>;
+
+  /**
+   * Runs one merge of the epoch's leanVM aggregate (`leanvm-aggregator merge`).
+   * @param inputs - The merge's children (client proofs with the statements before them, or two merge nodes).
+   * @param signal - Cancels the run.
+   * @param epochNumber - The epoch the merge belongs to.
+   */
+  proveLeanVmMerge(inputs: LeanVmMergeInputs, signal?: AbortSignal, epochNumber?: number): Promise<LeanVmMergeResult>;
 }
 
 export type IVCProofVerificationResult = {

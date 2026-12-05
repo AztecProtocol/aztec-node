@@ -3,15 +3,18 @@ import type { ZodFor } from '@aztec-labs/foundation/schemas';
 import { z } from 'zod';
 
 import { EpochZkvmProofInputs, EpochZkvmProofResult } from '../proofs/epoch_zkvm_job.js';
+import { LeanVmMergeInputs, LeanVmMergeResult } from '../proofs/leanvm_merge_job.js';
 import { ProvingRequestType, ProvingRequestTypeSchema } from '../proofs/proving_request_type.js';
 
 export const ProvingJobInputs = z.discriminatedUnion('type', [
   z.object({ type: z.literal(ProvingRequestType.EPOCH_ZKVM_PROOF), inputs: EpochZkvmProofInputs.schema }),
+  z.object({ type: z.literal(ProvingRequestType.LEANVM_MERGE), inputs: LeanVmMergeInputs.schema }),
 ]);
 export type ProvingJobInputs = z.infer<typeof ProvingJobInputs>;
 
 export type ProvingJobInputsMap = {
   [ProvingRequestType.EPOCH_ZKVM_PROOF]: EpochZkvmProofInputs;
+  [ProvingRequestType.LEANVM_MERGE]: LeanVmMergeInputs;
 };
 
 export function getProvingJobInputClassFor(type: ProvingRequestType): {
@@ -20,6 +23,8 @@ export function getProvingJobInputClassFor(type: ProvingRequestType): {
   switch (type) {
     case ProvingRequestType.EPOCH_ZKVM_PROOF:
       return EpochZkvmProofInputs;
+    case ProvingRequestType.LEANVM_MERGE:
+      return LeanVmMergeInputs;
     default: {
       const _exhaustive: never = type;
       throw new Error(`Cannot find circuit inputs class for proving type ${type}`);
@@ -29,10 +34,12 @@ export function getProvingJobInputClassFor(type: ProvingRequestType): {
 
 export const ProvingJobResult = z.discriminatedUnion('type', [
   z.object({ type: z.literal(ProvingRequestType.EPOCH_ZKVM_PROOF), result: EpochZkvmProofResult.schema }),
+  z.object({ type: z.literal(ProvingRequestType.LEANVM_MERGE), result: LeanVmMergeResult.schema }),
 ]);
 export type ProvingJobResult = z.infer<typeof ProvingJobResult>;
 export type ProvingJobResultsMap = {
   [ProvingRequestType.EPOCH_ZKVM_PROOF]: EpochZkvmProofResult;
+  [ProvingRequestType.LEANVM_MERGE]: LeanVmMergeResult;
 };
 
 export const ProvingJobId = z.string();

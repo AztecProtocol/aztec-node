@@ -4,3 +4,4 @@ export * from './proof.js';
 export * from './proof_data.js';
 export * from './proving_request_type.js';
 export * from './epoch_zkvm_job.js';
+export * from './leanvm_merge_job.js';
