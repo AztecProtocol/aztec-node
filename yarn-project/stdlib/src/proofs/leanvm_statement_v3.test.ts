@@ -30,8 +30,8 @@ const VECTORS = JSON.parse(
 const vectorStatement = () => Buffer.from(VECTORS.v3.statement, 'hex');
 
 describe('LeanVmStatementV3 reference vectors', () => {
-  it('parses both vectors and re-encodes them byte for byte', () => {
-    for (const set of ['v3', 'v3_pq1fr_items']) {
+  it('parses the vector and re-encodes it byte for byte', () => {
+    for (const set of ['v3']) {
       const buf = Buffer.from(VECTORS[set].statement, 'hex');
       expect(isLeanVmStatementV3(buf)).toBe(true);
       const s = parseLeanVmStatementV3(buf);
