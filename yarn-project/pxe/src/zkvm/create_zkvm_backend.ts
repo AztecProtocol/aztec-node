@@ -1,6 +1,8 @@
 import type { Logger } from '@aztec-labs/foundation/log';
+import { FunctionSelector } from '@aztec-labs/stdlib/abi';
 
 import type { KernelProverConfig } from '../config/index.js';
+import type { ZkVmCompiledCallBackend, ZkVmCompiledCallModule } from './compiled_call.js';
 import type { ZkVmBackend } from './prove_tx_zkvm.js';
 import { type ZkVmModule, ZkVmPackageTxProver, type ZkVmTxHostFactory } from './zkvm_tx_prover.js';
 
@@ -12,6 +14,40 @@ export type ZkVmCreationOptions = {
   hostFactory: ZkVmTxHostFactory;
   /** The tx program's zkDSL source (text or UTF-8 bytes), instead of reading `config.zkvmTxProgram`. */
   program?: string | Uint8Array;
+  /** Compiled-call mode (`zkvmMode: 'compiled-call'`): lowers and proves the target call's compiled program. */
+  compiledCall?: ZkVmCompiledCallModule;
+};
+
+function compiledCallBackend(
+  config: KernelProverConfig,
+  options: ZkVmCreationOptions | undefined,
+  only: boolean,
+): ZkVmCompiledCallBackend | undefined {
+  if (config.zkvmMode !== 'compiled-call') {
+    return undefined;
+  }
+  if (!options?.compiledCall) {
+    throw new Error(`PXE zkvmMode 'compiled-call' needs options.zkvm.compiledCall (the compiled-call module)`);
+  }
+  if (!config.zkvmCompiledCallSelector) {
+    throw new Error(`PXE zkvmMode 'compiled-call' needs config.zkvmCompiledCallSelector`);
+  }
+  return {
+    module: options.compiledCall,
+    target: { selector: FunctionSelector.fromString(config.zkvmCompiledCallSelector) },
+    logInvRate: config.zkvmLogInvRate,
+    verifyAfterProve: config.zkvmVerifyAfterProve,
+    only,
+  };
+}
+
+/** The tx prover of a compiled-call-only backend: never reached, since proving stops after the compiled call. */
+const NO_TX_PROVER: ZkVmBackend['prover'] = {
+  prove: () => Promise.reject(new Error('no zkVM tx program configured')),
+};
+/** The host factory of a compiled-call-only backend (never opened, as above). */
+const NO_TX_HOST: ZkVmBackend['hostFactory'] = {
+  open: () => Promise.reject(new Error('no zkVM tx program configured')),
 };
 
 /** Builds the PXE's zkVM backend, or returns undefined when `config.proverBackend` is not `zkvm`. */
@@ -25,6 +61,16 @@ export async function createZkVmBackend(
 ): Promise<ZkVmBackend | undefined> {
   if (config.proverBackend !== 'zkvm') {
     return undefined;
+  }
+  const compiledOnly =
+    config.zkvmMode === 'compiled-call' && options?.program === undefined && config.zkvmTxProgram === undefined;
+  if (compiledOnly) {
+    return {
+      prover: NO_TX_PROVER,
+      hostFactory: options?.hostFactory ?? NO_TX_HOST,
+      statementBinding: config.zkvmStatementBinding,
+      compiledCall: compiledCallBackend(config, options, true),
+    };
   }
   if (!options?.hostFactory) {
     throw new Error(`PXE proverBackend 'zkvm' needs options.zkvm.hostFactory (the PXE oracle bridge)`);
@@ -57,5 +103,10 @@ export async function createZkVmBackend(
     },
     log,
   );
-  return { prover, hostFactory: options.hostFactory, statementBinding: config.zkvmStatementBinding };
+  return {
+    prover,
+    hostFactory: options.hostFactory,
+    statementBinding: config.zkvmStatementBinding,
+    compiledCall: compiledCallBackend(config, options, false),
+  };
 }

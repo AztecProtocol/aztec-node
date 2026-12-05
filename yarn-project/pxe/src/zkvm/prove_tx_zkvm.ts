@@ -9,6 +9,12 @@ import {
 } from '@aztec-labs/stdlib/proofs';
 import type { BlockHeader, PrivateExecutionResult, TxExecutionRequest } from '@aztec-labs/stdlib/tx';
 
+import {
+  type CompiledCallProofOutput,
+  type ZkVmCompiledCallBackend,
+  ZkVmCompiledCallOnlyError,
+  proveCompiledCallOfTx,
+} from './compiled_call.js';
 import type { ZkVmTxHostFactory, ZkVmTxProofOutput, ZkVmTxProver } from './zkvm_tx_prover.js';
 
 /** What the PXE needs to prove txs on the zkVM backend. */
@@ -19,6 +25,8 @@ export type ZkVmBackend = {
   protocolContractsHash?: Fr;
   /** `digest-only`: statement values >= r are emitted reduced instead of refused (see `zkvmStatementBinding`). */
   statementBinding?: 'strict' | 'digest-only';
+  /** Compiled-call mode: also prove the compiled program of one call and check its PCPI binding PXE-side. */
+  compiledCall?: ZkVmCompiledCallBackend;
 };
 
 /** Output of {@link proveTxWithZkVm}. */
@@ -31,6 +39,8 @@ export type ZkVmTxProvingOutput = {
   reduced: LeanVmReducedField[];
   cycles: number;
   timings: ZkVmTxProofOutput['timings'];
+  /** The compiled-call proof, in compiled-call mode. */
+  compiledCall?: CompiledCallProofOutput;
 };
 
 /**
@@ -46,6 +56,13 @@ export async function proveTxWithZkVm(
     anchorBlockHeader: BlockHeader;
   },
 ): Promise<ZkVmTxProvingOutput> {
+  let compiledCall: CompiledCallProofOutput | undefined;
+  if (backend.compiledCall) {
+    compiledCall = await proveCompiledCallOfTx(backend.compiledCall, args.privateExecutionResult);
+    if (backend.compiledCall.only) {
+      throw new ZkVmCompiledCallOnlyError(compiledCall);
+    }
+  }
   const host = await backend.hostFactory.open(args);
   const { proof, statement, cycles, timings } = await backend.prover.prove(host);
   const { publicInputs, stubbed, reduced } = leanVmStatementToKernel(statement, {
@@ -54,5 +71,5 @@ export async function proveTxWithZkVm(
     protocolContractsHash: backend.protocolContractsHash,
     outOfRange: backend.statementBinding === 'digest-only' ? 'reduce' : 'refuse',
   });
-  return { publicInputs, proof, stubbed, reduced, cycles, timings };
+  return { publicInputs, proof, stubbed, reduced, cycles, timings, compiledCall };
 }

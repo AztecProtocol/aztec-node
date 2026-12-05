@@ -41,7 +41,20 @@ export interface KernelProverConfig {
    * `LEANVM_STATEMENT_BINDING=digest-only` until client hashes are on pq1-fr. Never on a network.
    */
   zkvmStatementBinding?: ZkVmStatementBinding;
+  /**
+   * zkVM backend: `tx` proves the tx program only. `compiled-call` also proves the compiled program of one private call
+   * (`zkvmCompiledCallSelector`) and checks PXE-side that its public input is the ACIR_PUBLIC digest of the simulated
+   * PCPI; without a tx program, proving stops after that check (nodes take only v1a tx proofs). Prototype.
+   */
+  zkvmMode?: ZkVmMode;
+  /** zkVM compiled-call mode: selector (hex) of the call to prove, e.g. Token `transfer((Field),u128)`. */
+  zkvmCompiledCallSelector?: string;
 }
+
+/** Modes of the zkVM backend. */
+export const ZKVM_MODES = ['tx', 'compiled-call'] as const;
+/** See {@link KernelProverConfig.zkvmMode}. */
+export type ZkVmMode = (typeof ZKVM_MODES)[number];
 
 /** Statement bindings the zkVM backend can build `Tx.data` for. */
 export const ZKVM_STATEMENT_BINDINGS = ['strict', 'digest-only'] as const;
@@ -142,6 +155,16 @@ export const pxeConfigMappings: ConfigMappingsType<PXEConfig> = {
     env: 'PXE_ZKVM_STATEMENT_BINDING',
     description: 'zkVM backend: strict (refuse statement values >= r) or digest-only (emit them reduced; prototype)',
     ...enumConfigHelper([...ZKVM_STATEMENT_BINDINGS], 'strict'),
+  },
+  zkvmMode: {
+    env: 'PXE_ZKVM_MODE',
+    description:
+      'zkVM backend: tx (tx program) or compiled-call (also prove one compiled call, PXE-side check; prototype)',
+    ...enumConfigHelper([...ZKVM_MODES], 'tx'),
+  },
+  zkvmCompiledCallSelector: {
+    env: 'PXE_ZKVM_COMPILED_CALL_SELECTOR',
+    description: 'zkVM compiled-call mode: function selector (hex) of the call to prove',
   },
   syncChainTip: {
     env: 'PXE_SYNC_CHAIN_TIP',
