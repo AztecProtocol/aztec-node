@@ -195,9 +195,13 @@ describe('LeanVmStatementV2 against kernel public inputs', () => {
 
   it('log body hash binds the length and every field but the tag', () => {
     const k = leanVmKey(P, 'LOG_BODY');
-    const want = blake3Short(Buffer.concat([le(3n), le(32n), le(33n)]), k);
+    const want = blake3Short(Buffer.concat([le(3n, 16), le(32n), le(33n)]), k);
     expect(le(leanVmLogBodyHash(P, [31n, 32n, 33n]))).toEqual(want);
     expect(leanVmLogBodyHash(P, [31n, 32n, 33n])).toBe(leanVmLogBodyHash(P, [99n, 32n, 33n]));
+    // e_ref.log_body_hash([7, 8, 9]), as the 32 LE bytes of the digest.
+    expect(le(leanVmLogBodyHash(P, [7n, 8n, 9n])).toString('hex')).toBe(
+      '36992e0ca3308d247cef3bbe751f5e9f627e72928fb1fce853c2226af44be299',
+    );
     expect(leanVmLogBodyHash(P, [31n, 32n])).not.toBe(leanVmLogBodyHash(P, [31n, 32n, 0n]));
     expect(() => leanVmLogBodyHash(P, [])).toThrow();
     expect(() => leanVmLogBodyHash(P, Array(17).fill(1n))).toThrow();

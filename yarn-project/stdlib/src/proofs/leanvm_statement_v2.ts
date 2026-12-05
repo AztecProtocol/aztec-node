@@ -168,12 +168,12 @@ export function leanVmGroupChain(prefix: string, gamma: number, blocks: Buffer[]
   return { n: BigInt(blocks.length), G: bytesOf(cv) };
 }
 
-/** `body_hash = keyed(K_LOG_BODY, le32(len) || le32(fields[1]) || ...)`, fields[0] being the log's siloed tag. */
+/** `body_hash = keyed(K_LOG_BODY, cell(len) || le32(fields[1]) || ...)`: a 16-byte length, then each field but the tag. */
 export function leanVmLogBodyHash(prefix: string, fields: bigint[]): bigint {
   if (fields.length < 1 || fields.length > LEANVM_LOG_MAX_FIELDS) {
     throw new Error(`a log has 1..${LEANVM_LOG_MAX_FIELDS} fields, got ${fields.length}`);
   }
-  const msg = Buffer.concat([two(BigInt(fields.length)), ...fields.slice(1).map(two)]);
+  const msg = Buffer.concat([cell(BigInt(fields.length)), ...fields.slice(1).map(two)]);
   const h = blake3Short(msg, leanVmKey(prefix, 'LOG_BODY'));
   return readCell(h, 0) | (readCell(h, 16) << 128n);
 }

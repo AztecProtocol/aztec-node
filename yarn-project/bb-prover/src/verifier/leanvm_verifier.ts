@@ -6,10 +6,13 @@ import {
   LEANVM_KEY_PREFIX_FR1,
   LEANVM_KEY_PREFIX_V1,
   isLeanVmStatementV2,
+  isLeanVmStatementV3,
   parseLeanVmStatementV1a,
   parseLeanVmStatementV2,
+  parseLeanVmStatementV3,
   statementMatchesKernel,
   statementV2MatchesKernel,
+  statementV3MatchesKernel,
 } from '@aztec-labs/stdlib/proofs';
 import type { Tx } from '@aztec-labs/stdlib/tx';
 import { Buffer } from 'buffer';
@@ -73,7 +76,7 @@ export function loadLeanVmNativeVerifier(addonPath: string): LeanVmNativeVerifie
 /**
  * Verifies a tx's leanVM proof for the node (integration plan N2b).
  *
- * In order, a tx is refused when: it carries no leanVM proof; its statement is not a v1a or v2 encoding; the statement
+ * In order, a tx is refused when: it carries no leanVM proof; its statement is not a v1a, v2 or v3 encoding; the statement
  * disagrees with the tx's kernel public inputs (strict binding; for v2 the node rebuilds all 12 effect chains from the
  * tx); the program id is not one this node loaded; or the
  * proof does not verify against the digest of the statement under the program's size-class policy (all in the native
@@ -150,9 +153,11 @@ export class LeanVmVerifier implements ClientProtocolCircuitVerifier {
     if (this.binding === 'strict') {
       let mismatches: string[];
       try {
-        mismatches = isLeanVmStatementV2(p.statement)
-          ? statementV2MatchesKernel(parseLeanVmStatementV2(p.statement), tx.data, this.keyPrefix)
-          : statementMatchesKernel(parseLeanVmStatementV1a(p.statement), tx.data);
+        mismatches = isLeanVmStatementV3(p.statement)
+          ? statementV3MatchesKernel(parseLeanVmStatementV3(p.statement), tx.data)
+          : isLeanVmStatementV2(p.statement)
+            ? statementV2MatchesKernel(parseLeanVmStatementV2(p.statement), tx.data, this.keyPrefix)
+            : statementMatchesKernel(parseLeanVmStatementV1a(p.statement), tx.data);
       } catch (err) {
         return refuse(`statement does not parse: ${(err as Error).message}`);
       }
