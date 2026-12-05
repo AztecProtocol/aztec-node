@@ -50,14 +50,16 @@ pub fn compute_app_siloed_shared_secret(shared_secret: EmbeddedCurvePoint, contr
 ///
 /// `s_i = h(DOM_SEP__ECDH_SUBKEY + i, s_app)`
 pub(crate) fn derive_shared_secret_subkey(s_app: Field, index: u32) -> Field {
-    poseidon2_hash_with_separator([s_app], DOM_SEP__ECDH_SUBKEY + index)
+    // pq1 rev 2: domain ECDH_SUBKEY; the index Aztec adds to the separator becomes the first argument (PROVISIONAL order).
+    crate::protocol::hash::pq1_fr_hash(crate::protocol::hash::pq1_domains::PQ1_KEY_ECDH_SUBKEY, [index as Field, s_app])
 }
 
 /// Derives an indexed field mask from an app-siloed shared secret, used for masking ciphertext fields.
 ///
 /// `m_i = h(DOM_SEP__ECDH_FIELD_MASK + i, s_app)`
 pub(crate) fn derive_shared_secret_field_mask(s_app: Field, index: u32) -> Field {
-    poseidon2_hash_with_separator([s_app], DOM_SEP__ECDH_FIELD_MASK + index)
+    // pq1 rev 2: domain ECDH_FIELD_MASK; the index Aztec adds to the separator becomes the first argument (PROVISIONAL order).
+    crate::protocol::hash::pq1_fr_hash(crate::protocol::hash::pq1_domains::PQ1_KEY_ECDH_FIELD_MASK, [index as Field, s_app])
 }
 
 #[test]

@@ -1,10 +1,10 @@
 use crate::{messages::encoding::MESSAGE_CIPHERTEXT_LEN, oracle::offchain_effect::emit_offchain_effect};
-use crate::protocol::{address::AztecAddress, hash::poseidon2_hash_bytes, traits::ToField};
+use crate::protocol::{address::AztecAddress, hash::poseidon2_selector_hash_bytes, traits::ToField};
 
 // The following identifier was copied over to `yarn-project/stdlib/src/tx/offchain_effect.ts`. If you modify it don't
 // forget to update it there as well.
 pub global OFFCHAIN_MESSAGE_IDENTIFIER: Field =
-    comptime { poseidon2_hash_bytes("aztecnr_offchain_message".as_bytes()) };
+    comptime { poseidon2_selector_hash_bytes("aztecnr_offchain_message".as_bytes()) };
 
 /// Emits a message that will be delivered offchain rather than through the data availability layer.
 ///

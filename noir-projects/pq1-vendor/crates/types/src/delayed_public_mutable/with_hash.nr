@@ -60,7 +60,8 @@ where
     );
 
     let packed = delayed_public_mutable.pack();
-    let computed_hash = poseidon2_hash(packed);
+    // pq1: DPM_VALUES
+    let computed_hash = crate::hash::pq1_fr_hash(crate::hash::pq1_domains::PQ1_KEY_DPM_VALUES, packed);
 
     if hash != 0 {
         assert_eq(hash, computed_hash, "Hint values do not match hash");

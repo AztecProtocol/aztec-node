@@ -148,6 +148,7 @@ where
     T: Packable,
 {
     fn hash(self) -> Field {
-        poseidon2_hash(self.pack())
+        // pq1: DPM_VALUES
+        crate::hash::pq1_fr_hash(crate::hash::pq1_domains::PQ1_KEY_DPM_VALUES, self.pack())
     }
 }

@@ -25,7 +25,8 @@ impl Hash for NullifierLeafPreimage {
             // tree root does not change when a batch contains no transaction nullifiers.
             0
         } else {
-            crate::hash::poseidon2_hash(self.serialize())
+            // pq1: NULLIFIER_LEAF (nullifier, next_nullifier, next_index)
+            crate::hash::pq1_fr_hash(crate::hash::pq1_domains::PQ1_KEY_NULLIFIER_LEAF, self.serialize())
         }
     }
 }

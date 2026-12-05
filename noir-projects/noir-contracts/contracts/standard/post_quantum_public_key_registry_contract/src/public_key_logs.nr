@@ -40,8 +40,13 @@ pub(crate) fn emit_public_key_logs(
     for chunk_index in 0..PUBLIC_KEY_CHUNK_COUNT {
         let offset = chunk_index * PRIVATE_LOG_CIPHERTEXT_LEN;
         let mut chunk = BoundedVec::new();
-        for i in 0..chunk_len(chunk_index) {
-            chunk.push(public_key.fields[offset + i]);
+        // Constant loop bound, guarded by the chunk's length: under pq1-fr rev 4 the compiler cannot fold
+        // `chunk_len(chunk_index)` to a constant here ("Could not determine loop bound").
+        let len = chunk_len(chunk_index);
+        for i in 0..PRIVATE_LOG_CIPHERTEXT_LEN {
+            if i < len {
+                chunk.push(public_key.fields[offset + i]);
+            }
         }
 
         // Each chunk has its own tag, so that a reader that knows the account can fetch all the chunks in one go, and

@@ -89,15 +89,12 @@ pub fn compute_confirmed_note_hash_for_nullification<Note>(confirmed_note: Confi
     // *unique* note hash. If we didn't, it'd be possible to emit a second different nullifier for the same note in a
     // follow up transaction, once the note is settled, resulting in a double spend.
 
-    if confirmed_note.metadata.is_pending_previous_phase() {
-        let siloed_note_hash = compute_siloed_note_hash(
-            confirmed_note.contract_address,
-            confirmed_note.proven_note_hash,
-        );
-        let note_nonce = confirmed_note.metadata.to_pending_previous_phase().note_nonce();
-
-        compute_unique_note_hash(note_nonce, siloed_note_hash)
-    } else {
-        confirmed_note.proven_note_hash
-    }
+    // pq1-fr / leanVM rev 4 (g8-3f-review B4, fix (a)): the PENDING_PREVIOUS_PHASE branch nullifies with a hinted nonce
+    // that nothing pins under the VM (no kernel ordering check), which would allow a double spend. Cross-phase spends of
+    // pending notes are unsupported: the branch aborts.
+    assert(
+        !confirmed_note.metadata.is_pending_previous_phase(),
+        "pq1-fr: nullifying a pending note from a previous phase is unsupported (unpinned nonce)",
+    );
+    confirmed_note.proven_note_hash
 }

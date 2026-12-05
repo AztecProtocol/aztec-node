@@ -26,10 +26,10 @@ pub fn publish_contract_instance_for_public_execution(context: &mut PrivateConte
     // target/contract_instance_registry_contract-ContractInstanceRegistry.json -o
     // ./contracts/contract_instance_registry_contract/src/interface
     //
-    // PublicKeys serializes to 7 fields (npk_m_hash, ivpk_m as a 2-field point, ovpk_m_hash,
+    // pq1-fr S4: PublicKeys serializes to 6 fields (npk_m_hash, ivpk_m_hash, ovpk_m_hash,
     // tpk_m_hash, mspk_m_hash, fbpk_m_hash). Total args: 4 (salt, class_id, init_hash,
-    // immutables_hash) + 7 (public_keys) + 1 (universal_deploy) = 12.
-    let mut serialized_args = [0; 12];
+    // immutables_hash) + 6 (public_keys) + 1 (universal_deploy) = 11. (The registry's ABI must follow.)
+    let mut serialized_args = [0; 11];
     serialized_args[0] = instance.salt;
     serialized_args[1] = instance.original_contract_class_id.to_field();
     serialized_args[2] = instance.initialization_hash;
@@ -37,11 +37,11 @@ pub fn publish_contract_instance_for_public_execution(context: &mut PrivateConte
 
     let serialized_public_keys = instance.public_keys.serialize();
 
-    for i in 0..7 {
+    for i in 0..6 {
         serialized_args[i + 4] = serialized_public_keys[i];
     }
 
-    serialized_args[11] = universal_deploy as Field;
+    serialized_args[10] = universal_deploy as Field;
 
     let _call_result = context.call_private_function(
         CONTRACT_INSTANCE_REGISTRY_CONTRACT_ADDRESS,

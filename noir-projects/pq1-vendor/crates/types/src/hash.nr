@@ -1,4 +1,6 @@
 mod poseidon2_chunks;
+pub mod pq1;
+pub mod pq1_domains;
 
 use crate::{
     abis::{
@@ -22,6 +24,11 @@ use crate::{
 };
 
 pub use poseidon2_chunks::poseidon2_absorb_in_chunks_existing_sponge;
+pub use pq1::pq1_fr_hash;
+use pq1_domains::{
+    pq1_separator_key, pq1_turbo_separator, PQ1_KEY_APP_HASH, PQ1_KEY_CONTRACT_CLASS_LOG_HASH,
+    PQ1_KEY_PRIVATE_FUNCTIONS_NODE,
+};
 use poseidon2_chunks::poseidon2_absorb_in_chunks;
 use std::embedded_curve_ops::EmbeddedCurveScalar;
 
@@ -42,11 +49,18 @@ pub fn private_functions_root_from_siblings(
 ) -> Field {
     let function_leaf_preimage = ContractClassFunctionLeafPreimage { selector, vk_hash };
     let function_leaf = function_leaf_preimage.hash();
-    root_from_sibling_path(
+    // pq1: the function tree's nodes are PRIVATE_FUNCTIONS_NODE (leaves sorted by selector when the tree is built,
+    // which happens off-circuit; nothing in Noir builds it).
+    crate::merkle_tree::root::root_from_sibling_path_with_hasher(
         function_leaf,
         function_leaf_index,
         function_leaf_sibling_path,
+        private_functions_node,
     )
+}
+
+fn private_functions_node(left: Field, right: Field) -> Field {
+    pq1_fr_hash(PQ1_KEY_PRIVATE_FUNCTIONS_NODE, [left, right])
 }
 
 /// Siloing in the context of Aztec refers to the process of hashing a note hash with a contract address (this way
@@ -157,7 +171,9 @@ pub fn compute_siloed_private_log(contract_address: AztecAddress, log: PrivateLo
 }
 
 pub fn compute_contract_class_log_hash(log: [Field; CONTRACT_CLASS_LOG_SIZE_IN_FIELDS]) -> Field {
-    poseidon2_hash(log)
+    // pq1 rev 2: CONTRACT_CLASS_LOG_HASH. Shape is Aztec's (all log fields), not Turbo's (header fields, payload
+    // digest): PROVISIONAL argument list.
+    pq1_fr_hash(PQ1_KEY_CONTRACT_CLASS_LOG_HASH, log)
 }
 
 pub fn compute_app_siloed_secret_key(
@@ -224,8 +240,10 @@ pub fn accumulate_sha256_with_separator(separator: u32, v0: Field, v1: Field) ->
     sha256_to_field(hash_input_flattened)
 }
 
+// pq1: every Poseidon2 hash below is the pq1-fr BLAKE3 hash (hash/pq1.nr; sound only under noir2lean).
+// rev 4 §9.1: a separator-less hash is APP_HASH unless its call site names its own domain.
 pub fn poseidon2_hash<let N: u32>(inputs: [Field; N]) -> Field {
-    poseidon::poseidon2::Poseidon2::hash(inputs, N)
+    pq1_fr_hash(PQ1_KEY_APP_HASH, inputs)
 }
 
 #[no_predicates]
@@ -233,8 +251,18 @@ pub fn poseidon2_hash_with_separator<let N: u32, T>(inputs: [Field; N], separato
 where
     T: ToField,
 {
-    let inputs_with_separator = [separator.to_field()].concat(inputs);
-    poseidon2_hash(inputs_with_separator)
+    // pq1: the separator picks the pq1-fr domain key (hash/pq1_domains.nr; folds away for a constant separator).
+    // A separator with no table entry has no pq1 domain: refused (call sites with indexed separators, e.g. the
+    // ECDH subkeys, call pq1_fr_hash directly).
+    // Turbo-side separators (SPEC §2, §7.6: blob, block header, tx effects, archive Merkle, ...) stay Poseidon2.
+    let sep = separator.to_field();
+    if pq1_turbo_separator(sep) {
+        poseidon::poseidon2::Poseidon2::hash([sep].concat(inputs), N + 1)
+    } else {
+        let (known, key) = pq1_separator_key(sep);
+        assert(known, "pq1: separator has no pq1-fr domain");
+        pq1_fr_hash(key, inputs)
+    }
 }
 
 /// Computes a Poseidon2 hash over a dynamic-length subarray of the given input.
@@ -271,19 +299,26 @@ pub unconstrained fn poseidon2_hash_with_separator_bounded_vec<let N: u32, T>(
 where
     T: ToField,
 {
-    let in_len = inputs.len() + 1;
-    let iv: Field = (in_len as Field) * TWO_POW_64;
-    let mut sponge = Poseidon2Sponge::new(iv);
-    sponge.absorb(separator.to_field());
-
-    for i in 0..inputs.len() {
-        sponge.absorb(inputs.get(i));
+    // pq1: same domain choice as poseidon2_hash_with_separator, variable length.
+    let sep = separator.to_field();
+    if pq1_turbo_separator(sep) {
+        let in_len = inputs.len() + 1;
+        let iv: Field = (in_len as Field) * TWO_POW_64;
+        let mut sponge = Poseidon2Sponge::new(iv);
+        sponge.absorb(sep);
+        for i in 0..inputs.len() {
+            sponge.absorb(inputs.get(i));
+        }
+        sponge.squeeze()
+    } else {
+        let (known, key) = pq1_separator_key(sep);
+        assert(known, "pq1: separator has no pq1-fr domain");
+        pq1::pq1_fr_hash_len(key[0], key[1], inputs.storage(), inputs.len())
     }
-
-    sponge.squeeze()
 }
 
-/// Computes a Poseidon2 hash of a fixed string, such as a function signature or a domain separator name.
+/// Computes the app-level hash of a fixed string (pq1-fr rev 4: `APP_HASH`, SPEC §9.1), such as a contract's
+/// storage-slot name.
 ///
 /// The bytes are packed into 31-byte little-endian chunks, one `Field` per chunk, and the result is
 /// [`poseidon2_hash`] of those fields.
@@ -292,8 +327,28 @@ where
 /// do not change the result, so `[1]`, `[1, 0]` and `[1, 0, ..., 0]` (31 bytes) all hash to the same value. Do not
 /// use this to commit to variable-length data, e.g. a payload zero-padded to a maximum length, unless the length is
 /// bound separately.
+///
+/// Do not use this for selectors or for any constant the TS side also computes: see
+/// [`poseidon2_selector_hash_bytes`].
 #[no_predicates]
 pub fn poseidon2_hash_bytes<let N: u32>(inputs: [u8; N]) -> Field {
+    poseidon2_hash(pack_bytes_31(inputs))
+}
+
+/// The real Poseidon2 of a fixed string, with the same 31-byte packing as [`poseidon2_hash_bytes`].
+///
+/// pq1-fr SPEC rev 5 (§10.3, leanVM-bake PR #61): function, event and authwit selectors stay Aztec's compile-time
+/// Poseidon2 of the signature, not `APP_HASH`, so that they equal the TS `FunctionSelector.fromSignature`,
+/// `EventSelector.fromSignature` and `AuthorizationSelector.fromSignature` values the PXE uses to find functions in a
+/// registered artifact. The same holds for the offchain message identifier, which the TS side hardcodes
+/// (`OFFCHAIN_MESSAGE_IDENTIFIER`). No proof computes these values; each is a compile-time constant.
+#[no_predicates]
+pub fn poseidon2_selector_hash_bytes<let N: u32>(inputs: [u8; N]) -> Field {
+    let fields = pack_bytes_31(inputs);
+    poseidon::poseidon2::Poseidon2::hash(fields, fields.len())
+}
+
+fn pack_bytes_31<let N: u32>(inputs: [u8; N]) -> [Field; (N + 30) / 31] {
     let mut fields = [0; (N + 30) / 31];
     let mut field_index = 0;
     let mut current_field = [0; 31];
@@ -309,7 +364,20 @@ pub fn poseidon2_hash_bytes<let N: u32>(inputs: [u8; N]) -> Field {
     if field_index != fields.len() {
         fields[field_index] = field_from_bytes(current_field, false);
     }
-    poseidon2_hash(fields)
+    fields
+}
+
+#[test]
+fn selector_hash_bytes_is_poseidon2() {
+    // TS: FunctionSelector.fromSignature('get_non_interactive_handshakes((Field),u32)') = 0xc475a0eb (Poseidon2);
+    // the rev 4 APP_HASH route gave 0xd40529f4.
+    let h = poseidon2_selector_hash_bytes("get_non_interactive_handshakes((Field),u32)".as_bytes());
+    assert_eq(FunctionSelector::from_field(h), FunctionSelector::from_u32(0xc475a0eb));
+    // TS OFFCHAIN_MESSAGE_IDENTIFIER (stdlib tx/offchain_effect.ts).
+    assert_eq(
+        poseidon2_selector_hash_bytes("aztecnr_offchain_message".as_bytes()),
+        6023466688192654631553769360478808766602235351827869819420284624004071427516,
+    );
 }
 
 #[test]

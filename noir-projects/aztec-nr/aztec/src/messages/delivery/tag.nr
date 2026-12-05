@@ -86,7 +86,11 @@ fn tag_domain_separator(mode: OnchainDeliveryMode) -> u32 {
 
 fn tag_from_secret_and_index(secret: Field, index: u32, mode: OnchainDeliveryMode) -> Field {
     compute_log_tag(
-        poseidon2_hash([secret, index as Field]),
+        // pq1: TAG_SECRET_INDEX (rev 4 §9.1: args (app_tagging_secret, index))
+        crate::protocol::hash::pq1_fr_hash(
+            crate::protocol::hash::pq1_domains::PQ1_KEY_TAG_SECRET_INDEX,
+            [secret, index as Field],
+        ),
         tag_domain_separator(mode),
     )
 }
@@ -115,7 +119,10 @@ mod test {
     fn tag_from_secret_and_index_uses_mode_domain_separator() {
         let secret: Field = 1234;
         let index: u32 = 7;
-        let raw_tag = poseidon2_hash([secret, index as Field]);
+        let raw_tag = crate::protocol::hash::pq1_fr_hash(
+            crate::protocol::hash::pq1_domains::PQ1_KEY_TAG_SECRET_INDEX,
+            [secret, index as Field],
+        );
 
         assert_eq(
             tag_from_secret_and_index(secret, index, OnchainDeliveryMode::onchain_unconstrained()),

@@ -38,7 +38,13 @@ pub fn process_l1_to_l2_message<let N: u32>(
         )
     };
 
-    let root = root_from_sibling_path(message_hash, leaf_index, sibling_path);
+    // pq1 rev 4: the L1-to-L2 tree's nodes are L1_TO_L2_NODE.
+    let root = crate::protocol::merkle_tree::root::root_from_sibling_path_with_hasher(
+        message_hash,
+        leaf_index,
+        sibling_path,
+        crate::protocol::merkle_tree::l1_to_l2_merkle_hash,
+    );
     assert_eq(root, l1_to_l2_root, "Message not in state");
 
     nullifier

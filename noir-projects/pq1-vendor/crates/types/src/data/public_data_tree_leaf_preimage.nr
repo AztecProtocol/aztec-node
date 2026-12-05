@@ -48,7 +48,8 @@ impl Empty for PublicDataTreeLeafPreimage {
 
 impl Hash for PublicDataTreeLeafPreimage {
     fn hash(self) -> Field {
-        crate::hash::poseidon2_hash(self.serialize())
+        // pq1: PUBLIC_DATA_LEAF (slot, value, next_slot, next_index)
+        crate::hash::pq1_fr_hash(crate::hash::pq1_domains::PQ1_KEY_PUBLIC_DATA_LEAF, self.serialize())
     }
 }
 

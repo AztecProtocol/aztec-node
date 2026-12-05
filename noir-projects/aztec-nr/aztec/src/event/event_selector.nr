@@ -1,4 +1,4 @@
-use crate::protocol::{hash::poseidon2_hash_bytes, traits::{Deserialize, Empty, FromField, Serialize, ToField}};
+use crate::protocol::{hash::poseidon2_selector_hash_bytes, traits::{Deserialize, Empty, FromField, Serialize, ToField}};
 
 #[derive(Deserialize, Eq, Serialize)]
 pub struct EventSelector {
@@ -31,7 +31,7 @@ impl EventSelector {
 
     pub fn from_signature<let N: u32>(signature: str<N>) -> Self {
         let bytes = signature.as_bytes();
-        let hash = poseidon2_hash_bytes(bytes);
+        let hash = poseidon2_selector_hash_bytes(bytes);
 
         // `hash` is automatically truncated to fit within 32 bits.
         EventSelector::from_field(hash)

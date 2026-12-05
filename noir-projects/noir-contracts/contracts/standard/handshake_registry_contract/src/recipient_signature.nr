@@ -80,8 +80,7 @@ mod test {
     use super::RecipientSignature;
     use aztec::protocol::{
         address::{AztecAddress, PartialAddress},
-        point::EmbeddedCurvePoint,
-        public_keys::{IvpkM, PublicKeys},
+        public_keys::PublicKeys,
         traits::{FromField, ToField},
     };
     use std::embedded_curve_ops::EmbeddedCurveScalar;
@@ -146,12 +145,9 @@ mod test {
     unconstrained fn interactive_handshake_fixture() -> (RecipientSignature, AztecAddress, Field, Field, AztecAddress, Field) {
         let public_keys = PublicKeys {
             npk_m_hash: 0x1b6146272d5dcb12676fa83f74475545fee7e36b4cb93e0e1ae4b2098f442de2,
-            ivpk_m: IvpkM {
-                inner: EmbeddedCurvePoint {
-                    x: 0x03e89026e063059e6069e82a81a3e16d28f94a900ed08dadbd8407bf472d16c4,
-                    y: 0x0c8a8b9ab39ea7563eb22a85905408a061e09bde12ff788a84e772b3e6af2130,
-                },
-            },
+            // pq1-fr PublicKeys carry ivpk_m_hash, not the ivpk_m point (SPEC §4). Test-only fixture, not in the
+            // artifact; its signature and address no longer match (the S4 handshake is open).
+            ivpk_m_hash: 0,
             ovpk_m_hash: 0x279e44ade5739fdbdb91ea20489a20183fd6f38ddefafff8748bcfd8f72ad195,
             tpk_m_hash: 0x124b66b8152df6debefebd7561f43ad0179f908b3b7b573963efb1685c80b0fc,
             mspk_m_hash: 0x0e5480b4d52b9630b06e8d0e2ca8932457099274d522bb8ea6a60c1d7da871bf,

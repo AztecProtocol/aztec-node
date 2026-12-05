@@ -1051,7 +1051,7 @@ impl TestEnvironment {
                 address,
                 comptime { FunctionSelector::from_signature("constructor(Field,Field)") },
                 "constructor",
-                [test_account.keys.ivpk_m.inner.x, test_account.keys.ivpk_m.inner.y],
+                [test_account.keys.ivpk_m_hash, 0], // pq1-fr S4: ivpk is a hash (test helper, PROVISIONAL)
             ),
         );
 

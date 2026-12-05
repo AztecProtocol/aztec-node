@@ -32,7 +32,7 @@ impl FunctionSelector {
 
     pub fn from_signature<let N: u32>(signature: str<N>) -> Self {
         let bytes = signature.as_bytes();
-        let hash = crate::hash::poseidon2_hash_bytes(bytes);
+        let hash = crate::hash::poseidon2_selector_hash_bytes(bytes);
 
         // `hash` is automatically truncated to fit within 32 bits.
         FunctionSelector::from_field(hash)

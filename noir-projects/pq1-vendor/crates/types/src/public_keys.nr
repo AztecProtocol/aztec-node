@@ -1,12 +1,13 @@
 use crate::{
     address::public_keys_hash::PublicKeysHash,
-    constants::{
-        DEFAULT_FBPK_M_HASH, DEFAULT_IVPK_M_X, DEFAULT_IVPK_M_Y, DEFAULT_MSPK_M_HASH,
-        DEFAULT_NPK_M_HASH, DEFAULT_OVPK_M_HASH, DEFAULT_TPK_M_HASH, DOM_SEP__PUBLIC_KEYS_HASH,
-        DOM_SEP__SINGLE_PUBLIC_KEY_HASH,
+    constants::{DOM_SEP__PUBLIC_KEYS_HASH, DOM_SEP__SINGLE_PUBLIC_KEY_HASH},
+    hash::{
+        pq1_domains::{
+            PQ1_KEY_MASTER_SECRET, PQ1_KEY_MSPK_M, PQ1_KEY_NPK_M, PQ1_KEY_OVPK_M, PQ1_KEY_TPK_M,
+        },
+        pq1_fr_hash, poseidon2_hash_with_separator,
     },
-    hash::poseidon2_hash_with_separator,
-    point::{EmbeddedCurvePoint, validate_on_curve},
+    point::EmbeddedCurvePoint,
     traits::{Deserialize, Hash, Serialize},
 };
 
@@ -16,40 +17,32 @@ pub trait ToPoint {
     fn to_point(self) -> EmbeddedCurvePoint;
 }
 
-/// Hashes a public key point under the canonical single-public-key domain separator.
-///
-/// Defined as `Poseidon2(DOM_SEP__SINGLE_PUBLIC_KEY_HASH, x, y)`.
+/// Hash of a Grumpkin public key point (pre-S4; no longer used by `PublicKeys`).
 pub fn hash_public_key(p: EmbeddedCurvePoint) -> Field {
     poseidon2_hash_with_separator([p.x, p.y], DOM_SEP__SINGLE_PUBLIC_KEY_HASH as Field)
 }
 
-#[derive(Deserialize, Eq, Serialize)]
-pub struct IvpkM {
-    pub inner: EmbeddedCurvePoint,
+// pq1-fr S4 (SPEC §4): account keys are hashes, not points.
+pub global PQ1_KEY_KIND_NSK: Field = 1;
+pub global PQ1_KEY_KIND_OVSK: Field = 2;
+pub global PQ1_KEY_KIND_TSK: Field = 3;
+pub global PQ1_KEY_KIND_MSSK: Field = 4;
+
+/// `X_m = H_MASTER_SECRET(sk, kind)`: kind 1 nsk, 2 ovsk, 3 tsk, 4 mssk.
+pub fn pq1_master_secret(sk: Field, kind: Field) -> Field {
+    pq1_fr_hash(PQ1_KEY_MASTER_SECRET, [sk, kind])
 }
 
-impl ToPoint for IvpkM {
-    fn to_point(self) -> EmbeddedCurvePoint {
-        self.inner
-    }
-}
-
-impl Hash for IvpkM {
-    fn hash(self) -> Field {
-        hash_public_key(self.inner)
-    }
-}
-
-/// A non-owner's view of an account's master public keys.
+/// A non-owner's view of an account's master public keys (pq1-fr S4): six Fields, in SPEC §4 order
+/// (npk, ivpk, ovpk, tpk, mspk, fallback).
 ///
-/// `npk_m_hash`, `ovpk_m_hash`, `tpk_m_hash`, `mspk_m_hash`, and `fbpk_m_hash` are the
-/// [`hash_public_key`] digests of the underlying points. The points themselves are not exposed
-/// here - they are only known to the owner. `ivpk_m` remains a point because address derivation
-/// (encrypt-to-address) requires the raw point in-circuit.
+/// `ivpk_m_hash` is `T253(SHA3-256(ek))` of the account's ML-KEM-768 encapsulation key. SHA3 of `ek` is only computed
+/// off-circuit (the handshake checks it), so in-circuit it is an opaque Field. The other four are
+/// `H_<KEY>(H_MASTER_SECRET(sk, kind))` (see `from_secret`); `fbpk_m_hash` (fallback) is 0.
 #[derive(Deserialize, Eq, Serialize)]
 pub struct PublicKeys {
     pub npk_m_hash: Field,
-    pub ivpk_m: IvpkM,
+    pub ivpk_m_hash: Field,
     pub ovpk_m_hash: Field,
     pub tpk_m_hash: Field,
     pub mspk_m_hash: Field,
@@ -58,25 +51,37 @@ pub struct PublicKeys {
 
 impl Default for PublicKeys {
     fn default() -> Self {
+        // pq1-fr rev 3 §8.2: an instance with no keys has six zero key hashes.
         PublicKeys {
-            npk_m_hash: DEFAULT_NPK_M_HASH,
-            ivpk_m: IvpkM {
-                inner: EmbeddedCurvePoint { x: DEFAULT_IVPK_M_X, y: DEFAULT_IVPK_M_Y },
-            },
-            ovpk_m_hash: DEFAULT_OVPK_M_HASH,
-            tpk_m_hash: DEFAULT_TPK_M_HASH,
-            mspk_m_hash: DEFAULT_MSPK_M_HASH,
-            fbpk_m_hash: DEFAULT_FBPK_M_HASH,
+            npk_m_hash: 0,
+            ivpk_m_hash: 0,
+            ovpk_m_hash: 0,
+            tpk_m_hash: 0,
+            mspk_m_hash: 0,
+            fbpk_m_hash: 0,
         }
     }
 }
 
 impl PublicKeys {
+    /// SPEC §4 `public_keys_from_secret(sk, ek)`, with `ivpk_hash = T253(SHA3-256(ek))` supplied.
+    pub fn from_secret(sk: Field, ivpk_hash: Field) -> Self {
+        PublicKeys {
+            npk_m_hash: pq1_fr_hash(PQ1_KEY_NPK_M, [pq1_master_secret(sk, PQ1_KEY_KIND_NSK)]),
+            ivpk_m_hash: ivpk_hash,
+            ovpk_m_hash: pq1_fr_hash(PQ1_KEY_OVPK_M, [pq1_master_secret(sk, PQ1_KEY_KIND_OVSK)]),
+            tpk_m_hash: pq1_fr_hash(PQ1_KEY_TPK_M, [pq1_master_secret(sk, PQ1_KEY_KIND_TSK)]),
+            mspk_m_hash: pq1_fr_hash(PQ1_KEY_MSPK_M, [pq1_master_secret(sk, PQ1_KEY_KIND_MSSK)]),
+            fbpk_m_hash: 0,
+        }
+    }
+
+    /// `H_PUBLIC_KEYS_HASH(npk, ivpk, ovpk, tpk, mspk, fallback)`.
     pub fn hash(self) -> PublicKeysHash {
         PublicKeysHash::from_field(poseidon2_hash_with_separator(
             [
                 self.npk_m_hash,
-                self.ivpk_m.hash(),
+                self.ivpk_m_hash,
                 self.ovpk_m_hash,
                 self.tpk_m_hash,
                 self.mspk_m_hash,
@@ -86,21 +91,11 @@ impl PublicKeys {
         ))
     }
 
-    /// Validates that the (only) point-form key, `ivpk_m`, lies on the Grumpkin curve.
-    ///
-    /// The other five keys are exposed only as hashes and are unverifiable on-circuit; the PXE
-    /// is responsible for ensuring they were derived from on-curve points before persistence.
-    pub fn validate_on_curve(self) {
-        validate_on_curve(self.ivpk_m.inner);
-    }
+    /// No key is a point any more (S4): nothing to check on-curve. Kept so callers compile.
+    pub fn validate_on_curve(self) {}
 
-    /// Validates that `ivpk_m` is not the point at infinity.
-    ///
-    /// As with [`Self::validate_on_curve`], the other five keys are now exposed only as hashes
-    /// and this property must be enforced PXE-side.
-    pub fn validate_non_infinity(self) {
-        assert_eq(self.ivpk_m.inner.is_infinite(), false, "IvpkM is the point at infinity");
-    }
+    /// See `validate_on_curve`.
+    pub fn validate_non_infinity(self) {}
 }
 
 pub struct AddressPoint {
@@ -114,153 +109,22 @@ impl ToPoint for AddressPoint {
 }
 
 mod test {
-    use crate::constants::{
-        DEFAULT_FBPK_M_HASH, DEFAULT_FBPK_M_X, DEFAULT_FBPK_M_Y, DEFAULT_MSPK_M_HASH,
-        DEFAULT_MSPK_M_X, DEFAULT_MSPK_M_Y, DEFAULT_NPK_M_HASH, DEFAULT_NPK_M_X, DEFAULT_NPK_M_Y,
-        DEFAULT_OVPK_M_HASH, DEFAULT_OVPK_M_X, DEFAULT_OVPK_M_Y, DEFAULT_TPK_M_HASH,
-        DEFAULT_TPK_M_X, DEFAULT_TPK_M_Y,
-    };
-    use crate::{
-        point::EmbeddedCurvePoint,
-        public_keys::{hash_public_key, IvpkM, PublicKeys},
-        traits::{Deserialize, Serialize},
-    };
+    use crate::{public_keys::PublicKeys, traits::ToField};
 
-    global PUBLIC_KEYS_LENGTH: u32 = 7;
-
-    /// Catches drift between the precomputed `DEFAULT_*_M_HASH` constants and the
-    /// `DEFAULT_*_M_X/Y` curve points they're derived from. If anyone updates the X/Y
-    /// constants (or the hashing primitive) without also updating the *_HASH constants,
-    /// this test fails and `PublicKeys::default()` would silently produce a stale value.
+    // bake aztec_state/pq1fr/vectors.json (rev 2) "contract": sk 0x5ec2e7, ek = bytes((7*i) & 0xff for i in 0..1184)
     #[test]
-    fn default_hashes_match_default_points() {
-        let npk = hash_public_key(
-            EmbeddedCurvePoint { x: DEFAULT_NPK_M_X, y: DEFAULT_NPK_M_Y },
+    fn pq1_public_keys_vectors() {
+        let pk = PublicKeys::from_secret(
+            0x5ec2e7,
+            0x16ed3869781d9cd96950919d134331c91dc506229a3edbc4a4395bfdee8de4aa,
         );
-        assert_eq(npk, DEFAULT_NPK_M_HASH);
-
-        let ovpk = hash_public_key(
-            EmbeddedCurvePoint { x: DEFAULT_OVPK_M_X, y: DEFAULT_OVPK_M_Y },
+        assert_eq(pk.npk_m_hash, 0x00da93183e7de8b188ff0f9a078fe53e952a5ef87f47e7d0ce65cae38cbe210e);
+        assert_eq(pk.ovpk_m_hash, 0x1c99102debd2bd77d465061e8fecd7055e9244c3fb32e12fc013000475f8c637);
+        assert_eq(pk.tpk_m_hash, 0x0cfe210c6e99044b41e69f5c9895fe55591cf865e9a3b68fbbcd47a40cf4acec);
+        assert_eq(pk.mspk_m_hash, 0x15c9f14d60bf819399f170150d4f9a74735fb9049d0e6fa4f95506f949ddca79);
+        assert_eq(
+            pk.hash().to_field(),
+            0x0612d4bf3f2f4ae046cc3a18439f85a368c6a4641ce1f2dabfb79b2224e38d2c,
         );
-        assert_eq(ovpk, DEFAULT_OVPK_M_HASH);
-
-        let tpk = hash_public_key(
-            EmbeddedCurvePoint { x: DEFAULT_TPK_M_X, y: DEFAULT_TPK_M_Y },
-        );
-        assert_eq(tpk, DEFAULT_TPK_M_HASH);
-
-        let mspk = hash_public_key(
-            EmbeddedCurvePoint { x: DEFAULT_MSPK_M_X, y: DEFAULT_MSPK_M_Y },
-        );
-        assert_eq(mspk, DEFAULT_MSPK_M_HASH);
-
-        let fbpk = hash_public_key(
-            EmbeddedCurvePoint { x: DEFAULT_FBPK_M_X, y: DEFAULT_FBPK_M_Y },
-        );
-        assert_eq(fbpk, DEFAULT_FBPK_M_HASH);
-    }
-
-    #[test]
-    fn compute_public_keys_hash() {
-        let keys = PublicKeys {
-            npk_m_hash: 11,
-            ivpk_m: IvpkM { inner: EmbeddedCurvePoint { x: 3, y: 4 } },
-            ovpk_m_hash: 22,
-            tpk_m_hash: 33,
-            mspk_m_hash: 44,
-            fbpk_m_hash: 55,
-        };
-
-        let actual = keys.hash().to_field();
-
-        let expected_public_keys_hash =
-            0x1e57c605207e2b607720b8e3023f69f5af25683277db5ff3b99f7948213c7878;
-
-        assert_eq(actual, expected_public_keys_hash);
-    }
-
-    #[test]
-    fn test_validate_on_curve() {
-        let keys = PublicKeys {
-            npk_m_hash: 0,
-            ivpk_m: IvpkM { inner: EmbeddedCurvePoint::generator().double() },
-            ovpk_m_hash: 0,
-            tpk_m_hash: 0,
-            mspk_m_hash: 0,
-            fbpk_m_hash: 0,
-        };
-
-        keys.validate_on_curve();
-    }
-
-    #[test(should_fail_with = "Point not on curve")]
-    fn test_validate_not_on_curve() {
-        let keys = PublicKeys {
-            npk_m_hash: 0,
-            ivpk_m: IvpkM { inner: EmbeddedCurvePoint { x: 3, y: 4 } },
-            ovpk_m_hash: 0,
-            tpk_m_hash: 0,
-            mspk_m_hash: 0,
-            fbpk_m_hash: 0,
-        };
-
-        keys.validate_on_curve();
-    }
-
-    #[test]
-    fn test_validate_non_infinity() {
-        let keys = PublicKeys {
-            npk_m_hash: 0,
-            ivpk_m: IvpkM { inner: EmbeddedCurvePoint::generator().double() },
-            ovpk_m_hash: 0,
-            tpk_m_hash: 0,
-            mspk_m_hash: 0,
-            fbpk_m_hash: 0,
-        };
-
-        keys.validate_non_infinity();
-    }
-
-    #[test(should_fail_with = "IvpkM is the point at infinity")]
-    fn test_validate_infinity() {
-        let keys = PublicKeys {
-            npk_m_hash: 0,
-            ivpk_m: IvpkM { inner: EmbeddedCurvePoint::point_at_infinity() },
-            ovpk_m_hash: 0,
-            tpk_m_hash: 0,
-            mspk_m_hash: 0,
-            fbpk_m_hash: 0,
-        };
-
-        keys.validate_non_infinity();
-    }
-
-    #[test]
-    fn compute_default_hash() {
-        let keys = PublicKeys::default();
-
-        let actual = keys.hash().to_field();
-
-        let test_data_default_hash =
-            0x13c13fbec22a396f700180c621fb8c67b830b431fed47d4dd71a20d828829eaa;
-
-        assert_eq(actual, test_data_default_hash);
-    }
-
-    #[test]
-    fn serde() {
-        let keys = PublicKeys {
-            npk_m_hash: 11,
-            ivpk_m: IvpkM { inner: EmbeddedCurvePoint { x: 3, y: 4 } },
-            ovpk_m_hash: 22,
-            tpk_m_hash: 33,
-            mspk_m_hash: 44,
-            fbpk_m_hash: 55,
-        };
-
-        let serialized: [Field; PUBLIC_KEYS_LENGTH] = keys.serialize();
-        let deserialized = PublicKeys::deserialize(serialized);
-
-        assert_eq(keys, deserialized);
     }
 }

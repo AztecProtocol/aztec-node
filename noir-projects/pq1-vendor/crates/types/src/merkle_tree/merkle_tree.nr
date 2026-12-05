@@ -8,7 +8,18 @@ use crate::{
     utils::math::is_power_of_2_u32,
 };
 
-/// Merkle-node hash used by append-only trees.
+/// pq1 rev 4 §9.4: client-side trees use their own node domains.
+pub fn note_hash_merkle_hash(left: Field, right: Field) -> Field {
+    crate::hash::pq1_fr_hash(crate::hash::pq1_domains::PQ1_KEY_NOTE_HASH_NODE, [left, right])
+}
+
+/// pq1 rev 4 §9.4: the L1-to-L2 message tree's node domain.
+pub fn l1_to_l2_merkle_hash(left: Field, right: Field) -> Field {
+    crate::hash::pq1_fr_hash(crate::hash::pq1_domains::PQ1_KEY_L1_TO_L2_NODE, [left, right])
+}
+
+/// Merkle-node hash used by append-only trees. pq1: DOM_SEP__MERKLE_HASH is Turbo-side (archive, rollup trees) and
+/// stays Poseidon2; client trees use `note_hash_merkle_hash` / `l1_to_l2_merkle_hash`.
 pub fn merkle_hash(left: Field, right: Field) -> Field {
     poseidon2_hash_with_separator([left, right], DOM_SEP__MERKLE_HASH)
 }

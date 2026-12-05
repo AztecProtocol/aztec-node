@@ -5,7 +5,7 @@ use crate::{
     constants::{AZTEC_ADDRESS_LENGTH, DOM_SEP__CONTRACT_ADDRESS_V3, MAX_FIELD_VALUE},
     contract_class_id::ContractClassId,
     hash::poseidon2_hash_with_separator,
-    public_keys::{hash_public_key, IvpkM, PublicKeys, ToPoint},
+    public_keys::{PublicKeys, ToPoint},
     traits::{Deserialize, Empty, FromField, Packable, Serialize, ToField},
     utils::field::sqrt,
 };
@@ -133,24 +133,15 @@ impl AztecAddress {
 
         let public_keys_hash = public_keys.hash();
 
-        let pre_address = poseidon2_hash_with_separator(
+        // pq1 (S4): the address is a pq1-fr hash chain, no Grumpkin: H_CONTRACT_ADDRESS(public_keys_hash,
+        // partial_address). This removes `pre_address * G + ivpk_m` (fixed_base_scalar_mul + curve add). The address
+        // is no longer an encryption point, so `to_address_point` below no longer matches it (encrypt-to-address
+        // needs the S4 key handshake instead).
+        let address = poseidon2_hash_with_separator(
             [public_keys_hash.to_field(), partial_address.to_field()],
             DOM_SEP__CONTRACT_ADDRESS_V3,
         );
-
-        // Note: `.add()` will fail within the blackbox fn if either of the points are not on the curve. (See tests below).
-        let address_point = derive_public_key(EmbeddedCurveScalar::from_field(pre_address)).add(
-            public_keys.ivpk_m.to_point(),
-        );
-
-        // Note that our address is only the x-coordinate of the full address_point. This is okay because when people want to encrypt something and send it to us
-        // they can recover our full point using the x-coordinate (our address itself). To do this, they recompute the y-coordinate according to the equation y^2 = x^3 - 17.
-        // When they do this, they may get a positive y-coordinate (a value that is less than or equal to MAX_FIELD_VALUE / 2) or
-        // a negative y-coordinate (a value that is more than MAX_FIELD_VALUE), and we cannot dictate which one they get and hence the recovered point may sometimes be different than the one
-        // our secret can decrypt. Regardless though, they should and will always encrypt using point with the positive y-coordinate by convention.
-        // This ensures that everyone encrypts to the same point given an arbitrary x-coordinate (address). This is allowed because even though our original point may not have a positive y-coordinate,
-        // with our original secret, we will be able to derive the secret to the point with the flipped (and now positive) y-coordinate that everyone encrypts to.
-        AztecAddress::from_field(address_point.x)
+        AztecAddress::from_field(address)
     }
 
     pub fn compute_from_class_id(
@@ -190,62 +181,19 @@ fn check_is_positive() {
     assert(!AztecAddress::is_positive((MAX_FIELD_VALUE / 2) + 1));
 }
 
-// Gives us confidence that we don't need to manually check that the input public keys need to be on the curve for `add`,
-// because the blackbox function does this check for us.
-#[test(should_fail_with = "is not on curve")]
-fn check_embedded_curve_point_add() {
-    // Choose a point not on the curve in the 2nd position.
-    let p1 = EmbeddedCurvePoint::generator();
-    let key = IvpkM { inner: EmbeddedCurvePoint { x: 1, y: 1 } };
-    let _ = p1 + key.to_point();
-}
-
+// pq1-fr rev 2 vectors.json "contract": S4 address from sk, ivpk_hash, class id and the salted init hash inputs.
 #[test]
-fn compute_address_from_partial_and_pub_keys() {
-    let npk_m_point = EmbeddedCurvePoint {
-        x: 0x22f7fcddfa3ce3e8f0cc8e82d7b94cdd740afa3e77f8e4a63ea78a239432dcab,
-        y: 0x0471657de2b6216ade6c506d28fbc22ba8b8ed95c871ad9f3e3984e90d9723a7,
-    };
-    let ovpk_m_point = EmbeddedCurvePoint {
-        x: 0x09115c96e962322ffed6522f57194627136b8d03ac7469109707f5e44190c484,
-        y: 0x0c49773308a13d740a7f0d4f0e6163b02c5a408b6f965856b6a491002d073d5b,
-    };
-    let tpk_m_point = EmbeddedCurvePoint {
-        x: 0x00d3d81beb009873eb7116327cf47c612d5758ef083d4fda78e9b63980b2a762,
-        y: 0x2f567d22d2b02fe1f4ad42db9d58a36afd1983e7e2909d1cab61cafedad6193a,
-    };
-    let mspk_m_point = EmbeddedCurvePoint {
-        x: 0x1bd6cb13e0bc8c6e0c1a8b2c5d7f9e0a4b6c8d0e2f4a6c8e0a2c4e6f8a0b2c4d,
-        y: 0x0a032ec7b21c2bdb35f8a13e594764e39ee786c4b275eef3f0435bf6ab2b9822,
-    };
-    let fbpk_m_point = EmbeddedCurvePoint {
-        x: 0x2c8e0a2c4e6f8b0d2f4a6c8e0a2c4e6f8b0d2f4a6c8e0a2c4e6f8b0d2f4a6c90,
-        y: 0x2ef338da3a77e65f90b6d48ac686fc9ff3a95de0c39e0426fc443377425e6634,
-    };
-
-    let public_keys = PublicKeys {
-        npk_m_hash: hash_public_key(npk_m_point),
-        ivpk_m: IvpkM {
-            inner: EmbeddedCurvePoint {
-                x: 0x111223493147f6785514b1c195bb37a2589f22a6596d30bb2bb145fdc9ca8f1e,
-                y: 0x273bbffd678edce8fe30e0deafc4f66d58357c06fd4a820285294b9746c3be95,
-            },
-        },
-        ovpk_m_hash: hash_public_key(ovpk_m_point),
-        tpk_m_hash: hash_public_key(tpk_m_point),
-        mspk_m_hash: hash_public_key(mspk_m_point),
-        fbpk_m_hash: hash_public_key(fbpk_m_point),
-    };
-
-    let partial_address = PartialAddress::from_field(
-        0x0a7c585381b10f4666044266a02405bf6e01fa564c8517d4ad5823493abd31de,
+fn pq1_address_vector() {
+    let public_keys = PublicKeys::from_secret(
+        0x5ec2e7,
+        0x16ed3869781d9cd96950919d134331c91dc506229a3edbc4a4395bfdee8de4aa,
     );
-
-    let address = AztecAddress::compute(public_keys, partial_address).to_field();
-
-    let expected_computed_address_from_partial_and_pubkeys =
-        0x23877639c7424d1d2a9f514e59ee662b3154a730b783caf822d196b625ba4355;
-    assert_eq(address, expected_computed_address_from_partial_and_pubkeys);
+    let address = AztecAddress::compute_from_class_id(
+        ContractClassId::from_field(0x0d437dd92fd89d7933fb10ca29b7690f660036d8a80b02d5e5399cca9a33aa5c),
+        SaltedInitializationHash::compute(0x5a17, 0x1717, AztecAddress::from_field(0xde9), 0),
+        public_keys,
+    );
+    assert_eq(address.to_field(), 0x1bdcb43a45a924f3a83e3b19ef12fce42ad229b32521d16d3970b9460bb4ca9c);
 }
 
 #[test]

@@ -21,7 +21,9 @@ where
 {
     pub fn new(value: T) -> Self {
         let packed = value.pack();
-        Self { value, packed, hash: poseidon2_hash(packed) }
+        // pq1 rev 4 §9.1: DPM_VALUES
+        let hash = crate::protocol::hash::pq1_fr_hash(crate::protocol::hash::pq1_domains::PQ1_KEY_DPM_VALUES, packed);
+        Self { value, packed, hash }
     }
 
     pub fn get_value(self) -> T {

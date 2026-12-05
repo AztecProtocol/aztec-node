@@ -83,7 +83,7 @@ mod test {
     use crate::protocol::{
         address::PartialAddress,
         point::EmbeddedCurvePoint,
-        public_keys::{IvpkM, PublicKeys},
+        public_keys::PublicKeys,
         traits::Hash,
     };
     use crate::test::helpers::test_environment::TestEnvironment;
@@ -97,7 +97,7 @@ mod test {
         env.utility_context(|_| {
             let public_keys = get_public_keys(account);
             assert(try_get_sk_app(public_keys.npk_m_hash, KeyType::nullifier_hiding()).is_some());
-            assert(try_get_sk_app(public_keys.ivpk_m.hash(), KeyType::incoming_viewing()).is_some());
+            assert(try_get_sk_app(public_keys.ivpk_m_hash, KeyType::incoming_viewing()).is_some());
             assert(try_get_sk_app(public_keys.ovpk_m_hash, KeyType::outgoing_viewing()).is_some());
             assert(try_get_sk_app(public_keys.tpk_m_hash, KeyType::tagging()).is_some());
         });
@@ -120,12 +120,7 @@ mod test {
         // arbitrary; `ivpk_m` does not have to be on-curve to make this test fail.
         let public_keys = PublicKeys {
             npk_m_hash: 0x292364b852c6c6f01472951e76a39cbcf074591fd0e063a81965e7b51ad868a5,
-            ivpk_m: IvpkM {
-                inner: EmbeddedCurvePoint {
-                    x: 0x173c5229a00c5425255680dd6edc27e278c48883991f348fe6985de43b4ec25f,
-                    y: 0x1698608e23b5f6c2f43c49a559108bb64e2247b8fc2da842296a416817f40b7f,
-                },
-            },
+            ivpk_m_hash: 0x173c5229a00c5425255680dd6edc27e278c48883991f348fe6985de43b4ec25f,
             ovpk_m_hash: 0x1bad2f7d1ad960a1bd0fe4d2c8d17f5ab4a86ef8b103e0a9e7f67ec0d3b4795e,
             tpk_m_hash: 0x05e3bd9cfe6b47daa139613619cf7d7fd8bb0112b6f2908caa6d9b536ed948ed,
             mspk_m_hash: 0x1a4f87ed20a8ce7e8d2b2c731f9b3d39f37e2d4ab2c6db66f7c8e3e9f1b6b39d,

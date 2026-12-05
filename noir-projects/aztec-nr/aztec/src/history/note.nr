@@ -48,10 +48,12 @@ where
     // Note inclusion is fairly straightforward, since all we need to prove is that a note exists in the note tree - we
     // don't even care _where_ in the tree it is stored. This is because entries in the note hash tree are unique.
     assert(
-        check_membership(
+        // pq1 rev 4: the note hash tree's nodes are NOTE_HASH_NODE.
+        crate::protocol::merkle_tree::membership::check_membership_with_hasher(
             unique_note_hash,
             witness,
             block_header.state.partial.note_hash_tree.root,
+            crate::protocol::merkle_tree::note_hash_merkle_hash,
         ),
         "Proving note inclusion failed",
     );
