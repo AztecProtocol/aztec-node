@@ -115,7 +115,12 @@ function publicKernel(): PrivateKernelTailCircuitPublicInputs {
   );
 }
 
-const HEADER = times(25, i => BigInt(i + 1));
+/** The 25-Field header for a tx: its anchor block header (23 fields) then a validated-class snapshot. */
+const headerOf = (d: PrivateKernelTailCircuitPublicInputs, snapshot = [24n, 25n]) => [
+  ...d.constants.anchorBlockHeader.toFields().map(f => f.toBigInt()),
+  ...snapshot,
+];
+const HEADER = headerOf(publicKernel());
 
 describe('LeanVmStatementV3 against kernel public inputs', () => {
   it('matches the statement built from the same tx, through its encoding', () => {
@@ -129,12 +134,25 @@ describe('LeanVmStatementV3 against kernel public inputs', () => {
     const data = PrivateKernelTailCircuitPublicInputs.empty();
     data.forRollup!.end.nullifiers[0] = new Fr(21n);
     data.expirationTimestamp = 1n;
-    const s = parseLeanVmStatementV3(encodeLeanVmStatementV3(leanVmStatementV3FromKernel(data, HEADER)));
+    const s = parseLeanVmStatementV3(encodeLeanVmStatementV3(leanVmStatementV3FromKernel(data, headerOf(data))));
     expect(s.shape).toBe(0);
     expect(statementV3MatchesKernel(s, data)).toEqual([]);
   });
 
+  it('binds the header to the anchor block header, not the validated-class snapshot', () => {
+    const data = publicKernel();
+    const other = HEADER.slice();
+    other[3] += 1n;
+    expect(statementV3MatchesKernel(leanVmStatementV3FromKernel(data, other), data)).toEqual(['anchorBlockHeader']);
+    expect(statementV3MatchesKernel(leanVmStatementV3FromKernel(data, headerOf(data, [7n, 8n])), data)).toEqual([]);
+  });
+
   it.each([
+    [
+      'anchorBlockHeader',
+      (d: PrivateKernelTailCircuitPublicInputs) =>
+        (d.constants.anchorBlockHeader.globalVariables.timestamp = 123456789n),
+    ],
     [
       'group NULL_NR',
       (d: PrivateKernelTailCircuitPublicInputs) => d.forPublic!.nonRevertibleAccumulatedData.nullifiers.reverse(),

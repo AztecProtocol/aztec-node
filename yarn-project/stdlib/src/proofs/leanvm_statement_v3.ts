@@ -319,9 +319,14 @@ export function leanVmV3EffectsFromKernel(data: PrivateKernelTailCircuitPublicIn
 
 /**
  * Where a v3 statement and a tx's kernel public inputs disagree; empty when they agree. Items are compared one by one,
- * per group. Not compared yet: the 25-Field header against the tx's anchor block header (PLAN S1 fixes the field
- * order Turbo hashes).
+ * per group. Header fields 0..22 must equal the tx's anchor block header (`BlockHeader.toFields()` order, PLAN S1), so
+ * the mempool's archive check on the kernel's anchor (`BlockHeaderValidator`) also covers the header the proof read.
+ * Fields 23-24 (Turbo's validated-class tree snapshot) have no counterpart in this node; the rollup route binds them
+ * through its 25-field archive leaf.
  */
+/** Header fields that are Aztec's anchor block header; the rest (23-24) are Turbo's validated-class snapshot. */
+export const LEANVM_STATEMENT_V3_ANCHOR_FIELDS = 23;
+
 export function statementV3MatchesKernel(s: LeanVmStatementV3, data: PrivateKernelTailCircuitPublicInputs): string[] {
   const out: string[] = [];
   const eq = (name: string, a: unknown, b: unknown) => {
@@ -351,6 +356,11 @@ export function statementV3MatchesKernel(s: LeanVmStatementV3, data: PrivateKern
   eq('feePayer', s.feePayer, data.feePayer.toBigInt());
   eq('expirationTimestamp', s.expirationTimestamp, data.expirationTimestamp);
   eq('shape', s.shape, data.forPublic ? 1 : 0);
+  eq(
+    'anchorBlockHeader',
+    s.header.slice(0, LEANVM_STATEMENT_V3_ANCHOR_FIELDS),
+    data.constants.anchorBlockHeader.toFields().map(f => f.toBigInt()),
+  );
   const want = leanVmV3EffectsFromKernel(data);
   const halves = ['noteHashes', 'nullifiers', 'logs', 'l2ToL1', 'calls'] as const;
   const names = [
