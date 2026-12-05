@@ -6,6 +6,7 @@
 // the programs file does not list> (refused). Every refusal is checked for its specific reason: the p2p validator maps
 // all of them to TX_ERROR_INVALID_PROOF on purpose, so the reason is read from the verifier's warn log
 // (bb-prover:leanvm_verifier "Refusing leanVM proof of tx ...: <reason>", which carries native.verify's result.error).
+// ZKVM_E2E_TX_BIN_OTHER_PROGRAM=<a Tx with a valid proof of a program the programs file does not list> (refused).
 import { Fr } from '@aztec-labs/foundation/curves/bn254';
 import { createLogger } from '@aztec-labs/foundation/log';
 import { LeanVmTxProof, parseLeanVmStatementV1a, statementMatchesKernel } from '@aztec-labs/stdlib/proofs';
@@ -182,6 +183,36 @@ function fieldDiff(tx: Tx): { field: string; statement: string; kernel: string; 
   (process.env.ZKVM_E2E_TX_BIN_WRONG_CLASS ? it : it.skip)('refuses a proof in another size class', async () => {
     const tx = Tx.fromBuffer(readFileSync(process.env.ZKVM_E2E_TX_BIN_WRONG_CLASS!));
     await expectRefused('wrongSizeClass', tx, /^proof refused: the proof's size class is not allowed/);
+  });
+
+  it('refuses the proof under a program id the node does not accept', async () => {
+    const tx = withProof(load(), p => {
+      const programId = Buffer.from(p.programId);
+      programId[0] ^= 0x01;
+      return new LeanVmTxProof(p.version, p.sizeClass, programId, p.statement, p.proof);
+    });
+    await expectRefused('wrongProgramId', tx, /unknown program id/);
+  });
+
+  (process.env.ZKVM_E2E_TX_BIN_OTHER_PROGRAM ? it : it.skip)(
+    'refuses a valid proof of a program the node does not accept',
+    async () => {
+      const tx = Tx.fromBuffer(readFileSync(process.env.ZKVM_E2E_TX_BIN_OTHER_PROGRAM!));
+      // The other tx's own statement must still pass the strict kernel comparison, so the refusal is the program's.
+      expect(statementMatchesKernel(parseLeanVmStatementV1a(tx.leanVmProof.statement), tx.data)).toEqual([]);
+      await expectRefused('otherProgram', tx, /unknown program id/);
+    },
+  );
+
+  it('refuses one tampered statement byte in a field the kernel comparison does not read', async () => {
+    // Byte 0 of the anchor block header hash (head cell 1): not in the tx's kernel public inputs, so strict binding
+    // passes it and the proof (whose public input is the digest of the statement) refuses it.
+    const tx = withProof(load(), p => {
+      const statement = Buffer.from(p.statement);
+      statement[1 * 16] ^= 0x01;
+      return new LeanVmTxProof(p.version, p.sizeClass, p.programId, statement, p.proof);
+    });
+    await expectRefused('tamperedAnchorByte', tx, /^proof refused: /);
   });
 
   it('refuses one tampered statement byte', async () => {
