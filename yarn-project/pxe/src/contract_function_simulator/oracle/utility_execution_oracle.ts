@@ -1485,8 +1485,8 @@ const PREAUTHORIZED_UTILITY_CALLS: { contract: AztecAddress; signatures: string[
     // Aztec.nr's message delivery and discovery read handshakes from the handshake registry.
     contract: STANDARD_HANDSHAKE_REGISTRY_ADDRESS,
     signatures: [
-      // Only exposes ephemeral public keys, from which the shared secret cannot be derived without the recipient's
-      // secret keys.
+      // Only exposes handshake ciphertexts (pq1-fr: ML-KEM), from which the shared secret cannot be derived without the
+      // recipient's secret keys.
       'get_non_interactive_handshakes((Field),u32)',
       // Siloes every returned secret to `msg_sender`.
       'get_app_siloed_secrets((Field),(Field))',
@@ -1498,6 +1498,9 @@ const PREAUTHORIZED_UTILITY_CALLS: { contract: AztecAddress; signatures: string[
     signatures: [
       // Only returns public keys.
       'get_post_quantum_public_key((Field))',
+      // Only returns the public key and the public rest of the account's address preimage (pq1-fr: the PXE checks the
+      // key against the address before encapsulating to it).
+      'get_post_quantum_public_key_and_address_preimage((Field))',
     ],
   },
 ];

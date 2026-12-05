@@ -1,4 +1,5 @@
 import { MAX_FR_CALLDATA_TO_ALL_ENQUEUED_CALLS, PRIVATE_CONTEXT_INPUTS_LENGTH } from '@aztec-labs/constants';
+import { isPq1frSelected, pq1frIvpkHash } from '@aztec-labs/foundation/crypto/pq1fr';
 import { Fr } from '@aztec-labs/foundation/curves/bn254';
 import { createLogger } from '@aztec-labs/foundation/log';
 import { allToCompletion } from '@aztec-labs/foundation/promise';
@@ -15,12 +16,12 @@ import {
 import { AztecAddress } from '@aztec-labs/stdlib/aztec-address';
 import { siloNullifier } from '@aztec-labs/stdlib/hash';
 import { PrivateContextInputs } from '@aztec-labs/stdlib/kernel';
-import { PostQuantumPublicKey } from '@aztec-labs/stdlib/keys';
+import { PostQuantumPublicKey, PqPublicKeys, computePq1frAddress } from '@aztec-labs/stdlib/keys';
 import {
   ContractClassLog,
   ContractClassLogFields,
   MessagingSecret,
-  type OnchainDeliveryMode,
+  OnchainDeliveryMode,
   type TaggingIndexRange,
   pq1frEncapsulate,
 } from '@aztec-labs/stdlib/logs';
@@ -266,9 +267,20 @@ export class PrivateExecutionOracle extends UtilityExecutionOracle implements IP
     // Noir circuit, which constrains the resolved strategy against the delivery mode.
     switch (strategy.type) {
       case 'non-interactive-handshake':
-        return { type: 'non-interactive-handshake' };
-      case 'interactive-handshake':
-        return { type: 'interactive-handshake' };
+      case 'interactive-handshake': {
+        // Aztec's king-of-the-hill fallback in pq1-fr form: a recipient with no registered ML-KEM key cannot receive a
+        // handshake, so unconstrained delivery uses a random secret nobody can discover instead of aborting the tx.
+        // Constrained delivery keeps the handshake and fails in the circuit.
+        if (
+          isPq1frSelected() &&
+          deliveryMode === OnchainDeliveryMode.UNCONSTRAINED &&
+          !(await this.#getPq1frRegistration(recipient))
+        ) {
+          this.logger.warn(`Recipient ${recipient} has no post-quantum public key: delivering with a random secret`);
+          return { type: 'unconstrained-secret', secret: Fr.random() };
+        }
+        return { type: strategy.type };
+      }
       case 'address-derived': {
         const secret = await this.#computeAddressDerivedSecret(sender, recipient);
         if (secret === undefined) {
@@ -368,30 +380,62 @@ export class PrivateExecutionOracle extends UtilityExecutionOracle implements IP
   }
 
   /**
+   * The sender side of a pq1-fr notes v1 handshake: ML-KEM-768.Encaps with fresh randomness to the post-quantum public
+   * key `recipient` registered in the PostQuantumPublicKeyRegistry. Returns `[K_lo, K_hi, ct_0..ct_35]`.
+   *
+   * The key is used only if it is the one `recipient`'s address commits to: the registry publishes the rest of the
+   * address preimage with it, and the address recomputed with `ivpk_m_hash = T253(SHA3-256(ek))` must be `recipient`.
+   * This runs here rather than in the circuit (SHA3 of the 1184-byte key is too costly in-circuit), which suffices
+   * because the circuit trusts the encapsulation oracle anyway (see aztec-nr `DeliveryMessagingSecret::constrain`).
+   * @throws If `recipient` has not registered a post-quantum public key, or the registered key does not match its
+   * address.
+   */
+  public async pq1frMlkemEncapsulate(recipient: AztecAddress): Promise<Fr[]> {
+    const registration = await this.#getPq1frRegistration(recipient);
+    if (!registration) {
+      throw new Error(`Recipient ${recipient} has not registered a post-quantum public key`);
+    }
+    const { key, preimage } = registration;
+    const [npkMHash, ovpkMHash, tpkMHash, mspkMHash, fbpkMHash, partialAddress] = preimage;
+    const publicKeys = new PqPublicKeys(
+      npkMHash,
+      pq1frIvpkHash(key.toBuffer()),
+      ovpkMHash,
+      tpkMHash,
+      mspkMHash,
+      fbpkMHash,
+    );
+    if (!computePq1frAddress(await publicKeys.hash(), partialAddress).equals(recipient)) {
+      throw new Error(
+        `The post-quantum public key registered for ${recipient} does not match its address: refusing to encapsulate`,
+      );
+    }
+    return pq1frEncapsulate(key);
+  }
+
+  /** Reads `recipient`'s registered key and address preimage through the registry's preauthorized utility function. */
+  async #getPq1frRegistration(
+    recipient: AztecAddress,
+  ): Promise<{ key: PostQuantumPublicKey; preimage: Fr[] } | undefined> {
+    const [isSome, ...rest] = await this.callUtilityFunction(
+      STANDARD_POST_QUANTUM_PUBLIC_KEY_REGISTRY_ADDRESS,
+      await FunctionSelector.fromSignature('get_post_quantum_public_key_and_address_preimage((Field))'),
+      [recipient.toField()],
+    );
+    if (!isSome?.toBool()) {
+      return undefined;
+    }
+    const n = PostQuantumPublicKey.SIZE_IN_FIELDS;
+    return { key: PostQuantumPublicKey.fromFields(rest.slice(0, n)), preimage: rest.slice(n, n + 6) };
+  }
+
+  /**
    * Returns the next sender-side tagging index for a given secret and delivery mode.
    *
    * @param secret - The messaging secret to allocate an index for.
    * @param deliveryMode - The sender-side index namespace.
    * @returns The next index to use for this secret.
    */
-  /**
-   * The sender side of a pq1-fr notes v1 handshake: ML-KEM-768.Encaps with fresh randomness to the post-quantum public
-   * key `recipient` registered in the PostQuantumPublicKeyRegistry. Returns `[K_lo, K_hi, ct_0..ct_35]`.
-   * @throws If `recipient` has not registered a post-quantum public key.
-   */
-  public async pq1frMlkemEncapsulate(recipient: AztecAddress): Promise<Fr[]> {
-    // Read through the registry's preauthorized utility function, as aztec-nr's `get_post_quantum_public_key` does.
-    const [isSome, ...ek] = await this.callUtilityFunction(
-      STANDARD_POST_QUANTUM_PUBLIC_KEY_REGISTRY_ADDRESS,
-      await FunctionSelector.fromSignature('get_post_quantum_public_key((Field))'),
-      [recipient.toField()],
-    );
-    if (!isSome?.toBool()) {
-      throw new Error(`Recipient ${recipient} has not registered a post-quantum public key`);
-    }
-    return pq1frEncapsulate(PostQuantumPublicKey.fromFields(ek.slice(0, PostQuantumPublicKey.SIZE_IN_FIELDS)));
-  }
-
   public async getNextTaggingIndex(secret: Fr, deliveryMode: OnchainDeliveryMode): Promise<number> {
     const messagingSecret = new MessagingSecret(secret, this.contractAddress, deliveryMode);
     const index = await this.#reserveNextIndexForSecret(messagingSecret);
