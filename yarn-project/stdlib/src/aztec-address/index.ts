@@ -1,4 +1,5 @@
 import { NULL_MSG_SENDER_CONTRACT_ADDRESS } from '@aztec-labs/constants';
+import { isPq1frSelected } from '@aztec-labs/foundation/crypto/pq1fr';
 import { Fr, fromBuffer } from '@aztec-labs/foundation/curves/bn254';
 import { Point } from '@aztec-labs/foundation/curves/grumpkin';
 import { inspect } from '@aztec-labs/foundation/inspect';
@@ -161,9 +162,13 @@ export class AztecAddress {
   }
 
   /**
-   * @returns the Point from which the address is derived. Throws if the address is invalid.
+   * @returns the Point from which the address is derived. Throws if the address is invalid, or under the pq1-fr hash
+   * scheme, where an address is a hash with no curve point behind it (encryption goes to the ML-KEM key instead).
    */
   toAddressPoint(): Promise<Point> {
+    if (isPq1frSelected()) {
+      return Promise.reject(new Error('pq1-fr addresses are hashes, not curve points: encrypt to the ML-KEM key'));
+    }
     return Point.fromXAndSign(this.xCoord, true);
   }
 

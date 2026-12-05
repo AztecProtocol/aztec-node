@@ -1,5 +1,6 @@
 import { DomainSeparator } from '@aztec-labs/constants';
 import { poseidon2HashWithSeparator } from '@aztec-labs/foundation/crypto/poseidon';
+import { isPq1frSelected, pq1frHashAsync } from '@aztec-labs/foundation/crypto/pq1fr';
 import { Fr } from '@aztec-labs/foundation/curves/bn254';
 import { BufferReader, serializeToBuffer } from '@aztec-labs/foundation/serialize';
 import { bufferToHex, hexToBuffer } from '@aztec-labs/foundation/string';
@@ -67,6 +68,9 @@ export class AuthWitness {
  * @returns The inner hash for the witness
  */
 export const computeInnerAuthWitHash = (args: Fr[]) => {
+  if (isPq1frSelected()) {
+    return pq1frHashAsync('AUTHWIT_INNER', args);
+  }
   return poseidon2HashWithSeparator(args, DomainSeparator.AUTHWIT_INNER);
 };
 
@@ -83,5 +87,8 @@ export const computeInnerAuthWitHash = (args: Fr[]) => {
  * @returns The outer hash for the witness
  */
 export const computeOuterAuthWitHash = (consumer: AztecAddress, chainId: Fr, version: Fr, innerHash: Fr) => {
+  if (isPq1frSelected()) {
+    return pq1frHashAsync('AUTHWIT_OUTER', [consumer.toField(), chainId, version, innerHash]);
+  }
   return poseidon2HashWithSeparator([consumer.toField(), chainId, version, innerHash], DomainSeparator.AUTHWIT_OUTER);
 };

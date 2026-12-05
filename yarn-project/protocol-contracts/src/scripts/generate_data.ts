@@ -10,6 +10,7 @@ import {
   MAX_PROTOCOL_CONTRACTS,
 } from '@aztec-labs/constants';
 import { makeTuple } from '@aztec-labs/foundation/array';
+import { getProtocolHashScheme } from '@aztec-labs/foundation/crypto/pq1fr';
 import { Fr } from '@aztec-labs/foundation/curves/bn254';
 import { createConsoleLogger } from '@aztec-labs/foundation/log';
 import { fileURLToPath } from '@aztec-labs/foundation/url';
@@ -264,6 +265,12 @@ async function generateOutputFile(names: string[], contractData: ContractData[])
     import { FunctionSelector } from '@aztec-labs/stdlib/abi';
     import { AztecAddress } from '@aztec-labs/stdlib/aztec-address';
     import { ProtocolContracts } from '@aztec-labs/stdlib/tx';
+
+    /**
+     * The protocol hash scheme these values were generated under (\`AZTEC_PROTOCOL_HASH\`, default poseidon2). Under
+     * pq1fr the class ids, derived addresses, nullifiers and hash are aztec_state/pq1fr/SPEC.md §8's.
+     */
+    export const ProtocolContractDataHashScheme = '${getProtocolHashScheme()}' as const;
 
     ${generateNames(names)}
 

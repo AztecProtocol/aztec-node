@@ -1,0 +1,112 @@
+{
+ "inputs": "genesis_inputs.json: @aztec-foundation/protocol-contracts-artifacts 7.0.0-nightly.20261110 (the npm package aztec-node@04ce7c7 installs), read with the TS stdlib's getContractClassFromArtifact; artifact_hash and public_bytecode_commitment are Turbo's own hashes and stay as measured",
+ "program_id_rule": "PROVISIONAL: program_id_fr = the function's Aztec vk hash, until the protocol contracts' private functions are compiled to VM programs",
+ "protocol_contracts": [
+  {
+   "name": "ContractClassRegistry",
+   "magic_address": 1,
+   "artifact_hash": "0x21edcafeabc08ef1566c5f3ad3594449ab67812a5bb425a8e51b8c67e4d50bdb",
+   "public_bytecode_commitment": "0x0ce4c618c3ed7f3a20410e618c06bb701e150af7fe28a3e92f68e7733809f33e",
+   "private_functions": [
+    [
+     "0x000000000000000000000000000000000000000000000000000000006934ed0d",
+     "0x1af8e7c965fa21b828e2307fb320fbf38038a42121495906aba2b80c3f072bd8"
+    ]
+   ],
+   "private_functions_root": "0x0e2c76bbdbc9efba39437c63c11c0f18679b18353b580508c14005f090c71256",
+   "class_id": "0x1675353a34953da0f92e6a6babf01bd142a9966451893d094753b9d9ecaac59d",
+   "derived_address": "0x08b2953984a8b4660f2f2b188f92f4883e8b88a153cae8a460caad2a8d9d588f",
+   "class_nullifier": "0x1e7bf2e875b80e9cbe94c2ffb57dd5a150d207925909ab7302ae405353c96eec",
+   "instance_nullifier": "0x100bc87a86c15958c25491609a5402b198beba25fa7c63bfca29b7f1f00c4f2c"
+  },
+  {
+   "name": "ContractInstanceRegistry",
+   "magic_address": 2,
+   "artifact_hash": "0x28f9ec60f51cd93bc2cd3d021d3a0d1847cd3b4b57ed6fb22435d422b3a0fb31",
+   "public_bytecode_commitment": "0x1fd8380bb220e7d13db681da7e62c93b03add6754895a84c51d13fcde03e8d25",
+   "private_functions": [
+    [
+     "0x0000000000000000000000000000000000000000000000000000000077cff62f",
+     "0x0ba93c1df26342e4871884648597eba8204fe51b1295e00ecb69a011db1359b6"
+    ]
+   ],
+   "private_functions_root": "0x14b005a07c2b1a8e0c37d097feed1c6141bd9398c6194fa935a33ffbaf988eaa",
+   "class_id": "0x1fea6a8046099f3bdc19787f93d7535c1e62f47943abea92121ad977345cc80f",
+   "derived_address": "0x1572abadf0a0a2dad95cc8c6423c8a0a7bdbae720e9e6a2c9ada5a0ec7181a64",
+   "class_nullifier": "0x0d401e49df8142360d75ff3e476b59258130bb5df767295d431551b729114f2f",
+   "instance_nullifier": "0x0113346feff32862c71f186856842c68a0b6900133577253007c80de8b149396"
+  },
+  {
+   "name": "FeeJuice",
+   "magic_address": 3,
+   "artifact_hash": "0x230513e2bc863d136e114219424806b6da7e6c7cd7789863e91c6b2f6d38e847",
+   "public_bytecode_commitment": "0x2968eb109f722c701d59d171c32d32b79199841f0044d6bbd77dc43bd513a770",
+   "private_functions": [
+    [
+     "0x00000000000000000000000000000000000000000000000000000000cbe67243",
+     "0x25e4454f5216e5a8c12a889398654afff80bfcc281e93aea5c1eef60fda91479"
+    ],
+    [
+     "0x00000000000000000000000000000000000000000000000000000000e8d374b6",
+     "0x2f5e8e68d979082f51599b7eb3c27d0fb5ed480369ca7cb0b24367d169acd7b5"
+    ]
+   ],
+   "private_functions_root": "0x04197a7ec887756449c8219c36d619dbfb3b4e5177b8388afbc1ee36c4685734",
+   "class_id": "0x1c7bfe9b76e5774ca784a48c95182e185543bc15909285be4598db406d6be4b6",
+   "derived_address": "0x019facdfe659babddfc3b19e5643e11fffe9b63ce3ab9eaa232302f2868ce89a",
+   "class_nullifier": "0x0f0db0d45cb1b4e0a92a53b58b3332957694dfbc8165627b80a7509584086f1f",
+   "instance_nullifier": "0x0ebc8d4e4f64cb13c3c499e649ac2b91767a06f1c0e074365e1eab413ce77bf5"
+  }
+ ],
+ "protocol_nullifiers": [
+  "0x0113346feff32862c71f186856842c68a0b6900133577253007c80de8b149396",
+  "0x0d401e49df8142360d75ff3e476b59258130bb5df767295d431551b729114f2f",
+  "0x0ebc8d4e4f64cb13c3c499e649ac2b91767a06f1c0e074365e1eab413ce77bf5",
+  "0x0f0db0d45cb1b4e0a92a53b58b3332957694dfbc8165627b80a7509584086f1f",
+  "0x100bc87a86c15958c25491609a5402b198beba25fa7c63bfca29b7f1f00c4f2c",
+  "0x1e7bf2e875b80e9cbe94c2ffb57dd5a150d207925909ab7302ae405353c96eec"
+ ],
+ "nullifier_tree": {
+  "prefill": 128,
+  "padding": 122,
+  "root": "0x0351f36bdfd7d9a1f18f8ec786ce477b50af6d38d5bfe7afb8110b7ddbffbb27",
+  "next_index": 128
+ },
+ "public_data_tree": {
+  "prefill": 128,
+  "root": "0x1d70dff85621d0f70d5fdb6d506da2b973341a92a4c024191854d40661a78ebe",
+  "next_index": 128
+ },
+ "note_hash_tree": {
+  "root": "0x1df2efeae2589f92ad8550e14561761d0fb2cf18e0a52bdc84285c10b0b7a79e",
+  "next_index": 0
+ },
+ "l1_to_l2_tree": {
+  "root": "0x173de2b8c4b0b6adecd80934dc1df71745bf9b359f382502ae6a149ea536c391",
+  "next_index": 0
+ },
+ "genesis_timestamp": 0,
+ "derived_addresses": [
+  "0x08b2953984a8b4660f2f2b188f92f4883e8b88a153cae8a460caad2a8d9d588f",
+  "0x1572abadf0a0a2dad95cc8c6423c8a0a7bdbae720e9e6a2c9ada5a0ec7181a64",
+  "0x019facdfe659babddfc3b19e5643e11fffe9b63ce3ab9eaa232302f2868ce89a",
+  "0x0000000000000000000000000000000000000000000000000000000000000000",
+  "0x0000000000000000000000000000000000000000000000000000000000000000",
+  "0x0000000000000000000000000000000000000000000000000000000000000000",
+  "0x0000000000000000000000000000000000000000000000000000000000000000",
+  "0x0000000000000000000000000000000000000000000000000000000000000000",
+  "0x0000000000000000000000000000000000000000000000000000000000000000",
+  "0x0000000000000000000000000000000000000000000000000000000000000000",
+  "0x0000000000000000000000000000000000000000000000000000000000000000"
+ ],
+ "protocol_contracts_hash": "0x0a2610a2df880f0cabb9779bd1240954f753efeca796f68aa92fe879b0a958cc",
+ "poseidon2_measured": {
+  "block_header_hash": "0x07e15d1e3054328caadf04729f8804ecfba6dfca113acdbfdd0a85c35e4cc477",
+  "archive_root": "0x049a3161e244565178aff2ca7946621d2b5152bfabe0c6e32629fb0683edb47a",
+  "measured_by": [
+   "aztec-rs aztec-epoch tests/genesis.rs (--features pq1fr): BlockHeader::hash over the roots below, archive MERKLE tree of height ARCHIVE_HEIGHT holding it at index 0",
+   "barretenberg world_state_reference + wsdb_ref tests (AZTEC_PQ1FR=ON): ReferenceWorldState canonical genesis",
+   "native-packages/wsdb wsdb_tests (AZTEC_PQ1FR=ON): aztec-wsdb on LMDB, and WsdbRefDiff against wsdb-ref"
+  ]
+ }
+}

@@ -1,6 +1,7 @@
 import { DomainSeparator } from '@aztec-labs/constants';
 import { Grumpkin } from '@aztec-labs/foundation/crypto/grumpkin';
 import { poseidon2HashWithSeparator } from '@aztec-labs/foundation/crypto/poseidon';
+import { isPq1frSelected, pq1frHash, pq1frIvpkHash, pq1frMlkemSeed } from '@aztec-labs/foundation/crypto/pq1fr';
 import { sha512, sha512ToGrumpkinScalar } from '@aztec-labs/foundation/crypto/sha512';
 import { Fq, Fr } from '@aztec-labs/foundation/curves/bn254';
 import { GrumpkinScalar } from '@aztec-labs/foundation/curves/grumpkin';
@@ -12,7 +13,7 @@ import { AztecAddress } from '../aztec-address/index.js';
 import type { KeyPrefix } from './key_types.js';
 import { PostQuantumPublicKey } from './post_quantum_public_key.js';
 import { PublicKey, hashPublicKey } from './public_key.js';
-import { PublicKeys } from './public_keys.js';
+import { PqPublicKeys, PublicKeys } from './public_keys.js';
 import { getKeyGenerator } from './utils.js';
 
 /**
@@ -90,6 +91,13 @@ export function computePreaddress(publicKeysHash: Fr, partialAddress: Fr) {
 }
 
 export async function computeAddress(publicKeys: PublicKeys, partialAddress: Fr): Promise<AztecAddress> {
+  if (publicKeys instanceof PqPublicKeys) {
+    // pq1-fr (SPEC §4): address = H_CONTRACT_ADDRESS(public_keys_hash, partial_address). Not a curve point.
+    return computePq1frAddress(await publicKeys.hash(), partialAddress);
+  }
+  if (isPq1frSelected()) {
+    throw new Error('pq1-fr address derivation needs PqPublicKeys (ivpkMHash), got public keys with an ivpk_m point');
+  }
   // Given public keys and a partial address, we can compute our address in the following steps.
   // 1. preaddress = poseidon2([publicKeysHash, partialAddress], DomainSeparator.CONTRACT_ADDRESS_V3);
   // 2. addressPoint = (preaddress * G) + ivpk_m
@@ -152,6 +160,10 @@ export type MasterSecretKeys = {
  * @returns The derived keys.
  */
 export function deriveKeys(secretKey: Fr) {
+  if (isPq1frSelected()) {
+    // The Grumpkin master keys have no pq1-fr counterpart; returning them would give an address the protocol rejects.
+    throw new Error('deriveKeys derives Grumpkin keys; under pq1-fr use derivePq1frKeys (or deriveAccountPublicKeys)');
+  }
   // First we derive master secret/hiding keys -  we use sha512 here because this derivation will never take place
   // in a circuit
   return deriveKeysFromMasterSecretKeys({
@@ -213,4 +225,84 @@ export async function deriveKeysFromMasterSecretKeys(secretKeys: MasterSecretKey
     masterFallbackPublicKey,
     publicKeys,
   };
+}
+
+// ---- pq1-fr (aztec_state/pq1fr/SPEC.md §4) ----------------------------------------------------------------------------
+
+/** The master secret kinds of SPEC §4: `X_m = H_MASTER_SECRET(sk, kind)`. */
+export const PQ1FR_MASTER_SECRET_KIND = { nsk: 1, ovsk: 2, tsk: 3, mssk: 4 } as const;
+
+/** `X_m = H_MASTER_SECRET(sk, kind)`: an account's master secret of the given kind, a field (no Grumpkin scalar). */
+export function derivePq1frMasterSecret(secretKey: Fr, kind: keyof typeof PQ1FR_MASTER_SECRET_KIND): Fr {
+  return pq1frHash('MASTER_SECRET', [secretKey, PQ1FR_MASTER_SECRET_KIND[kind]]);
+}
+
+/** `nsk_app = H_NSK_APP(nsk_m, contract)`: the app-siloed nullifier secret the kernel checks against `npk_hash`. */
+export function computePq1frAppNullifierSecretKey(masterNullifierSecretKey: Fr, app: AztecAddress): Fr {
+  return pq1frHash('NSK_APP', [masterNullifierSecretKey, app]);
+}
+
+/** `address = H_CONTRACT_ADDRESS(public_keys_hash, partial_address)`. */
+export function computePq1frAddress(publicKeysHash: Fr, partialAddress: Fr): AztecAddress {
+  return new AztecAddress(pq1frHash('CONTRACT_ADDRESS', [publicKeysHash, partialAddress]));
+}
+
+/**
+ * The pq1-fr public keys of given master secrets and ML-KEM-768 encapsulation key: `npk = H_NPK_M(nsk_m)`,
+ * `ivpk = T253(SHA3-256(ek))`, `ovpk = H_OVPK_M(ovsk_m)`, `tpk = H_TPK_M(tsk_m)`, `mspk = H_MSPK_M(mssk_m)`, fallback 0.
+ */
+export function computePq1frPublicKeys(
+  secrets: { nskM: Fr; ovskM: Fr; tskM: Fr; msskM: Fr },
+  mlkemEncapsulationKey: Uint8Array,
+): PqPublicKeys {
+  return new PqPublicKeys(
+    pq1frHash('NPK_M', [secrets.nskM]),
+    pq1frIvpkHash(mlkemEncapsulationKey),
+    pq1frHash('OVPK_M', [secrets.ovskM]),
+    pq1frHash('TPK_M', [secrets.tskM]),
+    pq1frHash('MSPK_M', [secrets.msskM]),
+    Fr.ZERO,
+  );
+}
+
+/**
+ * Every pq1-fr key of an account from its secret `sk` (SPEC §4): the four master secrets, the ML-KEM-768 key pair
+ * seeded by the 64-byte `MASTER_SECRET(sk, 5)` XOF output, and the six public key hashes.
+ *
+ * The ML-KEM seed rule is UNVERIFIED against the key store's ML-KEM handling (PLAN P4 owns it).
+ */
+export function derivePq1frKeys(secretKey: Fr) {
+  const masterNullifierSecretKey = derivePq1frMasterSecret(secretKey, 'nsk');
+  const masterOutgoingViewingSecretKey = derivePq1frMasterSecret(secretKey, 'ovsk');
+  const masterTaggingSecretKey = derivePq1frMasterSecret(secretKey, 'tsk');
+  const masterMessageSigningSecretKey = derivePq1frMasterSecret(secretKey, 'mssk');
+  const { publicKey, secretKey: mlkemSecretKey } = mlKem768.keygen(pq1frMlkemSeed(secretKey));
+  const publicKeys = computePq1frPublicKeys(
+    {
+      nskM: masterNullifierSecretKey,
+      ovskM: masterOutgoingViewingSecretKey,
+      tskM: masterTaggingSecretKey,
+      msskM: masterMessageSigningSecretKey,
+    },
+    publicKey,
+  );
+  return {
+    masterNullifierSecretKey,
+    masterOutgoingViewingSecretKey,
+    masterTaggingSecretKey,
+    masterMessageSigningSecretKey,
+    postQuantumKeyPair: {
+      publicKey: PostQuantumPublicKey.fromBuffer(Buffer.from(publicKey)),
+      secretKey: Buffer.from(mlkemSecretKey),
+    },
+    publicKeys,
+  };
+}
+
+/** An account's {@link PublicKeys} from its secret key, under the selected protocol hash scheme. */
+export async function deriveAccountPublicKeys(secretKey: Fr): Promise<PublicKeys> {
+  if (isPq1frSelected()) {
+    return derivePq1frKeys(secretKey).publicKeys;
+  }
+  return (await deriveKeys(secretKey)).publicKeys;
 }

@@ -1,5 +1,6 @@
 import { toBigIntBE, toBufferBE } from '@aztec-labs/foundation/bigint-buffer';
 import { poseidon2Hash } from '@aztec-labs/foundation/crypto/poseidon';
+import { isPq1frSelected, pq1frHashAsync } from '@aztec-labs/foundation/crypto/pq1fr';
 import { Fr } from '@aztec-labs/foundation/curves/bn254';
 import { schemas } from '@aztec-labs/foundation/schemas';
 import { BufferReader, serializeToBuffer } from '@aztec-labs/foundation/serialize';
@@ -88,6 +89,12 @@ export class PublicDataTreeLeafPreimage implements IndexedTreeLeafPreimage {
   }
 
   hash(): Promise<Fr> {
+    if (isPq1frSelected()) {
+      return pq1frHashAsync(
+        'PUBLIC_DATA_LEAF',
+        this.toHashInputs().map(b => Fr.fromBuffer(b)),
+      );
+    }
     return poseidon2Hash(this.toHashInputs());
   }
 

@@ -9,6 +9,7 @@ import {
   DomainSeparator,
 } from '@aztec-labs/constants';
 import { poseidon2HashWithSeparator } from '@aztec-labs/foundation/crypto/poseidon';
+import { isPq1frSelected, pq1frHash } from '@aztec-labs/foundation/crypto/pq1fr';
 import { Fr } from '@aztec-labs/foundation/curves/bn254';
 import { schemas } from '@aztec-labs/foundation/schemas';
 import { BufferReader, FieldReader, serializeToBuffer } from '@aztec-labs/foundation/serialize';
@@ -41,17 +42,33 @@ export class PublicKeys {
     public fbpkMHash: Fr,
   ) {}
 
+  /**
+   * Accepts both shapes: the Grumpkin one (`ivpkM`, a point) and the pq1-fr one (`ivpkMHash`, a field, see
+   * {@link PqPublicKeys}). The JSON key tells them apart, so parsing does not depend on the protocol hash switch.
+   */
   static get schema() {
-    return z
-      .object({
-        npkMHash: schemas.Fr,
-        ivpkM: schemas.Point,
-        ovpkMHash: schemas.Fr,
-        tpkMHash: schemas.Fr,
-        mspkMHash: schemas.Fr,
-        fbpkMHash: schemas.Fr,
-      })
-      .transform(PublicKeys.from);
+    return z.union([
+      z
+        .object({
+          npkMHash: schemas.Fr,
+          ivpkMHash: schemas.Fr,
+          ovpkMHash: schemas.Fr,
+          tpkMHash: schemas.Fr,
+          mspkMHash: schemas.Fr,
+          fbpkMHash: schemas.Fr,
+        })
+        .transform((fields): PublicKeys => PqPublicKeys.fromHashes(fields)),
+      z
+        .object({
+          npkMHash: schemas.Fr,
+          ivpkM: schemas.Point,
+          ovpkMHash: schemas.Fr,
+          tpkMHash: schemas.Fr,
+          mspkMHash: schemas.Fr,
+          fbpkMHash: schemas.Fr,
+        })
+        .transform(PublicKeys.from),
+    ]);
   }
 
   static from(fields: FieldsOf<PublicKeys>) {
@@ -72,6 +89,16 @@ export class PublicKeys {
   static fromPlainObject(obj: any): PublicKeys {
     if (obj instanceof PublicKeys) {
       return obj;
+    }
+    if (obj.ivpkMHash !== undefined) {
+      return PqPublicKeys.fromHashes({
+        npkMHash: Fr.fromPlainObject(obj.npkMHash),
+        ivpkMHash: Fr.fromPlainObject(obj.ivpkMHash),
+        ovpkMHash: Fr.fromPlainObject(obj.ovpkMHash),
+        tpkMHash: Fr.fromPlainObject(obj.tpkMHash),
+        mspkMHash: Fr.fromPlainObject(obj.mspkMHash),
+        fbpkMHash: Fr.fromPlainObject(obj.fbpkMHash),
+      });
     }
     return new PublicKeys(
       Fr.fromPlainObject(obj.npkMHash),
@@ -109,6 +136,9 @@ export class PublicKeys {
   }
 
   static default(): PublicKeys {
+    if (isPq1frSelected()) {
+      return PqPublicKeys.default();
+    }
     // Precomputed `hash_public_key(PublicKey { DEFAULT_*_X, DEFAULT_*_Y })` for the hash-only keys.
     // Sourced from constants.gen.ts (originally defined in
     // noir-protocol-circuits/crates/types/src/constants.nr); a self-test in public_keys.nr
@@ -125,6 +155,9 @@ export class PublicKeys {
   }
 
   static async random(): Promise<PublicKeys> {
+    if (isPq1frSelected()) {
+      return PqPublicKeys.random();
+    }
     const npkM = await PublicKey.random();
     const ovpkM = await PublicKey.random();
     const tpkM = await PublicKey.random();
@@ -141,6 +174,9 @@ export class PublicKeys {
   }
 
   equals(other: PublicKeys): boolean {
+    if (other instanceof PqPublicKeys) {
+      return false;
+    }
     return (
       this.npkMHash.equals(other.npkMHash) &&
       this.ivpkM.equals(other.ivpkM) &&
@@ -169,6 +205,9 @@ export class PublicKeys {
   }
 
   static fromBuffer(buffer: Buffer | BufferReader): PublicKeys {
+    if (isPq1frSelected()) {
+      return PqPublicKeys.fromBuffer(buffer);
+    }
     const reader = BufferReader.asReader(buffer);
     const npkMHash = Fr.fromBuffer(reader);
     const ivpkM = reader.readObject(PublicKey);
@@ -208,6 +247,9 @@ export class PublicKeys {
   }
 
   static fromFields(fields: Fr[] | FieldReader): PublicKeys {
+    if (isPq1frSelected()) {
+      return PqPublicKeys.fromFields(fields);
+    }
     const reader = FieldReader.asReader(fields);
     const npkMHash = reader.readField();
     const ivpkM = reader.readObject(PublicKey);
@@ -224,5 +266,119 @@ export class PublicKeys {
 
   static fromString(keys: string) {
     return PublicKeys.fromBuffer(Buffer.from(withoutHexPrefix(keys), 'hex'));
+  }
+}
+
+/** The six key hashes of a pq1-fr address preimage, in hashing order. */
+export type PqPublicKeysFields = Pick<
+  PqPublicKeys,
+  'npkMHash' | 'ivpkMHash' | 'ovpkMHash' | 'tpkMHash' | 'mspkMHash' | 'fbpkMHash'
+>;
+
+/**
+ * An account's public keys under pq1-fr (`aztec_state/pq1fr/SPEC.md` §4): six field hashes, with the incoming viewing
+ * key carried as `ivpkMHash = T253(SHA3-256(ek))` of the account's ML-KEM-768 encapsulation key instead of a Grumpkin
+ * point. `fbpkMHash` is the fallback key hash, 0 until a fallback key exists.
+ *
+ * It extends {@link PublicKeys} so that every holder of a `PublicKeys` (contract instances, complete addresses, AVM
+ * hints, the instance registry event) carries it unchanged; the static readers of `PublicKeys` (`fromBuffer`,
+ * `fromFields`, `default`, `random`) return this class when the pq1-fr protocol hash scheme is selected, and the plain
+ * object / JSON readers return it whenever the input has an `ivpkMHash` key. There is no key point, so reading
+ * `ivpkM` throws: a caller that encrypts to an address must use the recipient's ML-KEM key instead.
+ */
+export class PqPublicKeys extends PublicKeys {
+  /** `T253(SHA3-256(ek))` of the account's ML-KEM-768 encapsulation key. */
+  public readonly ivpkMHash: Fr;
+
+  public constructor(npkMHash: Fr, ivpkMHash: Fr, ovpkMHash: Fr, tpkMHash: Fr, mspkMHash: Fr, fbpkMHash: Fr) {
+    super(npkMHash, PublicKey.INFINITY, ovpkMHash, tpkMHash, mspkMHash, fbpkMHash);
+    this.ivpkMHash = ivpkMHash;
+    // Not enumerable, so JSON and msgpack carry `ivpkMHash` only.
+    Object.defineProperty(this, 'ivpkM', {
+      get: (): PublicKey => {
+        throw new Error('pq1-fr public keys have no ivpk_m point: use ivpkMHash, or the ML-KEM encapsulation key');
+      },
+      enumerable: false,
+      configurable: true,
+    });
+  }
+
+  static fromHashes(fields: PqPublicKeysFields): PqPublicKeys {
+    return new PqPublicKeys(
+      fields.npkMHash,
+      fields.ivpkMHash,
+      fields.ovpkMHash,
+      fields.tpkMHash,
+      fields.mspkMHash,
+      fields.fbpkMHash,
+    );
+  }
+
+  /** `H_PUBLIC_KEYS_HASH(npk, ivpk, ovpk, tpk, mspk, fallback)`. No special case for empty keys (SPEC §8.2). */
+  override hash(): Promise<Fr> {
+    return Promise.resolve(pq1frHash('PUBLIC_KEYS_HASH', this.toFields()));
+  }
+
+  override isEmpty() {
+    return this.toFields().every(f => f.isZero());
+  }
+
+  /** pq1-fr default public keys: six zero key hashes (SPEC §8.2), e.g. for protocol contracts. */
+  static override default(): PqPublicKeys {
+    return new PqPublicKeys(Fr.ZERO, Fr.ZERO, Fr.ZERO, Fr.ZERO, Fr.ZERO, Fr.ZERO);
+  }
+
+  static override random(): Promise<PqPublicKeys> {
+    return Promise.resolve(new PqPublicKeys(Fr.random(), Fr.random(), Fr.random(), Fr.random(), Fr.random(), Fr.ZERO));
+  }
+
+  override equals(other: PublicKeys): boolean {
+    return other instanceof PqPublicKeys && this.toFields().every((f, i) => f.equals(other.toFields()[i]));
+  }
+
+  /** Six fields, 192 bytes: `[npk, ivpk, ovpk, tpk, mspk, fallback]` hashes. */
+  override toBuffer(): Buffer {
+    return serializeToBuffer(this.toFields());
+  }
+
+  static override fromBuffer(buffer: Buffer | BufferReader): PqPublicKeys {
+    const reader = BufferReader.asReader(buffer);
+    return PqPublicKeys.fromFields(reader.readArray(6, Fr));
+  }
+
+  override toNoirStruct() {
+    /* eslint-disable camelcase */
+    return {
+      npk_m_hash: this.npkMHash,
+      ivpk_m_hash: this.ivpkMHash,
+      ovpk_m_hash: this.ovpkMHash,
+      tpk_m_hash: this.tpkMHash,
+      mspk_m_hash: this.mspkMHash,
+      fbpk_m_hash: this.fbpkMHash,
+    } as any;
+    /* eslint-enable camelcase */
+  }
+
+  /** Six fields, the hashing order; an instance (registry event) is one field shorter than with a key point. */
+  override toFields(): Fr[] {
+    return [this.npkMHash, this.ivpkMHash, this.ovpkMHash, this.tpkMHash, this.mspkMHash, this.fbpkMHash];
+  }
+
+  static override fromFields(fields: Fr[] | FieldReader): PqPublicKeys {
+    const reader = FieldReader.asReader(fields);
+    const [npkMHash, ivpkMHash, ovpkMHash, tpkMHash, mspkMHash, fbpkMHash] = reader.readFieldArray(6);
+    return new PqPublicKeys(npkMHash, ivpkMHash, ovpkMHash, tpkMHash, mspkMHash, fbpkMHash);
+  }
+
+  /** The msgpack / C++ wire shape (`avm_io.hpp`, the cdb schema): the key `ivpkMHash` replaces the point `ivpkM`. */
+  toPlainObject() {
+    return {
+      npkMHash: this.npkMHash,
+      ivpkMHash: this.ivpkMHash,
+      ovpkMHash: this.ovpkMHash,
+      tpkMHash: this.tpkMHash,
+      mspkMHash: this.mspkMHash,
+      fbpkMHash: this.fbpkMHash,
+    };
   }
 }

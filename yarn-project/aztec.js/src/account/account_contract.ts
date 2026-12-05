@@ -4,7 +4,7 @@ import type { ContractArtifact } from '@aztec-labs/stdlib/abi';
 import type { AztecAddress } from '@aztec-labs/stdlib/aztec-address';
 import type { CompleteAddress } from '@aztec-labs/stdlib/contract';
 import { getContractInstanceFromInstantiationParams } from '@aztec-labs/stdlib/contract';
-import { deriveKeys } from '@aztec-labs/stdlib/keys';
+import { deriveAccountPublicKeys } from '@aztec-labs/stdlib/keys';
 
 import type { Account } from './account.js';
 
@@ -63,7 +63,7 @@ export async function getAccountContractAddress(
   salt: Fr,
   immutablesHash?: Fr,
 ): Promise<AztecAddress> {
-  const { publicKeys } = await deriveKeys(secret);
+  const publicKeys = await deriveAccountPublicKeys(secret);
   const { constructorName, constructorArgs } = (await accountContract.getInitializationFunctionAndArgs()) ?? {
     constructorName: undefined,
     constructorArgs: undefined,
