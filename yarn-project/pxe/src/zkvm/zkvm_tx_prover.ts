@@ -18,6 +18,7 @@ import type { BlockHeader, PrivateExecutionResult, TxExecutionRequest } from '@a
 import { Buffer } from 'buffer';
 
 import type { ZkVmStatementVersion } from '../config/index.js';
+import type { ZkVmPxeContext } from './pxe_host_api.js';
 
 /** A VM cell: an F128 element as an integer in [0, 2^128). A BN254 value is two cells (lo, hi). */
 export type ZkVmCell = bigint;
@@ -40,13 +41,14 @@ export const ZKVM_ORACLES_V0 = [
 /** A host-call name: one of {@link ZKVM_ORACLES_V0}, or prover advice (`zkvm_adv_*`). */
 export type ZkVmOracleName = (typeof ZKVM_ORACLES_V0)[number] | `zkvm_adv_${string}`;
 
-/** Answers the guest's host calls (hint_host) during execute. Synchronous in host-call ABI v0. */
+/** Answers the guest's host calls (hint_host) during execute. Synchronous (host-call ABI v0 to v3). */
 export interface ZkVmHostCallbacks {
   /**
    * Returns exactly `replyLen` cells for `oracle(args)`, or throws to abort execution. The package passes the name as
-   * a plain string; an implementation refuses names outside {@link ZkVmOracleName}.
+   * a plain string; an implementation refuses names outside {@link ZkVmOracleName}. `phase` (host-call ABI 3) is the
+   * execution phase asking: `ACVM` or `VM`.
    */
-  call(oracle: string, args: ZkVmCell[], replyLen: number): ZkVmCell[];
+  call(oracle: string, args: ZkVmCell[], replyLen: number, phase?: 'ACVM' | 'VM'): ZkVmCell[];
 }
 
 /** Whether `name` is a host call of ABI v0. */
@@ -107,6 +109,12 @@ export interface ZkVmTxHostSession extends ZkVmHostCallbacks {
    * header, from which the v3 statement the guest commits to is built (`leanVmStatementV3FromKernel`).
    */
   statementV3?(): ZkVmStatementV3Input;
+  /**
+   * Prefetch for a session over async stores: runs `run` (an execute of the tx program against the given callbacks)
+   * until every host call is answered from prefetched data. The prover calls it before the execute it proves, which
+   * the session then answers synchronously.
+   */
+  prepare?(run: (host: ZkVmHostCallbacks) => unknown): Promise<unknown>;
 }
 
 /** What a host session gives for a v3 statement. */
@@ -127,6 +135,8 @@ export interface ZkVmTxHostFactory {
     txRequest: TxExecutionRequest;
     privateExecutionResult: PrivateExecutionResult;
     anchorBlockHeader: BlockHeader;
+    /** The PXE's stores, key store and node client, for a host that answers from the PXE itself. */
+    pxe?: ZkVmPxeContext;
   }): Promise<ZkVmTxHostSession>;
 }
 
@@ -184,6 +194,9 @@ export class ZkVmPackageTxProver implements ZkVmTxProver {
     const { proved, statementBytes, publicInput } = this.statementOf(host);
 
     const executeTimer = new Timer();
+    if (host.prepare) {
+      await host.prepare(callbacks => this.zkvm.execute(program, publicInput, callbacks));
+    }
     const { tape, cycles } = this.zkvm.execute(program, publicInput, host);
     const execute = executeTimer.ms();
 
