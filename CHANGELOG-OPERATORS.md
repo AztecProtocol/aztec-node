@@ -36,6 +36,8 @@ setting it starts with the default of 30s rather than the value it was given.
 
 A node can verify leanVM tx proofs instead of Chonk proofs. Set `LEANVM_VERIFIER_ADDON` to the native addon built from leanVM-bake `crates/node_verifier_napi`, and `LEANVM_PROGRAMS_FILE` to a JSON list of the tx programs it accepts (`[{ "source": "tx.py", "classes": [1, 2], "expectedId": "0x..." }]`). `LEANVM_STATEMENT_BINDING` is `strict` (default) or `digest-only` (tests only). With these set, the program set replaces the VK tree root in the p2p version, so the node only peers with nodes accepting the same programs. The node refuses to start if any `BAKE_*` variable is set. The gossip and req/resp tx size limit rises from 512 KB to 1 MB. Statements may be v1a or v2 (VM rev 4: 12 effect-group chains, which the node rebuilds from the tx). `LEANVM_KEYS` picks the v2 key set: `v1` (default) or `fr1` for pq1-fr programs. A program with a non-empty `classes` list is loaded as its size-class build (leanVM-bake node_verifier: the bytecode padded to hold the class filler gadget), the build a size-class proof is made from, so its program id (and `expectedId`) is that build's; set `minLog` to the padding the PXE uses (`PXE_ZKVM_MIN_LOG`).
 
+Under a size-class policy, `expectedId` must be the classed program id (the id of the classed build, leanVM-bake `zkvm_host::compile_classed`), not the plain build's.
+
 **Migration:** none for a node that does not set `LEANVM_VERIFIER_ADDON`, apart from the larger tx size limit.
 
 ### `P2P_MAX_PENDING_TX_BYTES`: byte cap on the pending tx pool
