@@ -8,12 +8,12 @@ use aztec::{
         GET_NON_INTERACTIVE_HANDSHAKES_SELECTOR, INTERACTIVE_HANDSHAKE_SELECTOR, MAX_HANDSHAKES_PER_PAGE,
         NON_INTERACTIVE_HANDSHAKE_SELECTOR, VALIDATE_HANDSHAKE_SELECTOR,
     },
-    messages::encryption::pq1_notes::pq1_handshake_app_secret,
+    messages::encryption::pq1_notes::{pq1_handshake_app_secret, pq1_handshake_raw_tag},
     protocol::{
         address::AztecAddress,
         constants::{DOM_SEP__NON_INTERACTIVE_HANDSHAKE_LOG_TAG, PRIVATE_LOG_SIZE_IN_FIELDS},
         hash::{compute_log_tag, compute_siloed_private_log_first_field},
-        traits::{FromField, ToField},
+        traits::FromField,
     },
     test::helpers::{test_environment::{CallPrivateOptions, ExecuteUtilityOptions, TestEnvironment}, txe_oracles},
 };
@@ -134,7 +134,7 @@ unconstrained fn two_senders_to_same_recipient_share_tag() {
     assert_eq(logs_second.len(), 2);
 
     let raw_tag = compute_log_tag(
-        recipient.to_field(),
+        pq1_handshake_raw_tag(recipient, 0),
         DOM_SEP__NON_INTERACTIVE_HANDSHAKE_LOG_TAG,
     );
     let expected_siloed_tag = compute_siloed_private_log_first_field(registry_address, raw_tag);
@@ -165,7 +165,7 @@ unconstrained fn rehandshake_replaces_previous_secret_and_returns_latest() {
     assert_eq(logs_second.len(), 2);
 
     let raw_tag = compute_log_tag(
-        recipient.to_field(),
+        pq1_handshake_raw_tag(recipient, 0),
         DOM_SEP__NON_INTERACTIVE_HANDSHAKE_LOG_TAG,
     );
     let expected_siloed_tag = compute_siloed_private_log_first_field(registry_address, raw_tag);
@@ -223,11 +223,11 @@ unconstrained fn different_recipients_have_different_tags() {
     assert_eq(logs_b.len(), 2);
 
     let tag_a = compute_log_tag(
-        recipient_a.to_field(),
+        pq1_handshake_raw_tag(recipient_a, 0),
         DOM_SEP__NON_INTERACTIVE_HANDSHAKE_LOG_TAG,
     );
     let tag_b = compute_log_tag(
-        recipient_b.to_field(),
+        pq1_handshake_raw_tag(recipient_b, 0),
         DOM_SEP__NON_INTERACTIVE_HANDSHAKE_LOG_TAG,
     );
     assert(tag_a != tag_b, "recipient-keyed tags must differ");

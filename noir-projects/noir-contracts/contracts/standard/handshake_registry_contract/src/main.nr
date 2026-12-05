@@ -43,8 +43,8 @@ pub contract HandshakeRegistry {
             },
             encryption::pq1_notes::{
                 MLKEM768_CIPHERTEXT_SIZE_IN_FIELDS, PQ1_HANDSHAKE_LOGS, pq1_assert_canonical_ciphertext,
-                pq1_ciphertext_hash, pq1_handshake_log_payloads, pq1_handshake_nullifier, pq1_mlkem_encapsulate,
-                pq1_pair_secret,
+                pq1_ciphertext_hash, pq1_handshake_log_payloads, pq1_handshake_nullifier, pq1_handshake_raw_tag,
+                pq1_mlkem_encapsulate, pq1_pair_secret,
             },
         },
         oracle::{random::random, resolve_custom_request::resolve_custom_request},
@@ -206,16 +206,17 @@ pub contract HandshakeRegistry {
     }
 
     /// Emits the handshake for the recipient's discovery: the ML-KEM ciphertext (it reveals nothing without the
-    /// recipient's decapsulation key) across PQ1_HANDSHAKE_LOGS logs under the recipient-keyed tag, each masked with
-    /// a recipient-keyed keystream (see [`pq1_handshake_log_payloads`]).
+    /// recipient's decapsulation key) across PQ1_HANDSHAKE_LOGS logs, each masked with a recipient-keyed keystream
+    /// (see [`pq1_handshake_log_payloads`]). Log `j` has its own recipient-keyed tag (as PostQuantumPublicKeyRegistry
+    /// tags chunk `i` of an account's key by `(account, i)`), so a handshake tx does not carry one tag three times.
     #[internal("private")]
     fn _emit_handshake_logs(recipient: AztecAddress, h_ct: Field, ct: [Field; MLKEM768_CIPHERTEXT_SIZE_IN_FIELDS]) {
-        let log_tag = compute_log_tag(
-            recipient.to_field(),
-            DOM_SEP__NON_INTERACTIVE_HANDSHAKE_LOG_TAG,
-        );
         let payloads = pq1_handshake_log_payloads(recipient, h_ct, ct);
         for j in 0..PQ1_HANDSHAKE_LOGS {
+            let log_tag = compute_log_tag(
+                pq1_handshake_raw_tag(recipient, j),
+                DOM_SEP__NON_INTERACTIVE_HANDSHAKE_LOG_TAG,
+            );
             self.context.emit_private_log_unsafe(log_tag, BoundedVec::from_array(payloads[j]));
         }
     }

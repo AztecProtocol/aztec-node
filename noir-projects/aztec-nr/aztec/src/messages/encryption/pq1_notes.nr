@@ -19,7 +19,9 @@
 //!   H_ct    = H_PQ_CT(ct as 36 Fields, Aztec's 31-byte chunk encoding, constrained canonical)
 //!   S       = H_PQ_PAIR(K_lo, K_hi, H_ct, recipient)
 //!   S_app   = H_PQ_APP(S, app)
-//!   nullifier H_PQ_HS_NULLIFIER(S); three logs [j, H_ct, ct chunk j] + ks(H_PQ_HS_MASK(recipient), 15j + i)
+//!   nullifier H_PQ_HS_NULLIFIER(S); three logs [j, H_ct, ct chunk j] + hks(H_PQ_HS_MASK(recipient), 15j + i),
+//!   log j under its own tag H_NON_INTERACTIVE_HANDSHAKE_LOG_TAG(H_PQ_HS_TAG(recipient, j)); hks is the keystream
+//!   construction under PQ_HS_KS
 //!
 //! The encapsulation is not proven, so a handshake secret only backs unconstrained delivery.
 
@@ -34,6 +36,8 @@ pub global PQ1_KEY_PQ_KS: [Field; 2] = [0x12a5179b1afe3d467cc1e8bfc4ea943e, 0xf9
 pub global PQ1_KEY_PQ_MAC: [Field; 2] = [0x146bc64e31ee543f2971511ccc0b1a54, 0x8657deb131a099b64c28e09081d68bfe]; // BLAKE3("aztec-pq/fr1/PQ_MAC")
 pub global PQ1_KEY_PQ_HS_NULLIFIER: [Field; 2] = [0x9ccfc2f29b8dd2d815568af87dc0b388, 0xee81d2b6221899504ef64f2656343348]; // BLAKE3("aztec-pq/fr1/PQ_HS_NULLIFIER")
 pub global PQ1_KEY_PQ_HS_MASK: [Field; 2] = [0xeb3ba1f3397fd626b16b295c88441053, 0xdab24e3ce18104d83520bed21af7b9ed]; // BLAKE3("aztec-pq/fr1/PQ_HS_MASK")
+pub global PQ1_KEY_PQ_HS_KS: [Field; 2] = [0x2ea20b3711a2a2ea634c3281311357a4, 0xc806e5d21443b430ae1601e18605d3b0]; // BLAKE3("aztec-pq/fr1/PQ_HS_KS")
+pub global PQ1_KEY_PQ_HS_TAG: [Field; 2] = [0x0a481d7105b44c8a69bc82c4c96639ae, 0xd11b3d5343dc7208467e5d3c4891e724]; // BLAKE3("aztec-pq/fr1/PQ_HS_TAG")
 
 /// ML-KEM-768 ciphertext size in bytes and in Fields (one per 31-byte chunk).
 pub global MLKEM768_CIPHERTEXT_SIZE_IN_BYTES: u32 = 1088;
@@ -172,14 +176,30 @@ pub fn pq1_handshake_nullifier(s: Field) -> Field {
 }
 
 /// The key of the handshake log masks to `recipient`: `k_m = H_PQ_HS_MASK(recipient)`.
+/// Handshake keystream word `i`: the message keystream's construction in its own domain PQ_HS_KS, so handshake masks
+/// and message keystreams are separate structurally, not only by key.
+pub fn pq1_handshake_keystream(k: Field, i: u32) -> Field {
+    let lo = pq1_fr_hash(PQ1_KEY_PQ_HS_KS, [k, (2 * i) as Field]);
+    let hi = pq1_fr_hash(PQ1_KEY_PQ_HS_KS, [k, (2 * i + 1) as Field]);
+    lo + hi * TWO_POW_128
+}
+
+/// The raw tag of handshake log `j` to `recipient`. The registry emits log `j` under
+/// `compute_log_tag(raw, DOM_SEP__NON_INTERACTIVE_HANDSHAKE_LOG_TAG)`, so the logs of one handshake have unrelated
+/// tags.
+pub fn pq1_handshake_raw_tag(recipient: AztecAddress, j: u32) -> Field {
+    pq1_fr_hash(PQ1_KEY_PQ_HS_TAG, [recipient.to_field(), j as Field])
+}
+
 pub fn pq1_handshake_mask_key(recipient: AztecAddress) -> Field {
     pq1_fr_hash(PQ1_KEY_PQ_HS_MASK, [recipient.to_field()])
 }
 
 /// Mask word `index` of the handshake logs to `recipient`: keystream word `index` under `k_m` (the message
-/// keystream's construction, so masked words are within ~2^-127 of uniform mod r, like message ciphertext words).
+/// keystream's construction in the PQ_HS_KS domain, so masked words are within ~2^-127 of uniform mod r, like message
+/// ciphertext words).
 pub fn pq1_handshake_mask(recipient: AztecAddress, index: u32) -> Field {
-    pq1_keystream(pq1_handshake_mask_key(recipient), index)
+    pq1_handshake_keystream(pq1_handshake_mask_key(recipient), index)
 }
 
 /// The masked payloads of the handshake logs: log `j` carries `[j, H_ct, ct_{13j}..ct_{13j+12}]` (zero-padded),
@@ -203,7 +223,7 @@ pub fn pq1_handshake_log_payloads(
             }
         }
         for i in 0..PQ1_HANDSHAKE_LOG_LEN {
-            out[j][i] = payload[i] + pq1_keystream(mask_key, PQ1_HANDSHAKE_LOG_LEN * j + i);
+            out[j][i] = payload[i] + pq1_handshake_keystream(mask_key, PQ1_HANDSHAKE_LOG_LEN * j + i);
         }
     }
     out
@@ -221,10 +241,10 @@ pub unconstrained fn pq1_unmask_handshake_log<let N: u32>(
         for j in 0..PQ1_HANDSHAKE_LOGS {
             if result.is_none() {
                 let base = PQ1_HANDSHAKE_LOG_LEN * j;
-                if masked.get(0) - pq1_keystream(mask_key, base) == j as Field {
+                if masked.get(0) - pq1_handshake_keystream(mask_key, base) == j as Field {
                     let mut payload = [0; PQ1_HANDSHAKE_LOG_LEN];
                     for i in 0..PQ1_HANDSHAKE_LOG_LEN {
-                        payload[i] = masked.get(i) - pq1_keystream(mask_key, base + i);
+                        payload[i] = masked.get(i) - pq1_handshake_keystream(mask_key, base + i);
                     }
                     result = Option::some((j, payload));
                 }
@@ -318,6 +338,7 @@ mod test {
     use super::{
         MLKEM768_CIPHERTEXT_SIZE_IN_FIELDS, pq1_app_secret, pq1_assert_canonical_ciphertext, pq1_ciphertext_hash,
         pq1_decrypt, pq1_encrypt_with_salt, pq1_handshake_log_payloads, pq1_handshake_mask, pq1_handshake_mask_key,
+        pq1_handshake_raw_tag,
         pq1_handshake_nullifier, pq1_is_canonical_ciphertext, pq1_keystream, pq1_mac_mask, pq1_message_key,
         pq1_pair_secret, pq1_unmask_handshake_log,
         PQ1_HANDSHAKE_LOGS, PQ1_MESSAGE_CIPHERTEXT_LEN, TWO_POW_248,
@@ -396,11 +417,14 @@ mod test {
         let recipient = AztecAddress::from_field(HS_RECIPIENT);
         assert_eq(pq1_handshake_nullifier(0x1f19ff29cc218be41bc4d3141d120d1cd5c1f9486bc58ff48c1b26914537b63d), 0x0223ea1c8e7dd3bfbfc60740847eb0c8ebb66381adfaafd597f3d8427bc26e20);
         assert_eq(pq1_handshake_mask_key(recipient), 0x1c8c5e7a4aefcce548dccf16cc712d4bc9b79e0110111d28023dc1d4aec1ae13);
-        assert_eq(pq1_handshake_mask(recipient, 0), 0x24d3babcad01b0a5092fc35f48bf08f196e6ed63e14f4f878fdfac5eed82e0bf);
-        assert_eq(pq1_handshake_mask(recipient, 44), 0x1f0c62bdda1711a9fa5d94aecdcd4d7c6c558de0be0668bc74770b482854123e);
+        assert_eq(pq1_handshake_mask(recipient, 0), 0x2effd36d1d8c002741c3c489081546b89dca107f37fe7b4202551562580decbc);
+        assert_eq(pq1_handshake_mask(recipient, 44), 0x08d17d781f56041909964fc15057c476be4d48f50c8b2df3412757e7f637ee65);
+        assert_eq(pq1_handshake_raw_tag(recipient, 0), 0x041874b40cceaf1e5b18a8e6967cf80192cb60b50b97fe293d1cc43723af814a);
+        assert_eq(pq1_handshake_raw_tag(recipient, 1), 0x0194f25d886f9d5b7aa2077d25656e2a187e58541a8a7cc1524b4c43dab51771);
+        assert_eq(pq1_handshake_raw_tag(recipient, 2), 0x0a3797660dc1b2e489c6df167c305842b8b5eaf26fb00b0dbed7c800096d618b);
         let h_ct = pq1_ciphertext_hash(HS_CT);
         let logs = pq1_handshake_log_payloads(recipient, h_ct, HS_CT);
-        assert_eq(logs, [[0x24d3babcad01b0a5092fc35f48bf08f196e6ed63e14f4f878fdfac5eed82e0bf, 0x2203b4bd830ff6a10bb4de76728678ff7570b659129eb94ac60dd152377c940f, 0x263f6de363ccaa461b3ebd0f2913f192d160b8c8ced750ba4305de1cc4cd9613, 0x0ed0e0c7f26ce03ee306c304c3a7bff49c7743f5b7d8ba683da1d2ef400c5765, 0x06c5699fc4458baf84f3ec540e79f8805063b3375533629ecff5f77777897420, 0x0d918437d8e47037d9232cf20910f0878a40f769b65063adfd75e58e3541ad31, 0x30602ea448b0f901f661f4ef0d1086b855ff443b31b9363e0efdeb22aa8f5697, 0x26397db1d5f8b32eca7f036fa26b63793dfe416020fc9136b4a06c4c905810e5, 0x1b2a94bc4b75759e66134bcd1149f2e3e88435aa065127712b3bed7936289ae0, 0x25d1834b4b384fb110a67944ae7cedd3be700d78ed11c1d088d7073ce421a0d7, 0x260f9771c180b306a8907f465c086d50e6025057b2d2dee4b24c7282050a2d34, 0x1dedd5373543b33cc10c2679f57827078655402316933b4dc4abcf30fc964ebe, 0x2b204a9a80d2b1c025645cbd978a2594470293584776f12ec618c23f8c4dea25, 0x258976f6cb127265f0c3514a21898672d7878af1a25b7e4ca582ac62d00dce83, 0x2a4ba23c0634d5fa255733a0daf7343a8bbab67f4be5119ff9164aaf2df4e89f], [0x0db84e5af8f68cb43d294d3ca1f9b7757a1c3ab87b09567a56e05c0aa10c2f73, 0x0c0b346aedefc9ad81244a3573ebdd0ee77df9153710ab6d5710cea5839bf519, 0x262bb6c6b0073eb5f4a82641f6627e85cc0fc49d40728e44d4e3118307721d36, 0x2c04a4ca548fb4c9cf08b63e8a18cf5d1cf649656b9c3c001ed8a13e41d2931d, 0x1e03cc837b319dc3ebdf1db2812abfa3f36f916aa5b66bb58e3d758de9c3c640, 0x2ddf777f75b4190fe8e000636db54d49bb83b4f84e84a2e116c6e7dd50e259e0, 0x2a2e27a3f6c16eebec44fca158ed45d5c0e3803cf8e0ea562577ae10050d68fa, 0x2b1b7a32651383bc6a0f7e806459a63df9772f2bd5204fe1d61735f635c534d2, 0x2f59d5014f28e24cf89ecb1a2ad769c066328b3d59833aff36a2e0e130e562b8, 0x2473523d49dd8b0db67e66440c44fda3741abab525199e7df8de910694810076, 0x12b80adb0a46a0edf9c85d2cdad1ec47d1c8a4d32c81175287e37ae9869061e3, 0x02ffe35e6070c60bfd8d90811191e11aaa3db033dd7210f471a166303590c87a, 0x13b703ae0f919a2bb1cbbc3701bfc5cc019e8d0923bbe06caa75f7a528123ec2, 0x09ba538d1a8b19c76b984fab06cf8a839161ad3a150823a20a35c29396c63ccf, 0x26548de7521710f87d752204e0b479fdda5686b4c6919e956232a5bca4dfbdb6], [0x1f3bde06346c7f834a5f4b87cfd4412873bc7c59c3ffd41b4597891e2af76370, 0x2361ccc1f9422c91e05c3d97611b948d982e7f52985495860f9d640b0893fd9d, 0x184307c94e07e5a5fea7497fa6f01bd4f010e8eff7700cf8d27c242bc31772ec, 0x299d53b2f6bcfcada9d066d614bc6ff59c43684a39178cc15f2dc71b06e04fbe, 0x0ce43b30afc1e79c228f9f78006dd9dc08ddbb966562b5b78750cccdb2dae323, 0x250593694df1fb1ddcb0704092835dd85656720c723f770e7b3d895e481e4473, 0x20e425ca2056708886da7fde2d1fb9984de73891fecb0a78cefb3ec238210467, 0x24782f89cde17e9fb7eae48b4f3389e246a2c3c9e8d4e4290439810cf2d81a0c, 0x0993e22b1d329b865916e28fd25328faa5bcef789b34c8eae83eb241b13157eb, 0x28de89b88a085fad8c460a3d0f32fc065677fc53803c1daf668d20571b24c157, 0x07bfda6a0e3f061f5ba059ae38cf71e3da047ca407e3900897e413de6d558483, 0x12ea73c518447409e43b44fcb14ec8f1e1ff9d2f7ef4336a3227a04818e1273e, 0x141a12b1a16490c77f150e67f9e1ec77fb2bf852cddb1570a15e721de6c840ab, 0x13dd5f6b52df23537eda6d7fee64b965cd7a18cb65bdab2868e31411053226e1, 0x1f0c62bdda1711a9fa5d94aecdcd4d7c6c558de0be0668bc74770b482854123e]]);
+        assert_eq(logs, [[0x2effd36d1d8c002741c3c489081546b89dca107f37fe7b4202551562580decbc, 0x20eabd5a339a8f411955d5047f955cfbcb156df1a48f9a9a0332b5b0155c468f, 0x0770b80f50828c4cc89d23ec5b078980969e44330c49af87105108566b43c4e1, 0x026985020e06e2502c15c1f41df3cfb7267b17d143e6938d2e872b694208cbe0, 0x2c30e5f7dcf1c429c3816fe8f9840be0d655e55d9d2ee43cebbc695207453198, 0x2bc517c95497376dcd4decbe7f7e5f5121bf743b0b3b75573efbbc8cf0a8ad95, 0x1bcf8dd4307967e804d6ed8c04959e28a54c8428222656389658d6d90b92e393, 0x085dc5c6814dc31a40aca06acf74635f95e932e0d51433d00a1b85aa3a5be0d8, 0x08df884ac0cf31e05364a944f803c354daaac707f3589c0b87b752ad2c1e888f, 0x12418c124bd0ca009a759776f8df7f28acdb1bd5654744f7fc92034f0f26cea6, 0x003dff30b79a3b5c0d57d47584d01f604e2689be5ac56853d0ffff0e5a98ce5e, 0x0919115450e90faf4c2aa20d7c11dbb6d9f3a5a651261947d4d4c0552fa1e5c5, 0x1698576b449bf54b5ee850aea1048d27ae57728c8052b3a3a316c971eb77c2f0, 0x1237e88d2357d8f86c52290e5c40c73ecd3d2d621c171405806216a16f07ab18, 0x0d553a07c37e2a76936c3cc69231c06368728197b47b9781cc90e0f5ec38040c], [0x0e09a15da10affda95a1bd1536ab2427949cbd417199f9be928ea55eff71e495, 0x2ee513a64f42cbd70db065c1e95128f5dbd280b2509a42a3253f373332e36b44, 0x104a1aa9d241d37e37425cad015b8a2f6b46d61207ce7f67501b148d16a7c263, 0x090fd0568ef4d1ed777c4acf9eea4440e8f10d1f53ec2c61b75732e3c47e9b20, 0x2b542ae989eb202e137e3e25c3de291ae00924652c07304f994d5227e09bc51b, 0x1afe679aea0b8feb1f1d41889183b707291ed0a44ad91d57504eb1396bf2387f, 0x119954e485978071328f4eb4b9608f4376bb07f90cbd6b98270c588f3d66cc3f, 0x2602d7efadb1fb7f219533b02c6ab5ba636046cd18821d408889cb97a5812e07, 0x0f8b9fb8d547bc65d3040556e3ce119379b7dcdb04f2ebed77f8c00b037a5f47, 0x2960bbd3cadb273d36f7ab7b6ba29e2fbba294395244a554b3a0889cd4cb598b, 0x2b1f303510cdca4eb0ce06f876a9562e08f11892a26477e118a2bba8b874a0b0, 0x2220687f31bf6d4b1f577e90c6ad14e34ee1c906bdcb25112421d3d48838388c, 0x13808a7f1711bc939addd57e6394a6e2d29c0c255698cab3e63f84f9ec5e308d, 0x29683cac796a25dd38200855817959a0e3c58afe7d5118bf2a184741790246cc, 0x00d78c3cc9255a158ac761d10bf3cfcd0ee745aa8e521168a5d2a328cd798b03], [0x23a172ff25b24ffdc3b3f6f1455b05bb28c82f37a6069145a72dd2b2a7cd2fa8, 0x19674e1a37e962b80e11f2af142f7e434c36f9f41e28835fcd19a58481880000, 0x2c2d72d1a8db50b4ad8ac2b9d5b6963b3e92d3de213cb9dd6cb27b2173943f72, 0x1173d68eef31f54a0451cd27c139a2f14e20a8e3451d6620db12c779f1159c1e, 0x28ac933b8fda8d80dc1ee06047edaca187fd44008413db16d67baf10a119bf42, 0x13ddd5354f062d90a0f79c70c45da1c6bf8c86391e7e6e994922bba1ae608a1e, 0x048150f3099358cfb92b7f6235560588ff127e13fec49f89a616953039c31d2c, 0x013b2bae20189fac44b9b9fd85c13d8a2190c4c347935cefcf6b95ebc3ceaa08, 0x0d6401fad34f1ebcfd00b330f22f8311b4719b99db23846ed7b455c4f0615e04, 0x1989b02f7b5472c1469a7f384e6942018c8bfa604e54ec8601472eacc22d6267, 0x21717464a0b8c3c49e4e2413f2b7746de67247043dfe96e2eab8effde134f457, 0x18809ed5486003a5729417ab44ed1b5128a5e7793342bc0d262f62ff90faf410, 0x0def88d6024ec5dffde0a057b5428e77ff48bd6be7b3eb1d065c4639fe61c0f7, 0x172f354ef7c0e03ef7e9a8624c5110023096278ac7d15e8ccde404e27aaa2755, 0x08d17d781f56041909964fc15057c476be4d48f50c8b2df3412757e7f637ee65]]);
         let bodies = [[0x0000000000000000000000000000000000000000000000000000000000000000, 0x19b0fade3d0bd6d3f98fc725cb1457e679b9c5c0dda6069d5cc5761bae67e987, 0x00695a60d9c79f08343ed9ff5802582063c2ca3a648e543d924affbb39ef4de6, 0x0056591f0d7689e6626be7ea7fedaf134e2c27c6797c73a5edaf16808f141c8a, 0x00fcf31614e8ab665379573e4d0a2037cbf776048167ba53576001a2596402cf, 0x0024b5d45362bc893ceaef3599f76b10812e626002e66db5c5b0f2b9a7080e32, 0x00db68dcc8d04c24f8461a58bb7e47efe670d740ad8af9820033845ef5f880f2, 0x006f0e00adb2abef876f5270477ebbb02de6787ce72ca8785fb181f46c3ff7ae, 0x003787c25c68ccceefb3551875b9d77c4d439b6050eb382aacf9e744227e8c46, 0x00e0a9a55838ea7034f5b4bcb61f1023a80186e795f4b3d8ae93988994224fa2, 0x00d83e21711670da01e2b3e272f81616c0bc88cc46f641d16e0d0c0924cf4a4a, 0x005c1a9128c226d4918aa39bef94199dfffa33876ef0bfa0d9560d25f5ba0806, 0x008d5271f32d2f9d88bcf53c7dcf811a8d5efe617f5e05700d3478d3cb793252, 0x008d1bceb240198a4cf8752caea3d387f00759a1356b7a5bf1838d26c3573e92, 0x00e69f0f57c06e8c25459eb83e12cdd75f541a81ce710eafce2984783f30e37b], [0x0000000000000000000000000000000000000000000000000000000000000001, 0x19b0fade3d0bd6d3f98fc725cb1457e679b9c5c0dda6069d5cc5761bae67e987, 0x00327ff93b72297c6cd8c78c185ad53864952069d7d6c3bc633ae5e1a5925855, 0x00df0b7e714bbde245f68822e0950c23c96d6111753a6ed0c46cce437f53b6bb, 0x00708c1a3e25979733198d9879e3237e769471f922e579f37cfd641d29bdcfdb, 0x00aa81edae09aeb046366e0376d04282d17778a8d54774e8c9be3c822b1e90cd, 0x008895abc1db8951b7687f63fee50ec43faf23730b15189e7c982b22d896a972, 0x00da3c2ee529bb5fe63630c9c2ddfb9d1e4263a3d49af2832053d97efa2bd178, 0x002f25d7b864d6fb3708bfb9d4bc6c2cc6458d4f1459995db387e8b503825a44, 0x0096c735252aa630a1bcaa7a2674727396dcaf67030b53473951651dc26c2247, 0x006bfd11d33206af0ff035ed035e34716c905e8ddf043a4cdae145238d8f612d, 0x00bcb75e879653bb9e2657dab58b944ff34f977fe15ce907f6814a5f92338774, 0x00e6f2ab5257d24917decdd158c6d4594189f42a9b7fa9159a8af6aa825ba904, 0x00654e08c894901298ffb27239ddea8283dd45b876036c0aecf03583ba444529, 0x00757444c857fff6e4f8ed48f8a180adea54979a678f16dc6ac8edcc8e72ed08], [0x0000000000000000000000000000000000000000000000000000000000000002, 0x19b0fade3d0bd6d3f98fc725cb1457e679b9c5c0dda6069d5cc5761bae67e987, 0x00e96082f0ff4520dc635d4a846a3026fd86a48b1297e0cdfc06008793e783bd, 0x00e1c3fc6a71871e66b1feb560495817aabbdc59f0149f3e76add9b5bd6ce347, 0x0034de7593ed607efb84c6e732960c744c908a9cb8947375a55b55fa2f0cd674, 0x002b75c10f65522d3844bed9b05bd441bbbea17cfbabdaef9847a0edd9c8329a, 0x00762e34e5396014d88b4d344f250aaddefd917bb2120d1169c79cb09f59bad2, 0x001850752c1099fff98b71bcdaab76f7063323e78faa521cd243f74ddc7f7775, 0x00aa79960622e13580a6831e69bb7f2321d141d35da88317719078d4db319f30, 0x008594c26836503f62362c40005022937c1298a928c040879661349a7b5362d0, 0x00a75f2893b97a2600d5337239a70a6b64a457e6dfd5c74d462e7e790bb9ef3c, 0x00ee146100000000000000000000000000000000000000000000000000000000, 0x0000000000000000000000000000000000000000000000000000000000000000, 0x0000000000000000000000000000000000000000000000000000000000000000, 0x0000000000000000000000000000000000000000000000000000000000000000]];
         let other = AztecAddress::from_field(HS_RECIPIENT + 1);
         for j in 0..PQ1_HANDSHAKE_LOGS {
