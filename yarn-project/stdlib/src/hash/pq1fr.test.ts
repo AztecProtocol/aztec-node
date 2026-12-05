@@ -1,4 +1,5 @@
 import {
+  PQ1FR_DOMAINS,
   PQ1FR_INF,
   PQ1FR_MASK,
   PQ1FR_PREFIX,
@@ -116,7 +117,9 @@ describe('pq1-fr', () => {
   });
 
   it('every domain key', () => {
-    expect(Object.keys(V.keys).length).toBe(35);
+    // the vectors name every domain the TS table has, and no other
+    expect(Object.keys(V.keys).sort()).toEqual(Object.keys(PQ1FR_DOMAINS).sort());
+    expect(Object.keys(V.keys).length).toBe(40);
     for (const [domain, key] of Object.entries(V.keys)) {
       expect([domain, toHex(pq1frKey(domain as Pq1frDomain))]).toEqual([domain, key]);
     }
@@ -137,8 +140,8 @@ describe('pq1-fr', () => {
       }
     }
     // the H list covers every domain, an empty args list, a two-chunk args list and a tail-sentinel nullifier leaf
-    expect(new Set(V.H.map(h => h.domain)).size).toBe(35);
-    expect(V.H.length).toBe(38);
+    expect(new Set(V.H.map(h => h.domain)).size).toBe(40);
+    expect(V.H.length).toBe(43);
   });
 
   it('rejects non-canonical inputs and wrong arities', () => {

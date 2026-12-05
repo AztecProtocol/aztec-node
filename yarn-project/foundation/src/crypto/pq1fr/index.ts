@@ -33,6 +33,7 @@ export const PQ1FR_DOMAINS = {
   NULLIFIER_NODE: 2,
   PUBLIC_DATA_NODE: 2,
   L1_TO_L2_NODE: 2,
+  VALIDATED_CLASS_NODE: 2, // SPEC rev 2 §7.7: validated-class tree (depth 20, leaf = class_id)
   // indexed leaves
   NULLIFIER_LEAF: 3, // (nullifier, next_nullifier, next_index)
   PUBLIC_DATA_LEAF: 4, // (slot, value, next_slot, next_index)
@@ -70,6 +71,12 @@ export const PQ1FR_DOMAINS = {
   AUTHWIT_INNER: undefined,
   AUTHWIT_OUTER: 4, // (consumer, chain_id, version, inner_hash)
   SECRET_HASH: 1,
+  APP_HASH: undefined, // SPEC rev 4 §9.1: app-level separator-less poseidon2_hash sites
+  // SPEC rev 2 §7.2-7.3
+  PUBLIC_CALLDATA: undefined, // Turbo's public calldata hash; never shared with FUNCTION_ARGS
+  CONTRACT_CLASS_LOG_HASH: undefined, // (log header fields.., payload digest)
+  // SPEC rev 3 §8.3 (H5)
+  PROTOCOL_CONTRACTS: 11, // the MAX_PROTOCOL_CONTRACTS derived addresses; slot i = magic address i + 1
 } as const satisfies Record<string, number | undefined>;
 
 /** A pq1-fr domain name. */
@@ -81,7 +88,13 @@ const EMPTY_IS_ZERO: ReadonlySet<Pq1frDomain> = new Set<Pq1frDomain>(['FUNCTION_
 export const PQ1FR_KEY_KIND = { NSK: 1, OVSK: 2, TSK: 3, MSSK: 4, MLKEM_SEED: 5 } as const;
 
 /** Tree heights the vectors use (Aztec's), and the private function tree height. */
-export const PQ1FR_TREE_HEIGHT = { NOTE_HASH: 42, NULLIFIER: 42, PUBLIC_DATA: 40, L1_TO_L2: 36 } as const;
+export const PQ1FR_TREE_HEIGHT = {
+  NOTE_HASH: 42,
+  NULLIFIER: 42,
+  PUBLIC_DATA: 40,
+  L1_TO_L2: 36,
+  VALIDATED_CLASS: 20,
+} as const;
 export const PQ1FR_FUNCTION_TREE_HEIGHT = 7;
 
 /** A tree whose nodes are pq1-fr hashed. */

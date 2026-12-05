@@ -5,6 +5,7 @@ import { assert } from '@aztec-labs/foundation/validation';
 import { Decoder, Encoder, addExtension } from 'msgpackr';
 
 import { AztecAddress } from '../aztec-address/index.js';
+import { PqPublicKeys } from '../keys/public_keys.js';
 import { AppendOnlyTreeSnapshot } from '../trees/append_only_tree_snapshot.js';
 
 export function serializeWithMessagePack(obj: any): Buffer {
@@ -96,6 +97,12 @@ function setUpMessagePackExtensions() {
       ...snapshot,
       nextAvailableLeafIndex: BigInt(snapshot.nextAvailableLeafIndex),
     }),
+  });
+  // pq1-fr public keys: the map carries `ivpkMHash` (one field) where the point `ivpkM` was (SPEC §8.6), in the
+  // C++ field order. The Grumpkin PublicKeys has no extension and encodes as before.
+  addExtension({
+    Class: PqPublicKeys,
+    write: (keys: PqPublicKeys) => keys.toPlainObject(),
   });
   messagePackWasSetUp = true;
 }

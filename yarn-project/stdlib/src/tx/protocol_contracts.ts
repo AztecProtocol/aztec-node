@@ -2,6 +2,7 @@ import { DomainSeparator, MAX_PROTOCOL_CONTRACTS } from '@aztec-labs/constants';
 import { makeTuple } from '@aztec-labs/foundation/array';
 import { arraySerializedSizeOfNonEmpty } from '@aztec-labs/foundation/collection';
 import { poseidon2HashWithSeparator } from '@aztec-labs/foundation/crypto/poseidon';
+import { isPq1frSelected, pq1frHashAsync } from '@aztec-labs/foundation/crypto/pq1fr';
 import { Fr } from '@aztec-labs/foundation/curves/bn254';
 import {
   BufferReader,
@@ -70,6 +71,10 @@ export class ProtocolContracts {
   }
 
   hash() {
+    if (isPq1frSelected()) {
+      // SPEC §8.3: H_PROTOCOL_CONTRACTS(derived_addresses[0..11]).
+      return pq1frHashAsync('PROTOCOL_CONTRACTS', this.derivedAddresses);
+    }
     return poseidon2HashWithSeparator(this.derivedAddresses, DomainSeparator.PROTOCOL_CONTRACTS);
   }
 

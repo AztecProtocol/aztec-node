@@ -1,6 +1,7 @@
 import { UPDATES_VALUE_SIZE } from '@aztec-labs/constants';
 import { times } from '@aztec-labs/foundation/collection';
 import { poseidon2Hash } from '@aztec-labs/foundation/crypto/poseidon';
+import { isPq1frSelected, pq1frHash } from '@aztec-labs/foundation/crypto/pq1fr';
 import { Fr } from '@aztec-labs/foundation/curves/bn254';
 import { BufferReader, FieldReader, serializeToBuffer } from '@aztec-labs/foundation/serialize';
 
@@ -102,6 +103,10 @@ export class DelayedPublicMutableValues {
 
   async hash(): Promise<Fr> {
     const fields = this.toFields();
+    if (isPq1frSelected()) {
+      // SPEC §3 / §9.1: DelayedPublicMutable `with_hash` is the DPM_VALUES domain.
+      return pq1frHash('DPM_VALUES', fields);
+    }
     const hash = await poseidon2Hash(fields);
     return hash;
   }

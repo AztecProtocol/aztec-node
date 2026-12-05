@@ -1,3 +1,4 @@
+import { isPq1frSelected } from '@aztec-labs/foundation/crypto/pq1fr';
 import { Fr } from '@aztec-labs/foundation/curves/bn254';
 import { hexSchemaFor } from '@aztec-labs/foundation/schemas';
 import { BufferReader, serializeToBuffer } from '@aztec-labs/foundation/serialize';
@@ -5,8 +6,8 @@ import { bufferToHex } from '@aztec-labs/foundation/string';
 import { Buffer } from 'buffer';
 
 import { AztecAddress } from '../aztec-address/index.js';
-import { computeAddress, computePreaddress, deriveKeys } from '../keys/index.js';
-import { PublicKeys } from '../keys/public_keys.js';
+import { computeAddress, computePreaddress, deriveAccountPublicKeys } from '../keys/index.js';
+import { PqPublicKeys, PublicKeys } from '../keys/public_keys.js';
 import { computePartialAddress } from './contract_address.js';
 import type { PartialAddress } from './partial_address.js';
 
@@ -39,8 +40,11 @@ export class CompleteAddress {
   }
 
   /** Size in bytes of an instance */
-  // address (1 Fr) + publicKeys (1 Fr hash + 1 Point + 4 Fr hashes = 7 Fr) + partialAddress (1 Fr) = 9 Fr
-  static readonly SIZE_IN_BYTES = 32 * 9;
+  // address (1 Fr) + publicKeys (1 Fr hash + 1 Point + 4 Fr hashes = 7 Fr) + partialAddress (1 Fr) = 9 Fr.
+  // Under pq1-fr the public keys are six Fr hashes (PqPublicKeys), so 8 Fr.
+  static get SIZE_IN_BYTES() {
+    return 32 * (isPq1frSelected() ? 8 : 9);
+  }
 
   static get schema() {
     return hexSchemaFor(CompleteAddress);
@@ -55,7 +59,7 @@ export class CompleteAddress {
   }
 
   static async fromSecretKeyAndPartialAddress(secretKey: Fr, partialAddress: Fr): Promise<CompleteAddress> {
-    const { publicKeys } = await deriveKeys(secretKey);
+    const publicKeys = await deriveAccountPublicKeys(secretKey);
     return await this.fromPublicKeysAndPartialAddress(publicKeys, partialAddress);
   }
 
@@ -92,6 +96,10 @@ export class CompleteAddress {
    * @returns A readable string representation of the complete address.
    */
   public toReadableString(): string {
+    if (this.publicKeys instanceof PqPublicKeys) {
+      const k = this.publicKeys;
+      return `Address: ${this.address.toString()}\nNpkM hash: ${k.npkMHash.toString()}\nIvpkM hash: ${k.ivpkMHash.toString()}\nOvpkM hash: ${k.ovpkMHash.toString()}\nTpkM hash: ${k.tpkMHash.toString()}\nMspkM hash: ${k.mspkMHash.toString()}\nFbpkM hash: ${k.fbpkMHash.toString()}\nPartial Address: ${this.partialAddress.toString()}\n`;
+    }
     return `Address: ${this.address.toString()}\nNpkM hash: ${this.publicKeys.npkMHash.toString()}\nIvpkM: ${this.publicKeys.ivpkM.toString()}\nOvpkM hash: ${this.publicKeys.ovpkMHash.toString()}\nTpkM hash: ${this.publicKeys.tpkMHash.toString()}\nMspkM hash: ${this.publicKeys.mspkMHash.toString()}\nFbpkM hash: ${this.publicKeys.fbpkMHash.toString()}\nPartial Address: ${this.partialAddress.toString()}\n`;
   }
 

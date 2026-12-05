@@ -33,6 +33,7 @@ import { type Logger, createLogger } from '@aztec-labs/foundation/log';
 import { FunctionSelector } from '@aztec-labs/stdlib/abi';
 import { AztecAddress } from '@aztec-labs/stdlib/aztec-address';
 import { ContractDeploymentData, type ContractInstanceWithAddress } from '@aztec-labs/stdlib/contract';
+import { PqPublicKeys, type PublicKeys } from '@aztec-labs/stdlib/keys';
 import { Buffer } from 'buffer';
 import { Decoder, Encoder } from 'msgpackr';
 import * as os from 'node:os';
@@ -59,17 +60,35 @@ export function serializeContractInstance(instance: ContractInstanceWithAddress)
     originalContractClassId: toFieldBuffer(instance.originalContractClassId),
     initializationHash: toFieldBuffer(instance.initializationHash),
     immutablesHash: toFieldBuffer(instance.immutablesHash),
-    publicKeys: {
-      npkMHash: toFieldBuffer(instance.publicKeys.npkMHash),
-      ivpkM: {
-        x: toFieldBuffer(instance.publicKeys.ivpkM.x),
-        y: toFieldBuffer(instance.publicKeys.ivpkM.y),
-      },
-      ovpkMHash: toFieldBuffer(instance.publicKeys.ovpkMHash),
-      tpkMHash: toFieldBuffer(instance.publicKeys.tpkMHash),
-      mspkMHash: toFieldBuffer(instance.publicKeys.mspkMHash),
-      fbpkMHash: toFieldBuffer(instance.publicKeys.fbpkMHash),
+    publicKeys: serializePublicKeys(instance.publicKeys),
+  };
+}
+
+/**
+ * Serializes public keys to the AVM CDB wire shape. pq1-fr keys ({@link PqPublicKeys}) carry `ivpkMHash`, one field,
+ * where the Grumpkin keys carry the point `ivpkM` (SPEC §8.6); the C++ side reads the same key under `AZTEC_PQ1FR`.
+ */
+function serializePublicKeys(publicKeys: PublicKeys): Record<string, unknown> {
+  if (publicKeys instanceof PqPublicKeys) {
+    return {
+      npkMHash: toFieldBuffer(publicKeys.npkMHash),
+      ivpkMHash: toFieldBuffer(publicKeys.ivpkMHash),
+      ovpkMHash: toFieldBuffer(publicKeys.ovpkMHash),
+      tpkMHash: toFieldBuffer(publicKeys.tpkMHash),
+      mspkMHash: toFieldBuffer(publicKeys.mspkMHash),
+      fbpkMHash: toFieldBuffer(publicKeys.fbpkMHash),
+    };
+  }
+  return {
+    npkMHash: toFieldBuffer(publicKeys.npkMHash),
+    ivpkM: {
+      x: toFieldBuffer(publicKeys.ivpkM.x),
+      y: toFieldBuffer(publicKeys.ivpkM.y),
     },
+    ovpkMHash: toFieldBuffer(publicKeys.ovpkMHash),
+    tpkMHash: toFieldBuffer(publicKeys.tpkMHash),
+    mspkMHash: toFieldBuffer(publicKeys.mspkMHash),
+    fbpkMHash: toFieldBuffer(publicKeys.fbpkMHash),
   };
 }
 
