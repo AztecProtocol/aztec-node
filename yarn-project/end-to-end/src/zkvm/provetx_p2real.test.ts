@@ -56,7 +56,12 @@ import type { AztecNode } from '@aztec-labs/stdlib/interfaces/client';
 import { PublicKeys } from '@aztec-labs/stdlib/keys';
 import { Note, NoteDao } from '@aztec-labs/stdlib/note';
 import { parseLeanVmStatementV1a } from '@aztec-labs/stdlib/proofs';
-import { AppendOnlyTreeSnapshot, PublicDataTreeLeafPreimage, PublicDataWitness } from '@aztec-labs/stdlib/trees';
+import {
+  AppendOnlyTreeSnapshot,
+  PublicDataTreeLeaf,
+  PublicDataTreeLeafPreimage,
+  PublicDataWitness,
+} from '@aztec-labs/stdlib/trees';
 import {
   BlockHeader,
   Capsule,
@@ -85,7 +90,14 @@ const ANCHOR = BlockNumber(1);
 type GenpyPath = { leaf: bigint; root: bigint; leafIndex: bigint; siblings: bigint[] };
 type GenpyWorld = {
   account: bigint;
-  header: { archiveRoot: bigint; noteHashTreeRoot: bigint; nullifierTreeRoot: bigint; publicDataTreeRoot: bigint };
+  header: {
+    archiveRoot: bigint;
+    noteHashTreeRoot: bigint;
+    nullifierTreeRoot: bigint;
+    publicDataTreeRoot: bigint;
+    timestamp?: bigint;
+  };
+  expirationTimestamp?: bigint;
   contracts: {
     address: bigint;
     classId: bigint;
@@ -96,6 +108,7 @@ type GenpyWorld = {
     deployer: bigint;
     initializationHash: bigint;
     publicKeys: bigint[];
+    immutablesHash?: bigint;
   }[];
   notes: { contract: bigint; slot?: bigint; items: bigint[]; randomness: bigint; nonce: bigint; noteHash: bigint }[];
   nskM: bigint;
@@ -103,6 +116,7 @@ type GenpyWorld = {
   preimages: { hash: bigint; values: bigint[] }[];
   noteHashPaths: GenpyPath[];
   publicDataPaths: GenpyPath[];
+  publicDataLeaves: { slot: bigint; value: bigint; nextSlot: bigint; nextIndex: bigint; path: GenpyPath }[];
   functionPaths: (GenpyPath & { contract: bigint })[];
   txRequestCapsule: bigint[];
   callContextsCapsule: bigint[];
@@ -132,6 +146,8 @@ function makeStubNode(calls: Record<string, number>, sent: Tx[], world: GenpyWor
         blockNumber,
         chainId: new Fr(CHAIN_ID),
         version: new Fr(ROLLUP_VERSION),
+        // GEN_FR: gen.py's anchor timestamp (its anchor hash and expiration bound read it)
+        ...(blockNumber === ANCHOR && h.timestamp !== undefined ? { timestamp: h.timestamp } : {}),
       }),
       ...(blockNumber === ANCHOR
         ? {
@@ -236,7 +252,8 @@ function makeStubNode(calls: Record<string, number>, sent: Tx[], world: GenpyWor
     getPredictedMinFees: () => [new GasFees(1, 1)],
     getMaxPriorityFees: () => GasFees.empty(),
     getPublicStorageAt: () => Fr.ZERO,
-    // gen.py's anchor trees, served as the node's: note hash tree by leaf, its class-registry tree by leaf hash.
+    // gen.py's anchor trees, served as the node's: note hash tree by leaf, its class-registry tree by leaf hash; a
+    // class-update leaf asked by its slot (GEN_FR's class read) is served with its preimage, as a real node does.
     getNoteHashMembershipWitness: async (block: unknown, leaf: Fr) => {
       const p = (await numberOf(block)) === ANCHOR ? pathOf(world.noteHashPaths, leaf) : undefined;
       return (
@@ -252,12 +269,20 @@ function makeStubNode(calls: Record<string, number>, sent: Tx[], world: GenpyWor
       );
     },
     getPublicDataWitness: async (block: unknown, leaf: Fr) => {
-      const p = (await numberOf(block)) === ANCHOR ? pathOf(world.publicDataPaths, leaf) : undefined;
+      const atAnchor = (await numberOf(block)) === ANCHOR;
+      const l = atAnchor ? world.publicDataLeaves.find(x => x.slot === leaf.toBigInt()) : undefined;
+      const p = l?.path ?? (atAnchor ? pathOf(world.publicDataPaths, leaf) : undefined);
       return (
         p &&
         new PublicDataWitness(
           p.leafIndex,
-          PublicDataTreeLeafPreimage.empty(),
+          l
+            ? new PublicDataTreeLeafPreimage(
+                new PublicDataTreeLeaf(new Fr(l.slot), new Fr(l.value)),
+                new Fr(l.nextSlot),
+                l.nextIndex,
+              )
+            : PublicDataTreeLeafPreimage.empty(),
           new SiblingPath(
             PUBLIC_DATA_TREE_HEIGHT,
             p.siblings.map(s => new Fr(s).toBuffer()),
@@ -330,6 +355,8 @@ function summarizeCalls(
     const fixture = p2.loadFixture(readFileSync(`${TX}.host.json`, 'utf8'));
     const world = p2.genpyWorld(fixture);
     expect(world.nonFr).toEqual([]);
+    // GEN_FR (genfr-align): the anchor timestamp, the expiration, the instances' immutables hash and six key hashes
+    const genFr = world.header.timestamp !== undefined;
     expect(p2.genpyChain(fixture)).toEqual({ chainId: BigInt(CHAIN_ID), version: BigInt(ROLLUP_VERSION) });
 
     const calls: Record<string, number> = {};
@@ -361,7 +388,22 @@ function summarizeCalls(
         if (!args.pxe) {
           throw new Error('the PXE passed no store context');
         }
-        const api = createZkVmPxeHostApi(args.pxe, args, { account: programAccount });
+        const api = createZkVmPxeHostApi(args.pxe, args, { account: programAccount, genFr });
+        if (genFr) {
+          expect(api.anchorHeader.timestamp).toBe(world.header.timestamp);
+          expect(api.txRequest.expirationTimestamp).toBe(world.expirationTimestamp);
+          // Stand-in: this PXE runs the poseidon2 protocol hash, whose PublicKeys hold the incoming viewing key as a
+          // Grumpkin point, so the store cannot hold gen.py's pq1-fr ivpk hash (PqPublicKeys needs
+          // AZTEC_PROTOCOL_HASH=pq1fr). Every other instance field is the ContractStore's.
+          const getInstance = api.getContractInstance.bind(api);
+          api.getContractInstance = async address => {
+            const i = await getInstance(address);
+            const c = world.contracts.find(x => x.address === address);
+            return i && c && i.publicKeys.ivpkMHash === undefined
+              ? { ...i, publicKeys: { ...i.publicKeys, ivpkMHash: c.publicKeys[1] } }
+              : i;
+          };
+        }
         openArgs = {
           origin: args.txRequest.origin.toString(),
           programAccount: programAccount?.toString(),
@@ -452,7 +494,10 @@ function summarizeCalls(
         privateFunctions: [],
         packedBytecode: Buffer.alloc(0),
       });
-      const [npk, ovpk, tpk, mspk] = c.publicKeys.map(v => new Fr(v));
+      const fr = c.immutablesHash !== undefined;
+      const [npk, ovpk, tpk, mspk, fbpk] = fr
+        ? [0, 2, 3, 4, 5].map(k => new Fr(c.publicKeys[k]))
+        : [...c.publicKeys.map(v => new Fr(v)), Fr.ZERO];
       await pxe['contractStore'].addContractInstance({
         version: 2,
         address: AztecAddress.fromBigIntUnsafe(c.address),
@@ -460,8 +505,8 @@ function summarizeCalls(
         deployer: AztecAddress.fromBigIntUnsafe(c.deployer),
         originalContractClassId: new Fr(c.classId),
         initializationHash: new Fr(c.initializationHash),
-        immutablesHash: Fr.ZERO,
-        publicKeys: new PublicKeys(npk, await Point.random(), ovpk, tpk, mspk, Fr.ZERO),
+        immutablesHash: new Fr(c.immutablesHash ?? 0n),
+        publicKeys: new PublicKeys(npk, await Point.random(), ovpk, tpk, mspk, fbpk),
       });
     }
 
