@@ -74,7 +74,10 @@ pub(crate) unconstrained fn handshake_registry_sync(
 
         // pq1-fr: a handshake is PQ1_HANDSHAKE_LOGS consecutive logs of one tx, each `[j, H_ct, ct chunk j]` masked to
         // the recipient. Group them in one linear pass, keep a group only if its ciphertext is canonical and hashes to
-        // H_ct, and skip an H_ct already recorded (a replay or a re-scan).
+        // H_ct, and skip an H_ct already recorded (a replay or a re-scan). Logs of one tag arrive ordered by (block,
+        // tx index, log index): the node's log store keys them so, the kernel orders a tx's private logs by counter,
+        // and PXE stitches pages in cursor order. A node that reorders them can only hide a handshake, as it can by
+        // withholding its logs.
         let known = get_all_discovered_handshakes(contract_address, scope);
         let mut recorded: BoundedVec<Field, MAX_HANDSHAKES_PER_SCAN> = BoundedVec::new();
         let mut complete_scan = true;
