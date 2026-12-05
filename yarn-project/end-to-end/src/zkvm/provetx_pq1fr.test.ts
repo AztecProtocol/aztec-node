@@ -1,34 +1,43 @@
 // PXE-bridge pq1fr-real: the real `PXE.proveTx` (`PXE_PROVER_BACKEND=zkvm`) under `AZTEC_PROTOCOL_HASH=pq1fr`, on a
 // private Token transfer whose contracts (Token, EcdsaRAccount and the standard contracts, including
-// HandshakeRegistry) all come from ONE aztec-nr pq1-fr build. The zkVM proof is in size class c20 with zero
-// knowledge, and the PXE binds the statement strictly. Skipped unless ZKVM_PQ1_TX is set.
+// HandshakeRegistry and PostQuantumPublicKeyRegistry) all come from ONE aztec-nr pq1-fr build. The zkVM proof is in
+// size class c20 with zero knowledge, and the PXE binds the statement strictly. Skipped unless ZKVM_PQ1_TX is set.
 //
 // Real: the wallet path (wallet.sendTx -> PXE.proveTx -> TxProvingResult.toTx -> node.sendTx), the PXE and its
-// stores, pq1-fr key derivation and addresses (stdlib pq1fr series), the pq1-fr key store (addPq1frAccount), contract
-// registration, the ACVM simulation of the pq1 artifacts, and the zkVM backend (native @aztec/zkvm, c20, ZK, strict).
+// stores, pq1-fr key derivation and addresses, the pq1-fr key store, contract registration, the ACVM simulation of the
+// pq1 artifacts, the pq1-fr notes v1 scheme (ML-KEM-768 handshake to the recipient's registered key, salted field
+// cipher with MAC, pq1-fr tags), note discovery by normal sync, and the zkVM backend (native @aztec/zkvm, c20, ZK,
+// strict).
 //
-// Stand-ins (see the write-up): the node is an in-process stub at block 1; the sender's balance notes are written
-// into the note store; the proof is gen.py's hand-written pq1-fr transfer (GEN_STMT=1 GEN_FR=1, config b) with P2's
-// PxeHostHandler over gen.py's fixture, so the Tx's public data is gen.py's statement, not this simulation's.
-// Accounts are EcdsaR (secp256r1) created through the wallet's own account path (pq1-fr keys via
-// pq1frAccountKeysFromSecret); only the signing-key note is a stand-in (no deployment tx on the stub node).
+// The chain is an in-process stub (pq1fr_stub_chain.ts) whose blocks hold the effects of the txs the PXEs simulate:
+//   block 2: the sender's EcdsaR account deployment; its constructor delivers the signing-key note to the account,
+//            and the sender's PXE finds it by normal sync (recipient-tsk tag) before the transfer reads it.
+//   block 3: the recipient's EcdsaR account deployment, found the same way by the recipient's PXE.
+//   block 4: the recipient registers its ML-KEM-768 key in the PostQuantumPublicKeyRegistry.
+//   block 5: Token's deployment, a stand-in holding only its initialization nullifiers (its constructor is public).
+//   block 6: Token.transfer(to, 100): HandshakeRegistry encapsulates to that key (3 handshake logs), the note goes to
+//            the recipient under the handshake's secret, the change note to the sender under its tsk secret.
+// The recipient's PXE (a second PXE with its own keys) then syncs and lists the delivered note. Fresh recipient PXEs
+// served tampered views of block 6 (ciphertext word, MAC, tag) and a third account's PXE find nothing.
+//
+// Stand-ins (see the write-up): the sender's balance notes (60 + 70) are written into the note store (no mint: the stub
+// has no public execution); the proof is gen.py's hand-written pq1-fr transfer (GEN_STMT=1 GEN_FR=1, config b) with
+// P2's PxeHostHandler over gen.py's fixture, so the Tx's public data is gen.py's statement, and block 6 holds the
+// PXE's simulated tail effects of the same transfer instead; Token's deployment is the stand-in block 5.
 //
 // Env: AZTEC_PROTOCOL_HASH=pq1fr, ZKVM_PQ1_TX=<gen.py output base> (.stmt, .host.json; PXE_ZKVM_TX_PROGRAM=<base>.py),
 // ZKVM_PQ1_TOKEN / ZKVM_PQ1_ACCOUNT=<pq1 artifacts>, ZKVM_E2E_PKG, ZKVM_E2E_HOST, ZKVM_E2E_OUT,
 // ZKVM_E2E_WRONG_CLASS=<class> (also prove the same tx in that class, for the node's wrong-class case), PXE_ZKVM_*.
 import { EcdsaRAccountContract } from '@aztec-labs/accounts/ecdsa';
-import { getAccountContractAddress } from '@aztec-labs/aztec.js/account';
+import { NO_FROM } from '@aztec-labs/aztec.js/account';
 import { Contract, NO_WAIT } from '@aztec-labs/aztec.js/contracts';
-import { BlockNumber, CheckpointNumber, IndexWithinCheckpoint } from '@aztec-labs/foundation/branded-types';
-import { Ecdsa } from '@aztec-labs/foundation/crypto/ecdsa';
-import { getProtocolHashScheme, pq1frHash, pq1frHashAsync } from '@aztec-labs/foundation/crypto/pq1fr';
+import { DomainSeparator } from '@aztec-labs/constants';
+import { getProtocolHashScheme, pq1frHashAsync } from '@aztec-labs/foundation/crypto/pq1fr';
 import { randomBytes } from '@aztec-labs/foundation/crypto/random';
 import { Fr } from '@aztec-labs/foundation/curves/bn254';
-import { GrumpkinScalar, Point } from '@aztec-labs/foundation/curves/grumpkin';
-import { EthAddress } from '@aztec-labs/foundation/eth-address';
 import { createLogger } from '@aztec-labs/foundation/log';
 import { getVKTreeRoot } from '@aztec-labs/noir-protocol-circuits-types/vk-tree';
-import { ProtocolContractAddress, protocolContractsHash } from '@aztec-labs/protocol-contracts';
+import { protocolContractsHash } from '@aztec-labs/protocol-contracts';
 import {
   type PXEConfig,
   type ZkVmHostCallbacks,
@@ -38,32 +47,41 @@ import {
   getPXEConfig,
   proveTxWithZkVm,
 } from '@aztec-labs/pxe/server';
+import { generateSimulatedProvingResult } from '@aztec-labs/pxe/simulator';
 import { STANDARD_HANDSHAKE_REGISTRY_ADDRESS } from '@aztec-labs/standard-contracts/handshake-registry/constants';
-import { STANDARD_MULTI_CALL_ENTRYPOINT_ADDRESS } from '@aztec-labs/standard-contracts/multi-call-entrypoint';
-import {
-  type ContractArtifact,
-  FunctionSelector,
-  decodeFunctionSignature,
-  loadContractArtifact,
-} from '@aztec-labs/stdlib/abi';
-import { AztecAddress } from '@aztec-labs/stdlib/aztec-address';
-import { BlockHash, GENESIS_CHECKPOINT_HEADER_HASH } from '@aztec-labs/stdlib/block';
+import { getStandardPostQuantumPublicKeyRegistry } from '@aztec-labs/standard-contracts/post-quantum-public-key-registry';
+import { FunctionSelector, loadContractArtifact } from '@aztec-labs/stdlib/abi';
 import { getContractInstanceFromInstantiationParams } from '@aztec-labs/stdlib/contract';
-import { GasFees } from '@aztec-labs/stdlib/gas';
-import { computeNoteHashNonce, computeProtocolNullifier } from '@aztec-labs/stdlib/hash';
+import {
+  computeLogTag,
+  computeNoteHashNonce,
+  computeProtocolNullifier,
+  computeSiloedPrivateInitializationNullifier,
+  computeSiloedPrivateLogFirstField,
+  computeSiloedPublicInitializationNullifier,
+} from '@aztec-labs/stdlib/hash';
 import type { AztecNode } from '@aztec-labs/stdlib/interfaces/client';
+import {
+  MessagingSecret,
+  OnchainDeliveryMode,
+  PQ1FR_MESSAGE_CIPHERTEXT_LEN,
+  PQ1FR_MLKEM_CIPHERTEXT_FIELDS,
+  SiloedTag,
+  pq1frCiphertextHash,
+  pq1frDecrypt,
+  pq1frHandshakeAppSecret,
+} from '@aztec-labs/stdlib/logs';
 import type { NoirCompiledContract } from '@aztec-labs/stdlib/noir';
 import { Note, NoteDao } from '@aztec-labs/stdlib/note';
 import { ChonkProof, parseLeanVmStatementV1a } from '@aztec-labs/stdlib/proofs';
-import { AppendOnlyTreeSnapshot } from '@aztec-labs/stdlib/trees';
+import { MerkleTreeId } from '@aztec-labs/stdlib/trees';
 import {
-  BlockHeader,
-  GlobalVariables,
+  type BlockHeader,
   type PrivateCallExecutionResult,
-  type Tx,
   type TxExecutionRequest,
   TxHash,
   TxProvingResult,
+  type TxSimulationResult,
 } from '@aztec-labs/stdlib/tx';
 import { jest } from '@jest/globals';
 import { mkdirSync, readFileSync, writeFileSync } from 'fs';
@@ -71,132 +89,15 @@ import { join } from 'path';
 import { pathToFileURL } from 'url';
 
 import { TestWallet } from '../test-wallet/test_wallet.js';
+import { type LogView, type MinedTx, StubChain } from './pq1fr_stub_chain.js';
 
 const TX = process.env.ZKVM_PQ1_TX;
 const CHAIN_ID = 31337; // gen.py's statement chain id (0x7a69) and version 1
 const ROLLUP_VERSION = 1;
-const ANCHOR = BlockNumber(1);
+const HANDSHAKE_LOG_DATA = 13;
 
 const loadArtifact = (path: string) =>
   loadContractArtifact(JSON.parse(readFileSync(path, 'utf8')) as NoirCompiledContract);
-
-/** In-process node stub (as in provetx_real.test.ts): an empty block 1, records every call, throws on the rest. */
-function makeStubNode(calls: Record<string, number>, sent: Tx[]) {
-  const headers = [BlockNumber.ZERO, ANCHOR].map(blockNumber =>
-    BlockHeader.empty({
-      globalVariables: GlobalVariables.empty({
-        blockNumber,
-        chainId: new Fr(CHAIN_ID),
-        version: new Fr(ROLLUP_VERSION),
-      }),
-    }),
-  );
-  const hashes: BlockHash[] = [];
-  const blockHashOf = async (n: number) => (hashes[n] ??= await headers[n].hash());
-  const numberOf = async (param: unknown): Promise<number> => {
-    if (typeof param === 'number') {
-      return param;
-    }
-    if (param instanceof BlockHash) {
-      return param.equals(await blockHashOf(0)) ? 0 : param.equals(await blockHashOf(ANCHOR)) ? ANCHOR : -1;
-    }
-    if (param && typeof param === 'object') {
-      if ('number' in param) {
-        return numberOf(param.number);
-      }
-      if ('hash' in param) {
-        return numberOf(param.hash);
-      }
-    }
-    return ANCHOR;
-  };
-  const blockData = async (param: unknown) => {
-    const n = await numberOf(param);
-    if (n < 0 || n > ANCHOR) {
-      return undefined;
-    }
-    return {
-      header: headers[n],
-      archive: AppendOnlyTreeSnapshot.empty(),
-      blockHash: await blockHashOf(n),
-      checkpointNumber: CheckpointNumber.fromBlockNumber(BlockNumber(n)),
-      indexWithinCheckpoint: IndexWithinCheckpoint.ZERO,
-    };
-  };
-  const impl: Record<string, (...args: any[]) => unknown> = {
-    getNodeInfo: () => ({
-      nodeVersion: 'p3fr-real-stub',
-      l1ChainId: CHAIN_ID,
-      rollupVersion: ROLLUP_VERSION,
-      enr: undefined,
-      l1ContractAddresses: {
-        rollupAddress: EthAddress.ZERO,
-        registryAddress: EthAddress.ZERO,
-        inboxAddress: EthAddress.ZERO,
-        outboxAddress: EthAddress.ZERO,
-        feeJuiceAddress: EthAddress.ZERO,
-        stakingAssetAddress: EthAddress.ZERO,
-        feeJuicePortalAddress: EthAddress.ZERO,
-        governanceAddress: EthAddress.ZERO,
-        coinIssuerAddress: EthAddress.ZERO,
-        rewardDistributorAddress: EthAddress.ZERO,
-        governanceProposerAddress: EthAddress.ZERO,
-      },
-      protocolContractAddresses: {
-        classRegistry: ProtocolContractAddress.ContractClassRegistry,
-        feeJuice: ProtocolContractAddress.FeeJuice,
-        instanceRegistry: ProtocolContractAddress.ContractInstanceRegistry,
-        multiCallEntrypoint: STANDARD_MULTI_CALL_ENTRYPOINT_ADDRESS,
-      },
-      realProofs: true,
-      txsLimits: { gas: { daGas: 117_668, l2Gas: 6_540_000 } },
-    }),
-    getBlock: async (param: unknown) => {
-      const d = await blockData(param);
-      return d && { ...d, hash: d.blockHash, number: d.header.getBlockNumber() };
-    },
-    getBlockData: blockData,
-    getBlockNumber: () => ANCHOR,
-    getChainTips: async () => {
-      const tip = { number: ANCHOR, hash: (await blockHashOf(ANCHOR)).toString() };
-      const checkpointed = {
-        block: tip,
-        checkpoint: {
-          number: CheckpointNumber.fromBlockNumber(ANCHOR),
-          hash: GENESIS_CHECKPOINT_HEADER_HASH.toString(),
-        },
-      };
-      return { proposed: tip, checkpointed, proven: checkpointed, finalized: checkpointed };
-    },
-    getContract: () => undefined,
-    getContractClass: () => undefined,
-    getPrivateLogsByTags: (query: { tags: unknown[] }) => query.tags.map(() => []),
-    getPublicLogsByTags: (query: { tags: unknown[] }) => query.tags.map(() => []),
-    findLeavesIndexes: (_block: unknown, _treeId: unknown, leaves: unknown[]) => leaves.map(() => undefined),
-    getCurrentMinFees: () => new GasFees(1, 1),
-    getPredictedMinFees: () => [new GasFees(1, 1)],
-    getMaxPriorityFees: () => GasFees.empty(),
-    getPublicStorageAt: () => Fr.ZERO,
-    sendTx: (tx: Tx) => {
-      sent.push(tx);
-    },
-  };
-  return new Proxy({} as AztecNode, {
-    get: (_obj, prop) => {
-      if (typeof prop !== 'string' || prop === 'then') {
-        return undefined;
-      }
-      return (...args: unknown[]) => {
-        calls[prop] = (calls[prop] ?? 0) + 1;
-        const fn = impl[prop];
-        if (!fn) {
-          throw new Error(`stub node: ${prop} not implemented (p3fr-real)`);
-        }
-        return Promise.resolve(fn(...args));
-      };
-    },
-  });
-}
 
 /** Flattens the private call tree of a simulation into per-call side-effect counts. */
 function summarizeCalls(
@@ -227,45 +128,28 @@ function summarizeCalls(
   return out;
 }
 
-/** The low 32 bits of a selector hash, as Noir's `FunctionSelector::from_field` truncates. */
-const low32 = (f: Fr) => FunctionSelector.fromField(new Fr(f.toBigInt() & 0xffffffffn));
-
-/**
- * Both selectors of every function of `artifact`: the TS one (Poseidon2 of the signature bytes, what the PXE looks up)
- * and the one aztec-nr pq1-fr rev 4 compiles (`poseidon2_hash_bytes` -> APP_HASH, SPEC rev 4 §9.1).
- */
-async function selectorTable(artifact: ContractArtifact) {
-  return await Promise.all(
-    artifact.functions.map(async f => {
-      const signature = decodeFunctionSignature(f.name, f.parameters);
-      const bytes = Buffer.from(signature);
-      const fields: Fr[] = [];
-      for (let i = 0; i < bytes.length; i += 31) {
-        const b = Buffer.alloc(32, 0);
-        bytes.subarray(i, i + 31).copy(b);
-        fields.push(Fr.fromBuffer(b.reverse()));
-      }
-      return {
-        fn: `${artifact.name}.${f.name}`,
-        signature,
-        poseidon2: (await FunctionSelector.fromSignature(signature)).toString(),
-        pq1AppHash: low32(pq1frHash('APP_HASH', fields)).toString(),
-      };
-    }),
-  );
+/** Records the last `simulateTx` result of a wallet's PXE, so that the simulated tx can be mined. */
+function captureSimulations(wallet: TestWallet) {
+  const pxe = wallet['pxe'];
+  const real = pxe.simulateTx.bind(pxe);
+  const box: { last?: TxSimulationResult } = {};
+  pxe.simulateTx = async (...args: Parameters<typeof real>) => {
+    box.last = await real(...args);
+    return box.last;
+  };
+  return box;
 }
 
 (TX ? describe : describe.skip)('PXE.proveTx (zkVM backend) on pq1-fr hashes, strict, size class c20', () => {
   jest.setTimeout(1_800_000);
   const log = createLogger('e2e:zkvm:provetx-pq1fr');
 
-  it('simulates the pq1 Token.transfer and proves it with the zkVM backend', async () => {
+  it('delivers a pq1-fr note through an ML-KEM handshake and proves the transfer with the zkVM backend', async () => {
     expect(getProtocolHashScheme()).toBe('pq1fr');
     const out = process.env.ZKVM_E2E_OUT!;
     mkdirSync(out, { recursive: true });
-    const calls: Record<string, number> = {};
-    const sent: Tx[] = [];
-    const node = makeStubNode(calls, sent);
+    const chain = await StubChain.create(CHAIN_ID, ROLLUP_VERSION);
+    const node = chain.node();
     const tokenArtifact = loadArtifact(process.env.ZKVM_PQ1_TOKEN!);
     const accountArtifact = loadArtifact(process.env.ZKVM_PQ1_ACCOUNT!);
 
@@ -308,132 +192,99 @@ async function selectorTable(artifact: ContractArtifact) {
     );
     const pxe = wallet['pxe'];
     expect(pxe['zkvm']).toBeDefined();
+    const senderSims = captureSimulations(wallet);
+    // The recipient's own PXE: its own keys and stores, only simulating.
+    const recipientWallet = await TestWallet.create(chain.node(), { proverEnabled: false, proverBackend: 'chonk' });
+    const recipientSims = captureSimulations(recipientWallet);
 
-    const diag: Record<string, unknown> = {
+    const diag: Record<string, any> = {
       scheme: getProtocolHashScheme(),
       protocolContractsHash: protocolContractsHash.toString(),
       handshakeRegistry: STANDARD_HANDSHAKE_REGISTRY_ADDRESS.toString(),
+      mined: {},
     };
-    const writeDiag = () => writeFileSync(join(out, 'diag.json'), JSON.stringify(diag, null, 1));
+    const writeDiag = () =>
+      writeFileSync(join(out, 'diag.json'), JSON.stringify({ ...diag, nodeCalls: chain.calls }, null, 1));
+    const step = async <T>(name: string, fn: () => Promise<T>): Promise<T> => {
+      try {
+        return await fn();
+      } catch (err) {
+        diag.failedAt = name;
+        diag.error = (err as Error).stack ?? String(err);
+        writeDiag();
+        throw err;
+      }
+    };
+    const mine = async (label: string, mined: MinedTx) => {
+      const block = await chain.mine([mined]);
+      diag.mined[label] = {
+        block,
+        txHash: mined.txHash.toString(),
+        noteHashes: mined.noteHashes.length,
+        nullifiers: mined.nullifiers.length,
+        privateLogs: mined.privateLogs.map(l => l.length),
+      };
+      log.info(`mined ${label} in block ${block}`, diag.mined[label]);
+      return mined;
+    };
+    const mineSimulation = async (label: string, sim: TxSimulationResult | undefined) =>
+      mine(label, await StubChain.minedTxOf(sim!.privateExecutionResult, sim!.publicInputs));
 
-    // Accounts: EcdsaR (secp256r1), the compiled multi-call test account, through the REAL wallet path:
-    // TestWallet.createAccount -> AccountManager.create (deriveAccountPublicKeys) -> BaseWallet.registerContract, which
-    // under pq1fr registers the account with PXE.registerPq1frAccount(pq1frAccountKeysFromSecret(sk), partialAddress).
-    // The account contract class only swaps in the pq1 artifact (ZKVM_PQ1_ACCOUNT) for the stock one.
-    // TEST-LOCAL STAND-IN for the constructor tx: EcdsaR keeps its signing key in a SinglePrivateImmutable note that
-    // its private initializer creates; with the stub node there is no deployment, so the note is written into the
-    // note store (as the balance notes are below). The entrypoint is #[noinitcheck].
-    // `onCurve`: TEST-LOCAL STAND-IN for the S4/P4 handshake. HandshakeRegistry (aztec-nr pq1 rev 4) still does ECDH
-    // to `recipient.to_address_point()` (the transfer's recipient and the sender's own change note), which fails for
-    // the ~half of pq1-fr addresses that are not a Grumpkin x; the salt is re-rolled until the address is one. Nobody
-    // holds a scalar for that point (the address is a hash), so the recipient could not decrypt what is sent to it;
-    // the simulation only needs the point to exist.
+    // Accounts: EcdsaR (secp256r1), the compiled multi-call test account, through the REAL wallet path (pq1-fr keys
+    // via pq1frAccountKeysFromSecret). Each is deployed: its constructor's signing-key note reaches the account's PXE
+    // only through note discovery on the mined deployment.
     class Pq1EcdsaRAccountContract extends EcdsaRAccountContract {
       override getContractArtifact() {
         return Promise.resolve(accountArtifact);
       }
     }
+    type AccountKeys = { secret: Fr; salt: Fr; signingKey: Buffer };
+    const addAccount = async (w: TestWallet, keys: AccountKeys) => {
+      const contract = new Pq1EcdsaRAccountContract(keys.signingKey);
+      const manager = await w.createAccount({ secret: keys.secret, salt: keys.salt, type: 'ecdsasecp256r1', contract });
+      expect(await w['pxe']['keyStore'].isPq1frAccount(manager.address)).toBe(true);
+      return manager;
+    };
     const signingKeySlot = accountArtifact.storageLayout['signing_public_key'].slot;
-    const createAccount = async (label: string, onCurve = false) => {
-      const secret = Fr.random();
-      const signingKey = randomBytes(32);
-      const contract = new Pq1EcdsaRAccountContract(signingKey);
-      let rolls = 0;
-      let salt;
-      let predicted;
-      do {
-        rolls++;
-        salt = Fr.random();
-        predicted = await getAccountContractAddress(contract, secret, salt);
-      } while (onCurve && !(await predicted.isValid()));
-      const manager = await wallet.createAccount({ secret, salt, type: 'ecdsasecp256r1', contract });
-      const instance = manager.getInstance();
-      expect(instance.address.equals(predicted)).toBe(true);
-      expect(await pxe['keyStore'].isPq1frAccount(instance.address)).toBe(true);
-
-      const pub = await new Ecdsa('secp256r1').computePublicKey(signingKey);
-      const be = (b: Buffer) => new Fr(BigInt('0x' + b.toString('hex')));
-      // EcdsaPublicKeyNote packing: [x[0..31] (BE), x[31], y[0..31] (BE), y[31]].
-      const keyNote = new NoteDao(
-        new Note([be(pub.subarray(0, 31)), new Fr(pub[31]), be(pub.subarray(32, 63)), new Fr(pub[63])]),
-        instance.address,
-        instance.address,
-        signingKeySlot,
-        Fr.random(),
-        Fr.random(),
-        Fr.random(),
-        Fr.random(),
-        TxHash.random(),
-        ANCHOR,
-        (await node.getBlockData(ANCHOR))!.blockHash.toString(),
-        0,
-        0,
-      );
-      await pxe['operationQueue'].runSynced((ctx: { changeSetId: string }) =>
-        pxe['noteStore'].addNotes([keyNote], instance.address, ctx.changeSetId),
-      );
+    const deployAccount = async (label: string, w: TestWallet, sims: { last?: TxSimulationResult }) => {
+      const keys = { secret: Fr.random(), salt: Fr.random(), signingKey: randomBytes(32) };
+      const manager = await addAccount(w, keys);
+      const address = manager.address;
+      const deploy = await manager.getDeployMethod();
+      await deploy.simulate({ from: NO_FROM });
+      await mineSimulation(`${label}Deploy`, sims.last);
+      const keyNotes = await w['pxe'].debug.getNotes({
+        contractAddress: address,
+        storageSlot: signingKeySlot,
+        scopes: [address],
+      });
       diag[`${label}Account`] = {
-        kind: 'EcdsaRAccount',
-        address: instance.address.toString(),
-        classId: instance.currentContractClassId.toString(),
-        saltRolls: rolls,
-        isGrumpkinX: await instance.address.isValid(),
-        toAddressPoint: (await instance.address.toAddressPoint().then(
-          () => true,
-          (e: Error) => e.message,
-        )) as unknown,
+        address: address.toString(),
+        classId: manager.getInstance().currentContractClassId.toString(),
+        isGrumpkinX: await address.isValid(),
+        signingKeyNotesBySync: keyNotes.length,
+        signingKeyNoteTx: keyNotes[0]?.txHash.toString(),
       };
-      return instance.address;
+      expect(keyNotes.length).toBe(1);
+      expect(keyNotes[0].txHash.equals(chain.blocks[chain.tip].txs[0].txHash)).toBe(true);
+      return { address, keys };
     };
 
-    // TEST-LOCAL STAND-IN for the ML-KEM note scheme and pq1-fr tagging (node P4, not done): the PXE's messaging-secret
-    // paths still read Grumpkin master secret keys (ivsk_m and tsk_m: LogService recipient keys for tagged-log sync, the
-    // private execution oracle's address-derived secret, the handshake shared secret), and the pq1-fr key store
-    // refuses both (its tsk_m is a Field). With ZKVM_PQ1_STANDIN_IVSK=1 the test answers those two calls for its own
-    // pq1-fr accounts with a fixed random scalar per account and key. No protocol value depends on them: they only
-    // feed tag/secret derivations that nothing on the stub node matches. Every call is counted in diag.standInKeyCalls.
-    const standInKeys = new Map<string, GrumpkinScalar>();
-    const standInKeyCalls: Record<string, number> = {};
-    let restoreStandIns = () => {};
-    if (process.env.ZKVM_PQ1_STANDIN_IVSK === '1') {
-      const keyStore = pxe['keyStore'];
-      for (const method of ['getMasterIncomingViewingSecretKey', 'getMasterTaggingSecretKey'] as const) {
-        const real = keyStore[method].bind(keyStore);
-        keyStore[method] = async (account: AztecAddress) => {
-          if (!(await keyStore.isPq1frAccount(account))) {
-            return real(account);
-          }
-          const key = `${method}:${account.toString()}`;
-          standInKeyCalls[key] = (standInKeyCalls[key] ?? 0) + 1;
-          diag.standInKeyCalls = standInKeyCalls;
-          return standInKeys.get(key) ?? standInKeys.set(key, GrumpkinScalar.random()).get(key)!;
-        };
-      }
-      // The address-derived messaging secret (stdlib MessagingSecret.computeAddressDerived) and the PXE's ECDH paths
-      // take `address.toAddressPoint()`, which the pq1-fr series refuses (a pq1-fr address is a hash). In this test
-      // only, a pq1-fr address that is a Grumpkin x is read as that point again, as before the series.
-      const realToAddressPoint = AztecAddress.prototype.toAddressPoint;
-      AztecAddress.prototype.toAddressPoint = function (this: AztecAddress) {
-        standInKeyCalls['toAddressPoint'] = (standInKeyCalls['toAddressPoint'] ?? 0) + 1;
-        diag.standInKeyCalls = standInKeyCalls;
-        return Point.fromXAndSign(this.toField(), true);
-      };
-      restoreStandIns = () => {
-        AztecAddress.prototype.toAddressPoint = realToAddressPoint;
-      };
-    }
+    const sender = await step('sender account', () => deployAccount('sender', wallet, senderSims));
+    const recipient = await step('recipient account', () => deployAccount('recipient', recipientWallet, recipientSims));
+    const from = sender.address;
+    const to = recipient.address;
 
-    let from, to;
-    try {
-      const onCurve = process.env.ZKVM_PQ1_STANDIN_ONCURVE === '1';
-      from = await createAccount('sender', onCurve);
-      to = await createAccount('recipient', onCurve);
-    } catch (err) {
-      diag.failedAt = 'account setup';
-      diag.error = (err as Error).stack ?? String(err);
-      writeDiag();
-      throw err;
-    }
+    // The recipient registers its ML-KEM-768 key (its pq1-fr incoming viewing key) in the standard registry.
+    const registry = await getStandardPostQuantumPublicKeyRegistry();
+    const { publicKey: recipientEk, secretKey: recipientDk } =
+      await recipientWallet['pxe']['keyStore'].getPq1frIncomingViewingKeyPair(to);
+    await step('register post-quantum key', async () => {
+      await Contract.at(registry.instance.address, registry.artifact, recipientWallet)
+        .methods.register({ fields: recipientEk.toFields() })
+        .simulate({ from: to });
+      await mineSimulation('registerPostQuantumKey', recipientSims.last);
+    });
 
     const tokenInstance = await getContractInstanceFromInstantiationParams(tokenArtifact, {
       constructorArtifact: 'constructor',
@@ -442,36 +293,48 @@ async function selectorTable(artifact: ContractArtifact) {
       deployer: from,
     });
     await wallet.registerContract(tokenInstance, tokenArtifact);
+    await recipientWallet.registerContract(tokenInstance, tokenArtifact);
     const token = Contract.at(tokenInstance.address, tokenArtifact, wallet);
     diag.token = {
       address: tokenInstance.address.toString(),
       classId: tokenInstance.currentContractClassId.toString(),
     };
 
+    // Token's deployment (its constructor is public, which the stub cannot execute): a stand-in block holding only its
+    // initialization nullifiers, so that its private and utility functions find it initialized.
+    await mine('tokenDeployStandIn', {
+      txHash: TxHash.random(),
+      noteHashes: [],
+      nullifiers: [
+        await computeSiloedPrivateInitializationNullifier(tokenInstance.address, tokenInstance.initializationHash),
+        await computeSiloedPublicInitializationNullifier(tokenInstance.address),
+      ],
+      privateLogs: [],
+    });
+
     // Balance notes for `from` (60 + 70) written into the note store: a stand-in for a mint and note discovery.
     const balancesSlot = tokenArtifact.storageLayout['balances'].slot;
-    const notes = await Promise.all(
-      [60n, 70n].map(
-        async (value, i) =>
-          new NoteDao(
-            new Note([new Fr(value)]),
-            tokenInstance.address,
-            from,
-            balancesSlot,
-            Fr.random(),
-            Fr.random(),
-            Fr.random(),
-            Fr.random(),
-            TxHash.random(),
-            ANCHOR,
-            (await node.getBlockData(ANCHOR))!.blockHash.toString(),
-            0,
-            i,
-          ),
-      ),
+    const anchorHash = (await node.getBlockData(chain.tip))!.blockHash.toString();
+    const balanceNotes = [60n, 70n].map(
+      (value, i) =>
+        new NoteDao(
+          new Note([new Fr(value)]),
+          tokenInstance.address,
+          from,
+          balancesSlot,
+          Fr.random(),
+          Fr.random(),
+          Fr.random(),
+          Fr.random(),
+          TxHash.random(),
+          chain.tip,
+          anchorHash,
+          0,
+          i,
+        ),
     );
     await pxe['operationQueue'].runSynced((ctx: { changeSetId: string }) =>
-      pxe['noteStore'].addNotes(notes, from, ctx.changeSetId),
+      pxe['noteStore'].addNotes(balanceNotes, from, ctx.changeSetId),
     );
 
     let proven: TxProvingResult | undefined;
@@ -482,28 +345,9 @@ async function selectorTable(artifact: ContractArtifact) {
     };
 
     log.info(`sending Token.transfer(${to}, 100) from ${from}`);
-    let txHash;
-    try {
-      ({ txHash } = await token.methods.transfer(to, 100n).send({ from, wait: NO_WAIT }));
-    } catch (err) {
-      const msg = (err as Error).stack ?? String(err);
-      diag.failedAt = 'transfer send';
-      diag.error = msg;
-      diag.nodeCalls = calls;
-      const m = /selector (0x[0-9a-f]+) not found/.exec(msg);
-      if (m) {
-        // Which function the missing selector is, under each selector rule.
-        const handshake = await pxe.getContractArtifact(
-          (await pxe.getContractInstance(STANDARD_HANDSHAKE_REGISTRY_ADDRESS))!.originalContractClassId,
-        );
-        const table = [...(await selectorTable(tokenArtifact)), ...(handshake ? await selectorTable(handshake) : [])];
-        diag.missingSelector = m[1];
-        diag.missingSelectorMatches = table.filter(r => r.pq1AppHash === m[1] || r.poseidon2 === m[1]);
-        diag.handshakeSelectors = table.filter(r => r.fn.startsWith('HandshakeRegistry'));
-      }
-      writeDiag();
-      throw err;
-    }
+    const { txHash } = await step('transfer send', () =>
+      token.methods.transfer(to, 100n).send({ from, wait: NO_WAIT }),
+    );
 
     const names = new Map<string, string>();
     const nameCalls = async (call: PrivateCallExecutionResult) => {
@@ -521,23 +365,182 @@ async function selectorTable(artifact: ContractArtifact) {
       }
     };
     expect(proven).toBeDefined();
-    expect(sent.length).toBe(1);
-    const tx = sent[0];
+    expect(chain.sent.length).toBe(1);
+    const tx = chain.sent[0];
     expect(tx.getTxHash().equals(txHash)).toBe(true);
     expect(proven!.leanVmProof!.statement.equals(statementBytes)).toBe(true);
     writeFileSync(join(out, 'tx.bin'), tx.toBuffer());
 
+    // Block 6: the transfer's effects as the PXE simulated them (tail outputs). The stand-in balance notes are the only
+    // settled reads the chain does not hold.
     const per = proven!.privateExecutionResult;
+    const standInReads: string[] = [];
+    const readsNode = {
+      findLeavesIndexes: async (...args: Parameters<AztecNode['findLeavesIndexes']>) => {
+        const found = await node.findLeavesIndexes(...args);
+        return found.map((f, i) => {
+          if (f) {
+            return f;
+          }
+          standInReads.push(`${MerkleTreeId[args[1]]}:${args[2][i].toString()}`);
+          return { data: 0n, l2BlockNumber: chain.tip, l2BlockHash: chain.blocks[chain.tip].hash };
+        });
+      },
+    } as AztecNode;
+    const { publicInputs: transferTail } = await step('transfer tail', () =>
+      generateSimulatedProvingResult(
+        per,
+        (a, s) => Promise.resolve(`${a.toString()}:${s.toString()}`),
+        readsNode,
+        per.entrypoint.publicInputs.anchorBlockHeader.globalVariables.timestamp + 86_400n,
+      ),
+    );
+    // The two stand-in balance notes.
+    diag.standInReads = standInReads;
+    expect(standInReads.map(r => r.split(':')[0])).toEqual(['NOTE_HASH_TREE', 'NOTE_HASH_TREE']);
+    const transfer = await mine('transfer', await StubChain.minedTxOf(per, transferTail));
+
+    // The recipient's PXE: normal sync of Token for `to` discovers the handshake and the note.
+    const recipientNotes = await step('recipient sync', () =>
+      recipientWallet['pxe'].debug.getNotes({ contractAddress: tokenInstance.address, owner: to, scopes: [to] }),
+    );
+    const recipientBalance = await step('recipient balance', () =>
+      Contract.at(tokenInstance.address, tokenArtifact, recipientWallet)
+        .methods.balance_of_private(to)
+        .simulate({ from: to }),
+    );
+    diag.recipientDiscovery = {
+      notes: recipientNotes.map(n => ({ value: n.note.items[0].toString(), txHash: n.txHash.toString() })),
+      balance: String(recipientBalance.result ?? recipientBalance),
+    };
+    expect(recipientNotes.map(n => n.note.items[0].toBigInt())).toEqual([100n]);
+    expect(recipientNotes[0].txHash.equals(transfer.txHash)).toBe(true);
+
+    // The sender's change note (30), found by the sender's PXE under its recipient-tsk tag.
+    const senderNotes = await pxe.debug.getNotes({
+      contractAddress: tokenInstance.address,
+      owner: from,
+      scopes: [from],
+    });
+    diag.senderChange = senderNotes.filter(n => n.txHash.equals(transfer.txHash)).map(n => n.note.items[0].toString());
+    expect(diag.senderChange).toEqual([new Fr(30n).toString()]);
+
+    // The delivery as the chain holds it: the 3 handshake logs to `to`, and the note log under the handshake's secret.
+    const hsTag = await computeSiloedPrivateLogFirstField(
+      STANDARD_HANDSHAKE_REGISTRY_ADDRESS,
+      await computeLogTag(to.toField(), DomainSeparator.NON_INTERACTIVE_HANDSHAKE_LOG_TAG),
+    );
+    const hsLogs = chain.logsWithTag(hsTag).filter(l => l.tx.txHash.equals(transfer.txHash));
+    expect(hsLogs.length).toBe(3);
+    const ordered = [0, 1, 2].map(j => hsLogs.find(l => l.logData[1].equals(new Fr(j)))!);
+    const hCt = ordered[0].logData[2];
+    const ct = ordered.flatMap(l => l.logData.slice(3, 3 + HANDSHAKE_LOG_DATA)).slice(0, PQ1FR_MLKEM_CIPHERTEXT_FIELDS);
+    expect(pq1frCiphertextHash(ct).equals(hCt)).toBe(true);
+    const sApp = pq1frHandshakeAppSecret(recipientDk, to, hCt, ct, tokenInstance.address)!;
+    const noteLogOf = async (secret: Fr, index: number) => {
+      for (const mode of [OnchainDeliveryMode.UNCONSTRAINED, OnchainDeliveryMode.CONSTRAINED]) {
+        const tag = await SiloedTag.compute({
+          extendedSecret: new MessagingSecret(secret, tokenInstance.address, mode),
+          index,
+        });
+        const hit = chain.logsWithTag(tag.value).filter(l => l.tx.txHash.equals(transfer.txHash));
+        if (hit.length) {
+          return { mode, tag: tag.value, ...hit[0] };
+        }
+      }
+      return undefined;
+    };
+    const tagScan: Record<string, unknown>[] = [];
+    for (const mode of [OnchainDeliveryMode.UNCONSTRAINED, OnchainDeliveryMode.CONSTRAINED]) {
+      for (let index = 0; index < 4; index++) {
+        const tag = await SiloedTag.compute({
+          extendedSecret: new MessagingSecret(sApp, tokenInstance.address, mode),
+          index,
+        });
+        for (const hit of chain.logsWithTag(tag.value)) {
+          const pt = pq1frDecrypt(sApp, hit.logData.slice(1, 1 + PQ1FR_MESSAGE_CIPHERTEXT_LEN));
+          tagScan.push({ mode, index, logIndex: hit.logIndex, tx: hit.tx.txHash.toString(), pt: pt?.map(String) });
+        }
+      }
+    }
+    diag.tagScan = tagScan;
+    const noteLog = (await noteLogOf(sApp, 0))!;
+    expect(noteLog).toBeDefined();
+    expect(noteLog.tx.txHash.equals(transfer.txHash)).toBe(true);
+    const ciphertext = noteLog.logData.slice(1, 1 + PQ1FR_MESSAGE_CIPHERTEXT_LEN);
+    const plaintext = pq1frDecrypt(sApp, ciphertext);
+    expect(plaintext).toBeDefined();
+    expect(plaintext!.some(f => f.equals(new Fr(100n)))).toBe(true);
+
+    // Negatives at decryption (TS, on the mined ciphertext): a wrong recipient's handshake secret, and a tampered
+    // ciphertext word, salt or MAC, fail the MAC; an unused tag index or a tampered tag finds no log.
+    const eveWallet = await TestWallet.create(chain.node(), { proverEnabled: false, proverBackend: 'chonk' });
+    const eve = await addAccount(eveWallet, { secret: Fr.random(), salt: Fr.random(), signingKey: randomBytes(32) });
+    const { secretKey: eveDk } = await eveWallet['pxe']['keyStore'].getPq1frIncomingViewingKeyPair(eve.address);
+    const eveSecret = pq1frHandshakeAppSecret(eveDk, eve.address, hCt, ct, tokenInstance.address);
+    const tamper = (fields: Fr[], i: number) => fields.map((f, k) => (k === i ? f.add(Fr.ONE) : f));
+    const negatives = {
+      wrongRecipientSecretDiffers: !eveSecret?.equals(sApp),
+      wrongRecipientDecrypt: pq1frDecrypt(eveSecret ?? Fr.ZERO, ciphertext) === undefined,
+      tamperedCiphertextWord: pq1frDecrypt(sApp, tamper(ciphertext, 3)) === undefined,
+      tamperedMac: pq1frDecrypt(sApp, tamper(ciphertext, PQ1FR_MESSAGE_CIPHERTEXT_LEN - 1)) === undefined,
+      tamperedSalt: pq1frDecrypt(sApp, tamper(ciphertext, 0)) === undefined,
+      // Index 0 is the note and index 1 Token's Transfer event to the recipient; index 2 was never used.
+      unusedTagIndexNotFound: (await noteLogOf(sApp, 2)) === undefined,
+      tamperedTagNotFound: chain.logsWithTag(noteLog.tag.add(Fr.ONE)).length === 0,
+      tamperedHandshakeCtRefused:
+        pq1frHandshakeAppSecret(recipientDk, to, hCt, tamper(ct, 7), tokenInstance.address) === undefined,
+    };
+
+    // Negatives through note discovery: fresh PXEs of the recipient (same keys) served a tampered block 6, and the
+    // third account's PXE served the real one, list no note.
+    const noteLogIndex = noteLog.logIndex;
+    const views: Record<string, LogView> = {
+      tamperedCiphertext: (l, t, i) => (t.txHash.equals(transfer.txHash) && i === noteLogIndex ? tamper(l, 4) : l),
+      tamperedMac: (l, t, i) =>
+        t.txHash.equals(transfer.txHash) && i === noteLogIndex ? tamper(l, PQ1FR_MESSAGE_CIPHERTEXT_LEN) : l,
+      wrongTag: (l, t, i) => (t.txHash.equals(transfer.txHash) && i === noteLogIndex ? tamper(l, 0) : l),
+    };
+    const discovery: Record<string, number> = {};
+    for (const [name, view] of Object.entries(views)) {
+      const w = await TestWallet.create(chain.node(view), { proverEnabled: false, proverBackend: 'chonk' });
+      const again = await addAccount(w, recipient.keys);
+      expect(again.address.equals(to)).toBe(true);
+      await w.registerContract(tokenInstance, tokenArtifact);
+      discovery[name] = (
+        await w['pxe'].debug.getNotes({ contractAddress: tokenInstance.address, owner: to, scopes: [to] })
+      ).length;
+    }
+    await eveWallet.registerContract(tokenInstance, tokenArtifact);
+    discovery.wrongRecipient = (
+      await eveWallet['pxe'].debug.getNotes({
+        contractAddress: tokenInstance.address,
+        owner: eve.address,
+        scopes: [eve.address],
+      })
+    ).length;
+    diag.negatives = { decryption: negatives, discoveredNotes: discovery };
+    writeDiag();
+    expect(Object.values(negatives).every(Boolean)).toBe(true);
+    expect(discovery).toEqual({ tamperedCiphertext: 0, tamperedMac: 0, wrongTag: 0, wrongRecipient: 0 });
+
     await nameCalls(per.entrypoint);
     const simCalls = summarizeCalls(per.entrypoint, names);
     const total = (k: string) => simCalls.reduce((n, c) => n + Number(c[k] ?? 0), 0);
-    const sim = {
+    const sim: Record<string, unknown> = {
       from: from.toString(),
       to: to.toString(),
       token: tokenInstance.address.toString(),
       calls: simCalls,
       firstNullifier: per.firstNullifier.toString(),
       vkTreeRoot: getVKTreeRoot().toString(),
+      delivery: {
+        handshakeLogs: hsLogs.length,
+        hCt: hCt.toString(),
+        noteLogMode: noteLog.mode,
+        noteLogTag: noteLog.tag.toString(),
+        plaintextFields: plaintext!.length,
+      },
       effects: {
         simulation: {
           noteHashes: total('noteHashes'),
@@ -545,6 +548,7 @@ async function selectorTable(artifact: ContractArtifact) {
           privateLogs: total('privateLogs'),
           protocolNullifier: 1,
         },
+        mined: diag.mined.transfer,
         statement: {
           noteHashes: statement.noteHashes.length,
           nullifiers: statement.nullifiers.length,
@@ -620,10 +624,8 @@ async function selectorTable(artifact: ContractArtifact) {
       Object.assign(prove, { wrongClass: { sizeClass: wrongClass, proofBytes: w.proof.proof.length } });
     }
     writeFileSync(join(out, 'prove.json'), JSON.stringify(prove, null, 1));
-    writeFileSync(join(out, 'node_calls.json'), JSON.stringify(calls, null, 1));
     diag.passed = true;
-    restoreStandIns();
     writeDiag();
-    log.info(`p3fr-real tx sent`, { prove, effects: sim.effects, calls: simCalls.map(c => c.fn) });
+    log.info(`pq1fr-real tx sent`, { prove, effects: sim.effects, calls: simCalls.map(c => c.fn) });
   });
 });
