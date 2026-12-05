@@ -21,7 +21,7 @@ import { getAccountContractAddress } from '@aztec-labs/aztec.js/account';
 import { Contract, NO_WAIT } from '@aztec-labs/aztec.js/contracts';
 import { BlockNumber, CheckpointNumber, IndexWithinCheckpoint } from '@aztec-labs/foundation/branded-types';
 import { Ecdsa } from '@aztec-labs/foundation/crypto/ecdsa';
-import { getProtocolHashScheme, pq1frHash } from '@aztec-labs/foundation/crypto/pq1fr';
+import { getProtocolHashScheme, pq1frHash, pq1frHashAsync } from '@aztec-labs/foundation/crypto/pq1fr';
 import { randomBytes } from '@aztec-labs/foundation/crypto/random';
 import { Fr } from '@aztec-labs/foundation/curves/bn254';
 import { GrumpkinScalar, Point } from '@aztec-labs/foundation/curves/grumpkin';
@@ -50,6 +50,7 @@ import { AztecAddress } from '@aztec-labs/stdlib/aztec-address';
 import { BlockHash, GENESIS_CHECKPOINT_HEADER_HASH } from '@aztec-labs/stdlib/block';
 import { getContractInstanceFromInstantiationParams } from '@aztec-labs/stdlib/contract';
 import { GasFees } from '@aztec-labs/stdlib/gas';
+import { computeNoteHashNonce, computeProtocolNullifier } from '@aztec-labs/stdlib/hash';
 import type { AztecNode } from '@aztec-labs/stdlib/interfaces/client';
 import type { NoirCompiledContract } from '@aztec-labs/stdlib/noir';
 import { Note, NoteDao } from '@aztec-labs/stdlib/note';
@@ -284,6 +285,8 @@ async function selectorTable(artifact: ContractArtifact) {
       PxeHostHandler: new (services: unknown) => ZkVmHostCallbacks & { calls: [string, number][] };
       fixtureServices: (f: unknown) => unknown;
       loadFixture: (src: string) => unknown;
+      genpyWorld?: (f: unknown) => { txRequestCapsule: Fr[] };
+      genpyChain?: (f: unknown) => { chainId: Fr; version: Fr };
     };
     const statementBytes = readFileSync(`${TX}.stmt`);
     const statement = parseLeanVmStatementV1a(statementBytes);
@@ -562,6 +565,33 @@ async function selectorTable(artifact: ContractArtifact) {
         chainId: tx.data.constants.txContext.chainId.toString(),
       },
     };
+    // NULL_NR[0] and the note hash nonces: the TS pq1-fr rules (stdlib, zkvm/pxe-t253x: the addendum's protocol
+    // nullifier) on gen.py's tx request (origin, chain_id, version, salt) against the proved statement's first
+    // nullifier; the nonces NOTE_HASH_NONCE(NULL_NR[0], k) are written for run.sh to check against pq1fr.py. The PXE's
+    // own simulated tx (per.firstNullifier) has another origin and salt (the accounts and the request are the
+    // wallet's), so it is recorded, not compared. ZKVM_PQ1_NULL0=strict asserts the agreement.
+    if (p2.genpyWorld && p2.genpyChain) {
+      const fx = p2.loadFixture(fixture);
+      const req = p2.genpyWorld(fx).txRequestCapsule;
+      const chain = p2.genpyChain(fx);
+      const tsNull0 = await computeProtocolNullifier(
+        await pq1frHashAsync('PROTOCOL_NULLIFIER', [req[0], chain.chainId, chain.version, req[4]]),
+      );
+      const provedNull0 = new Fr(statement.nullifiers[0]);
+      const nonces = await Promise.all(statement.noteHashes.map((_, k) => computeNoteHashNonce(tsNull0, k)));
+      Object.assign(sim, {
+        null0: {
+          ts: tsNull0.toString(),
+          proved: provedNull0.toString(),
+          equal: tsNull0.equals(provedNull0),
+          noncesTs: nonces.map(n => n.toString()),
+          pxeSimulatedTx: per.firstNullifier.toString(),
+        },
+      });
+      if (process.env.ZKVM_PQ1_NULL0 === 'strict') {
+        expect(tsNull0.toString()).toBe(provedNull0.toString());
+      }
+    }
     writeFileSync(join(out, 'sim.json'), JSON.stringify(sim, null, 1));
     const prove = {
       txHash: tx.getTxHash().toString(),
