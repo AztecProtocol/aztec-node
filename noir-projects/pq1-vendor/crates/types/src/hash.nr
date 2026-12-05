@@ -30,7 +30,6 @@ use pq1_domains::{
     PQ1_KEY_PRIVATE_FUNCTIONS_NODE,
 };
 use poseidon2_chunks::poseidon2_absorb_in_chunks;
-use std::embedded_curve_ops::EmbeddedCurveScalar;
 
 // TODO: refactor these into their own files: sha256, poseidon2, some protocol-specific hash computations, some merkle computations.
 
@@ -174,17 +173,6 @@ pub fn compute_contract_class_log_hash(log: [Field; CONTRACT_CLASS_LOG_SIZE_IN_F
     // pq1 rev 2: CONTRACT_CLASS_LOG_HASH. Shape is Aztec's (all log fields), not Turbo's (header fields, payload
     // digest): PROVISIONAL argument list.
     pq1_fr_hash(PQ1_KEY_CONTRACT_CLASS_LOG_HASH, log)
-}
-
-pub fn compute_app_siloed_secret_key(
-    master_secret_key: EmbeddedCurveScalar,
-    app_address: AztecAddress,
-    key_type_domain_separator: Field,
-) -> Field {
-    poseidon2_hash_with_separator(
-        [master_secret_key.hi, master_secret_key.lo, app_address.to_field()],
-        key_type_domain_separator,
-    )
 }
 
 pub fn compute_l2_to_l1_message_hash(
