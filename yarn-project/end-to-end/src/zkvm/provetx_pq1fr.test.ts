@@ -1,5 +1,5 @@
 // PXE-bridge pq1fr-real: the real `PXE.proveTx` (`PXE_PROVER_BACKEND=zkvm`) under `AZTEC_PROTOCOL_HASH=pq1fr`, on a
-// private Token transfer whose contracts (Token, SchnorrInitializerlessAccount and the standard contracts, including
+// private Token transfer whose contracts (Token, EcdsaRAccount and the standard contracts, including
 // HandshakeRegistry) all come from ONE aztec-nr pq1-fr build. The zkVM proof is in size class c20 with zero
 // knowledge, and the PXE binds the statement strictly. Skipped unless ZKVM_PQ1_TX is set.
 //
@@ -10,16 +10,19 @@
 // Stand-ins (see the write-up): the node is an in-process stub at block 1; the sender's balance notes are written
 // into the note store; the proof is gen.py's hand-written pq1-fr transfer (GEN_STMT=1 GEN_FR=1, config b) with P2's
 // PxeHostHandler over gen.py's fixture, so the Tx's public data is gen.py's statement, not this simulation's.
-// TEST-LOCAL account setup (marked below): the wallet's account path derives Grumpkin keys (`deriveKeys`), which
-// throws under pq1fr, so the test builds the pq1-fr account itself through public APIs.
+// Accounts are EcdsaR (secp256r1) created through the wallet's own account path (pq1-fr keys via
+// pq1frAccountKeysFromSecret); only the signing-key note is a stand-in (no deployment tx on the stub node).
 //
 // Env: AZTEC_PROTOCOL_HASH=pq1fr, ZKVM_PQ1_TX=<gen.py output base> (.stmt, .host.json; PXE_ZKVM_TX_PROGRAM=<base>.py),
 // ZKVM_PQ1_TOKEN / ZKVM_PQ1_ACCOUNT=<pq1 artifacts>, ZKVM_E2E_PKG, ZKVM_E2E_HOST, ZKVM_E2E_OUT,
 // ZKVM_E2E_WRONG_CLASS=<class> (also prove the same tx in that class, for the node's wrong-class case), PXE_ZKVM_*.
-import { SchnorrInitializerlessAccountContract } from '@aztec-labs/accounts/schnorr';
-import { Contract, ContractFunctionInteraction, NO_WAIT } from '@aztec-labs/aztec.js/contracts';
+import { EcdsaRAccountContract } from '@aztec-labs/accounts/ecdsa';
+import { getAccountContractAddress } from '@aztec-labs/aztec.js/account';
+import { Contract, NO_WAIT } from '@aztec-labs/aztec.js/contracts';
 import { BlockNumber, CheckpointNumber, IndexWithinCheckpoint } from '@aztec-labs/foundation/branded-types';
+import { Ecdsa } from '@aztec-labs/foundation/crypto/ecdsa';
 import { getProtocolHashScheme, pq1frHash } from '@aztec-labs/foundation/crypto/pq1fr';
+import { randomBytes } from '@aztec-labs/foundation/crypto/random';
 import { Fr } from '@aztec-labs/foundation/curves/bn254';
 import { GrumpkinScalar, Point } from '@aztec-labs/foundation/curves/grumpkin';
 import { EthAddress } from '@aztec-labs/foundation/eth-address';
@@ -45,10 +48,9 @@ import {
 } from '@aztec-labs/stdlib/abi';
 import { AztecAddress } from '@aztec-labs/stdlib/aztec-address';
 import { BlockHash, GENESIS_CHECKPOINT_HEADER_HASH } from '@aztec-labs/stdlib/block';
-import { computePartialAddress, getContractInstanceFromInstantiationParams } from '@aztec-labs/stdlib/contract';
+import { getContractInstanceFromInstantiationParams } from '@aztec-labs/stdlib/contract';
 import { GasFees } from '@aztec-labs/stdlib/gas';
 import type { AztecNode } from '@aztec-labs/stdlib/interfaces/client';
-import { derivePq1frKeys } from '@aztec-labs/stdlib/keys';
 import type { NoirCompiledContract } from '@aztec-labs/stdlib/noir';
 import { Note, NoteDao } from '@aztec-labs/stdlib/note';
 import { ChonkProof, parseLeanVmStatementV1a } from '@aztec-labs/stdlib/proofs';
@@ -313,52 +315,64 @@ async function selectorTable(artifact: ContractArtifact) {
     };
     const writeDiag = () => writeFileSync(join(out, 'diag.json'), JSON.stringify(diag, null, 1));
 
-    // TEST-LOCAL STAND-IN for wallet.createSchnorrInitializerlessAccount: the wallet path derives Grumpkin keys
-    // (AccountManager.create / BaseWallet.registerContract -> deriveKeys), which throws under pq1fr, and the wallet
-    // files belong to the hash-migration thread. Same steps through public APIs: pq1-fr keys (derivePq1frKeys), the
-    // pq1 account artifact, immutables_hash as aztec-nr pq1 computes it (poseidon2_hash -> APP_HASH, SPEC rev 4 §9.1),
-    // PXE.registerPq1frAccount (key store addPq1frAccount), then the constructor utility call that stores the key.
+    // Accounts: EcdsaR (secp256r1), the compiled multi-call test account, through the REAL wallet path:
+    // TestWallet.createAccount -> AccountManager.create (deriveAccountPublicKeys) -> BaseWallet.registerContract, which
+    // under pq1fr registers the account with PXE.registerPq1frAccount(pq1frAccountKeysFromSecret(sk), partialAddress).
+    // The account contract class only swaps in the pq1 artifact (ZKVM_PQ1_ACCOUNT) for the stock one.
+    // TEST-LOCAL STAND-IN for the constructor tx: EcdsaR keeps its signing key in a SinglePrivateImmutable note that
+    // its private initializer creates; with the stub node there is no deployment, so the note is written into the
+    // note store (as the balance notes are below). The entrypoint is #[noinitcheck].
     // `onCurve`: TEST-LOCAL STAND-IN for the S4/P4 handshake. HandshakeRegistry (aztec-nr pq1 rev 4) still does ECDH
     // to `recipient.to_address_point()` (the transfer's recipient and the sender's own change note), which fails for
-    // the ~half of pq1-fr addresses that are not a Grumpkin x; the salt is re-rolled until the address is one. Nobody holds a scalar for that point (the address is a hash), so the
-    // recipient could not decrypt what is sent to it; the simulation only needs the point to exist.
+    // the ~half of pq1-fr addresses that are not a Grumpkin x; the salt is re-rolled until the address is one. Nobody
+    // holds a scalar for that point (the address is a hash), so the recipient could not decrypt what is sent to it;
+    // the simulation only needs the point to exist.
+    class Pq1EcdsaRAccountContract extends EcdsaRAccountContract {
+      override getContractArtifact() {
+        return Promise.resolve(accountArtifact);
+      }
+    }
+    const signingKeySlot = accountArtifact.storageLayout['signing_public_key'].slot;
     const createAccount = async (label: string, onCurve = false) => {
       const secret = Fr.random();
-      const contract = new SchnorrInitializerlessAccountContract(GrumpkinScalar.random());
-      const { x, y } = await contract.getSigningPublicKey();
-      const keys = derivePq1frKeys(secret);
+      const signingKey = randomBytes(32);
+      const contract = new Pq1EcdsaRAccountContract(signingKey);
       let rolls = 0;
-      let instance;
+      let salt;
+      let predicted;
       do {
         rolls++;
-        instance = await getContractInstanceFromInstantiationParams(accountArtifact, {
-          salt: Fr.random(),
-          publicKeys: keys.publicKeys,
-          immutablesHash: pq1frHash('APP_HASH', [x, y]),
-        });
-      } while (onCurve && !(await instance.address.isValid()));
-      await wallet.registerContract(instance, accountArtifact);
-      const complete = await pxe.registerPq1frAccount(
-        {
-          masterNullifierSecretKey: keys.masterNullifierSecretKey,
-          masterOutgoingViewingSecretKey: keys.masterOutgoingViewingSecretKey,
-          masterTaggingSecretKey: keys.masterTaggingSecretKey,
-          postQuantumKeyPair: keys.postQuantumKeyPair,
-          mspkMHash: keys.publicKeys.mspkMHash,
-          fbpkMHash: keys.publicKeys.fbpkMHash,
-        },
-        await computePartialAddress(instance),
+        salt = Fr.random();
+        predicted = await getAccountContractAddress(contract, secret, salt);
+      } while (onCurve && !(await predicted.isValid()));
+      const manager = await wallet.createAccount({ secret, salt, type: 'ecdsasecp256r1', contract });
+      const instance = manager.getInstance();
+      expect(instance.address.equals(predicted)).toBe(true);
+      expect(await pxe['keyStore'].isPq1frAccount(instance.address)).toBe(true);
+
+      const pub = await new Ecdsa('secp256r1').computePublicKey(signingKey);
+      const be = (b: Buffer) => new Fr(BigInt('0x' + b.toString('hex')));
+      // EcdsaPublicKeyNote packing: [x[0..31] (BE), x[31], y[0..31] (BE), y[31]].
+      const keyNote = new NoteDao(
+        new Note([be(pub.subarray(0, 31)), new Fr(pub[31]), be(pub.subarray(32, 63)), new Fr(pub[63])]),
+        instance.address,
+        instance.address,
+        signingKeySlot,
+        Fr.random(),
+        Fr.random(),
+        Fr.random(),
+        Fr.random(),
+        TxHash.random(),
+        ANCHOR,
+        (await node.getBlockData(ANCHOR))!.blockHash.toString(),
+        0,
+        0,
       );
-      expect(complete.address.equals(instance.address)).toBe(true);
-      wallet['accounts'].set(instance.address.toString(), {
-        account: await contract.getAccount(complete),
-        type: 'schnorr_initializerless',
-      });
-      const constructorAbi = accountArtifact.functions.find(f => f.name === 'constructor')!;
-      await new ContractFunctionInteraction(wallet, instance.address, constructorAbi, [x, y]).simulate({
-        from: instance.address,
-      });
+      await pxe['operationQueue'].runSynced((ctx: { changeSetId: string }) =>
+        pxe['noteStore'].addNotes([keyNote], instance.address, ctx.changeSetId),
+      );
       diag[`${label}Account`] = {
+        kind: 'EcdsaRAccount',
         address: instance.address.toString(),
         classId: instance.currentContractClassId.toString(),
         saltRolls: rolls,
