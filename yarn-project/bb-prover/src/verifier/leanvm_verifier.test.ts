@@ -79,7 +79,7 @@ function txWithV3Statement(mutateTx?: (tx: Tx) => void): Tx {
   const stmt = encodeLeanVmStatementV3(
     leanVmStatementV3FromKernel(
       base.data,
-      times(25, i => BigInt(i + 1)),
+      [...base.data.constants.anchorBlockHeader.toFields().map(f => f.toBigInt()), 24n, 25n],
     ),
   );
   const proof = new LeanVmTxProof(LEANVM_TX_PROOF_VERSION, 1, PROGRAM_ID, stmt, Buffer.alloc(1000, 1));
