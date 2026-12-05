@@ -1,4 +1,4 @@
-use crate::{PostQuantumPublicKeyRegistry, public_key_cache::get_cached_public_key};
+use crate::{PostQuantumPublicKeyRegistry, public_key_cache::{CachedRegistration, get_cached_public_key}};
 
 use aztec::{
     keys::post_quantum::{
@@ -117,7 +117,10 @@ unconstrained fn caches_the_key_from_the_block_it_was_registered_in() {
     let _ = env.execute_utility([], registry.get_post_quantum_public_key(account));
 
     env.utility_context_at(registry_address, |_| {
-        assert_eq(get_cached_public_key(registry_address, account, registration_block), Option::some(public_key));
+        assert_eq(
+            get_cached_public_key(registry_address, account, registration_block).map(|r: CachedRegistration| r.public_key),
+            Option::some(public_key),
+        );
         // As of an earlier anchor the key had not been registered yet.
         assert(get_cached_public_key(registry_address, account, registration_block - 1).is_none());
     });

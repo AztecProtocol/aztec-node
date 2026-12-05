@@ -2,8 +2,9 @@ use aztec::{
     facts::{deserialize_payload, Fact, FactScope, get_fact_collection, record_retractable_fact, serialize_payload},
     keys::post_quantum::mlkem768::PostQuantumPublicKey,
     oracle::block_reference::BlockReference,
-    protocol::{address::AztecAddress, hash::sha256_to_field, traits::ToField},
+    protocol::{address::AztecAddress, hash::sha256_to_field, traits::{Deserialize, Serialize, ToField}},
 };
+use crate::public_key_logs::{ADDRESS_PREIMAGE_SIZE_IN_FIELDS, find_public_key};
 
 /// Fact-collection type ID of the post-quantum public key caches.
 ///
@@ -32,17 +33,24 @@ global POST_QUANTUM_PUBLIC_KEY_CACHE_TYPE_ID: Field = sha256_to_field(
     "POST_QUANTUM_PUBLIC_KEY_REGISTRY::POST_QUANTUM_PUBLIC_KEY_CACHE".as_bytes(),
 );
 
-/// Fact type ID of a key found on the node. Its payload is the key's fields.
+/// Fact type ID of a registration found on the node. Its payload is the key's fields, then the address preimage.
 global POST_QUANTUM_PUBLIC_KEY_READ: Field = sha256_to_field(
     "POST_QUANTUM_PUBLIC_KEY_REGISTRY::POST_QUANTUM_PUBLIC_KEY_READ".as_bytes(),
 );
 
-/// Returns `account`'s cached key, if it was cached and had been published by `anchor_block_number`.
+/// An account's registration as cached: its key and its address preimage (see `ADDRESS_PREIMAGE_SIZE_IN_FIELDS`).
+#[derive(Deserialize, Serialize)]
+pub(crate) struct CachedRegistration {
+    pub(crate) public_key: PostQuantumPublicKey,
+    pub(crate) address_preimage: [Field; ADDRESS_PREIMAGE_SIZE_IN_FIELDS],
+}
+
+/// Returns `account`'s cached registration, if it was cached and had been published by `anchor_block_number`.
 pub(crate) unconstrained fn get_cached_public_key(
     contract_address: AztecAddress,
     account: AztecAddress,
     anchor_block_number: u32,
-) -> Option<PostQuantumPublicKey> {
+) -> Option<CachedRegistration> {
     get_fact_collection(
         contract_address,
         FactScope::public(),
@@ -55,11 +63,11 @@ pub(crate) unconstrained fn get_cached_public_key(
         .map(|fact: Fact| deserialize_payload(fact.payload))
 }
 
-/// Caches `account`'s key, published in `origin_block`.
+/// Caches `account`'s registration, published in `origin_block`.
 pub(crate) unconstrained fn record_cached_public_key(
     contract_address: AztecAddress,
     account: AztecAddress,
-    public_key: PostQuantumPublicKey,
+    registration: CachedRegistration,
     origin_block: BlockReference,
 ) {
     record_retractable_fact(
@@ -68,7 +76,22 @@ pub(crate) unconstrained fn record_cached_public_key(
         POST_QUANTUM_PUBLIC_KEY_CACHE_TYPE_ID,
         account.to_field(),
         POST_QUANTUM_PUBLIC_KEY_READ,
-        serialize_payload(public_key),
+        serialize_payload(registration),
         origin_block,
     );
+}
+
+/// Returns `account`'s registration as of `anchor_block_number`: from the cache, or found on the node and then cached.
+pub(crate) unconstrained fn get_registration(
+    contract_address: AztecAddress,
+    anchor_block_number: u32,
+    account: AztecAddress,
+) -> Option<CachedRegistration> {
+    get_cached_public_key(contract_address, account, anchor_block_number).or_else(|| {
+        find_public_key(contract_address, account).map(|(public_key, address_preimage, origin_block)| {
+            let registration = CachedRegistration { public_key, address_preimage };
+            record_cached_public_key(contract_address, account, registration, origin_block);
+            registration
+        })
+    })
 }
