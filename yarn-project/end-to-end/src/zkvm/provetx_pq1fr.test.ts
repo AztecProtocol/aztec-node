@@ -600,11 +600,44 @@ function captureSimulations(wallet: TestWallet) {
       ...c.nestedExecutionResults.flatMap(calledContracts),
     ];
     const toEveCalls = calledContracts(recipientSims.last!.privateExecutionResult.entrypoint);
+    // R2: the fallback is surfaced on the simulation result as a typed warning the wallet can act on.
+    const toEveWarnings = recipientSims.last!.warnings.map(w => ({
+      kind: w.kind,
+      contractAddress: w.contractAddress.toString(),
+      recipient: w.recipient.toString(),
+    }));
+    // A PXE with requireRecipientRegistration refuses the fallback instead.
+    const strict = await TestWallet.create(chain.node(), {
+      proverEnabled: false,
+      proverBackend: 'chonk',
+      requireRecipientRegistration: true,
+    });
+    expect((await addAccount(strict, recipient.keys)).address.equals(to)).toBe(true);
+    await strict.registerContract(tokenInstance, tokenArtifact);
+    let strictRefusal = '';
+    try {
+      await Contract.at(tokenInstance.address, tokenArtifact, strict)
+        .methods.transfer(eve.address, 1n)
+        .simulate({ from: to });
+    } catch (e: any) {
+      strictRefusal = String(e?.message ?? e);
+    }
     reviewFixes.f5NoKeyFallback = {
       simulated: toEve !== undefined,
       handshakeRegistryCalled: toEveCalls.includes(STANDARD_HANDSHAKE_REGISTRY_ADDRESS.toString()),
+      warnings: toEveWarnings,
+      requireRecipientRegistration: strictRefusal.split('\n')[0].slice(0, 300),
     };
-    expect(reviewFixes.f5NoKeyFallback).toEqual({ simulated: true, handshakeRegistryCalled: false });
+    writeDiag();
+    expect(reviewFixes.f5NoKeyFallback).toMatchObject({ simulated: true, handshakeRegistryCalled: false });
+    expect(toEveWarnings).toEqual([
+      {
+        kind: 'Pq1frRecipientUnregistered',
+        contractAddress: tokenInstance.address.toString(),
+        recipient: eve.address.toString(),
+      },
+    ]);
+    expect(strictRefusal).toContain('refusing the random-secret fallback (requireRecipientRegistration)');
 
     // F3: eve replays the recipient's handshake (the honest K and ct, which the recipient can always recompute) from
     // her own account. Same pair secret, same handshake nullifier: the chain refuses the tx.
