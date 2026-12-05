@@ -12,6 +12,12 @@ import {
 import type { BlockHeader, PrivateExecutionResult, TxExecutionRequest } from '@aztec-labs/stdlib/tx';
 
 import type { ZkVmPxeContext } from './pxe_host_api.js';
+import {
+  type CompiledCallProofOutput,
+  type ZkVmCompiledCallBackend,
+  ZkVmCompiledCallOnlyError,
+  proveCompiledCallOfTx,
+} from './compiled_call.js';
 import type { ZkVmTxHostFactory, ZkVmTxProofOutput, ZkVmTxProver } from './zkvm_tx_prover.js';
 
 /** What the PXE needs to prove txs on the zkVM backend. */
@@ -22,6 +28,8 @@ export type ZkVmBackend = {
   protocolContractsHash?: Fr;
   /** `digest-only`: statement values >= r are emitted reduced instead of refused (see `zkvmStatementBinding`). */
   statementBinding?: 'strict' | 'digest-only';
+  /** Compiled-call mode: also prove the compiled program of one call and check its PCPI binding PXE-side. */
+  compiledCall?: ZkVmCompiledCallBackend;
 };
 
 /** Output of {@link proveTxWithZkVm}. */
@@ -34,6 +42,8 @@ export type ZkVmTxProvingOutput = {
   reduced: LeanVmReducedField[];
   cycles: number;
   timings: ZkVmTxProofOutput['timings'];
+  /** The compiled-call proof, in compiled-call mode. */
+  compiledCall?: CompiledCallProofOutput;
 };
 
 /**
@@ -52,6 +62,13 @@ export async function proveTxWithZkVm(
     pxe?: ZkVmPxeContext;
   },
 ): Promise<ZkVmTxProvingOutput> {
+  let compiledCall: CompiledCallProofOutput | undefined;
+  if (backend.compiledCall) {
+    compiledCall = await proveCompiledCallOfTx(backend.compiledCall, args.privateExecutionResult);
+    if (backend.compiledCall.only) {
+      throw new ZkVmCompiledCallOnlyError(compiledCall);
+    }
+  }
   const host = await backend.hostFactory.open(args);
   const { proof, proved, cycles, timings } = await backend.prover.prove(host);
   if (proved.version === 'v3') {
@@ -59,7 +76,7 @@ export async function proveTxWithZkVm(
     if (mismatches.length > 0) {
       throw new Error(`zkVM v3 statement disagrees with the kernel public inputs: ${mismatches.join(', ')}`);
     }
-    return { publicInputs: proved.publicInputs, proof, stubbed: [], reduced: [], cycles, timings };
+    return { publicInputs: proved.publicInputs, proof, stubbed: [], reduced: [], cycles, timings, compiledCall };
   }
   const { publicInputs, stubbed, reduced } = leanVmStatementToKernel(proved.statement, {
     anchorBlockHeader: args.anchorBlockHeader,
@@ -67,5 +84,5 @@ export async function proveTxWithZkVm(
     protocolContractsHash: backend.protocolContractsHash,
     outOfRange: backend.statementBinding === 'digest-only' ? 'reduce' : 'refuse',
   });
-  return { publicInputs, proof, stubbed, reduced, cycles, timings };
+  return { publicInputs, proof, stubbed, reduced, cycles, timings, compiledCall };
 }
