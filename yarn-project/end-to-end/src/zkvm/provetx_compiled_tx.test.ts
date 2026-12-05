@@ -273,12 +273,18 @@ async function selectorTable(artifact: ContractArtifact) {
 
     const zkvm = (await import(pathToFileURL(process.env.ZKVM_E2E_PKG!).href)) as ZkVmModule & {
       initThreads?: (n: number) => number;
+      configureVerifier?: (c: { classes: number[] }) => void;
     };
     zkvm.initThreads?.(Number(process.env.ZKVM_E2E_THREADS ?? 8));
     const config: PXEConfig = getPXEConfig();
     expect(config.proverBackend).toBe('zkvm');
     expect(config.zkvmMode).toBe('compiled-tx');
     expect(config.zkvmStatementBinding).toBe('strict');
+    const sizeClass = config.zkvmSizeClass ?? 0;
+    // The local verify-after-prove checks a classed proof under the class policy the node uses.
+    if (sizeClass > 0) {
+      zkvm.configureVerifier?.({ classes: [sizeClass] });
+    }
     // compiled-tx mode never opens a tx host session: the composed program carries its hints in its witness.
     const hostFactory: ZkVmTxHostFactory = {
       open: () => Promise.reject(new Error('compiled-tx mode opened a tx host session')),
@@ -560,7 +566,7 @@ async function selectorTable(artifact: ContractArtifact) {
     expect(digests.statementMatchesKernelOfTx).toEqual([]);
     expect(digests.firstNullifierIsProtocolNullifier).toBe(true);
     expect(composed[0].dir).toBeDefined();
-    // The node's programs file: the composed program, unclassed (AnyProof), pinned to its id.
+    // The node's programs file: the composed program in its size class (unclassed: AnyProof), pinned to its id.
     const programId = proven!.leanVmProof!.programId.toString('hex');
     copyFileSync(join(c.dir!, 'out', 'tx.py'), join(out, 'tx.py'));
     writeFileSync(
