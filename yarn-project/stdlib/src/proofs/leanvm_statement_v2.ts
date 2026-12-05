@@ -8,6 +8,7 @@ import {
   blake3Keyed,
   blake3Compress as foundationBlake3Compress,
 } from '@aztec-labs/foundation/crypto/blake3';
+import { isPq1frSelected } from '@aztec-labs/foundation/crypto/pq1fr';
 import { Buffer } from 'buffer';
 
 import type { PrivateKernelTailCircuitPublicInputs } from '../kernel/private_kernel_tail_circuit_public_inputs.js';
@@ -34,6 +35,19 @@ export const LEANVM_STATEMENT_V2_GROUPS = 12;
 export const LEANVM_STATEMENT_V2_BYTES = (LEANVM_STATEMENT_V2_HEAD_CELLS + 3 * LEANVM_STATEMENT_V2_GROUPS) * 16;
 export const LEANVM_KEY_PREFIX_V1 = 'aztec-pq/v1/';
 export const LEANVM_KEY_PREFIX_FR1 = 'aztec-pq/fr1/';
+
+/** The statement key set: `v1` (`aztec-pq/v1/`) or `fr1` (`aztec-pq/fr1/`, the pq1-fr VM). */
+export type LeanVmKeySet = 'v1' | 'fr1';
+
+/** The key prefix of a key set. */
+export function leanVmKeyPrefix(keys: LeanVmKeySet): string {
+  return keys === 'fr1' ? LEANVM_KEY_PREFIX_FR1 : LEANVM_KEY_PREFIX_V1;
+}
+
+/** The key set the protocol hash scheme implies: `fr1` under `AZTEC_PROTOCOL_HASH=pq1fr`, else `v1`. */
+export function leanVmKeySetOfProtocolHash(): LeanVmKeySet {
+  return isPq1frSelected() ? 'fr1' : 'v1';
+}
 export const LEANVM_LOG_MAX_FIELDS = 16;
 
 export const LEANVM_V2_GROUP_NAMES = [

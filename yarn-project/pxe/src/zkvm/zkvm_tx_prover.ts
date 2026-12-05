@@ -4,11 +4,14 @@ import { Timer } from '@aztec-labs/foundation/timer';
 import type { PrivateKernelTailCircuitPublicInputs } from '@aztec-labs/stdlib/kernel';
 import {
   LEANVM_TX_PROOF_VERSION,
+  type LeanVmKeySet,
   type LeanVmStatementV1a,
   type LeanVmStatementV3,
   LeanVmTxProof,
   encodeLeanVmStatementV1a,
   encodeLeanVmStatementV3,
+  leanVmKeyPrefix,
+  leanVmKeySetOfProtocolHash,
   leanVmPublicInput,
   leanVmStatementDigest,
   leanVmStatementV3Digest,
@@ -157,7 +160,23 @@ export type ZkVmTxProverConfig = {
   verifyAfterProve?: boolean;
   /** The TxStatement version the program commits to (default `v1a`). */
   statementVersion?: ZkVmStatementVersion;
+  /**
+   * The key set of a v3 statement's digest: `fr1` for the pq1-fr VM, `v1` otherwise. Default: the protocol hash
+   * scheme's ({@link leanVmKeySetOfProtocolHash}). A node verifying these proofs needs the same set (`LEANVM_KEYS`).
+   */
+  leanVmKeys?: LeanVmKeySet;
 };
+
+/**
+ * D of a v3 statement as the PXE commits to it (the tx program's public input), under `keys` (default: the protocol hash
+ * scheme's). Parses the statement with the node's decode rules first, so a statement the node would refuse throws.
+ */
+export function zkVmStatementV3Digest(
+  statementBytes: Buffer,
+  keys: LeanVmKeySet = leanVmKeySetOfProtocolHash(),
+): Buffer {
+  return leanVmStatementV3Digest(statementBytes, leanVmKeyPrefix(keys)).D;
+}
 
 /** Result of {@link ZkVmTxProver.prove}. */
 export type ZkVmTxProofOutput = {
@@ -245,7 +264,7 @@ export class ZkVmPackageTxProver implements ZkVmTxProver {
       const statement = leanVmStatementV3FromKernel(publicInputs, header);
       const statementBytes = encodeLeanVmStatementV3(statement);
       // Parses the bytes with the node's decode rules first, so a statement the node would refuse fails before proving.
-      const { D } = leanVmStatementV3Digest(statementBytes);
+      const D = zkVmStatementV3Digest(statementBytes, this.config.leanVmKeys);
       return {
         proved: { version, statement, publicInputs },
         statementBytes,

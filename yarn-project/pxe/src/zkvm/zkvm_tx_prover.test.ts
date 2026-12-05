@@ -1,9 +1,11 @@
 import { toBigIntLE } from '@aztec-labs/foundation/bigint-buffer';
 import { times } from '@aztec-labs/foundation/collection';
+import { setProtocolHashScheme } from '@aztec-labs/foundation/crypto/pq1fr';
 import { Fr } from '@aztec-labs/foundation/curves/bn254';
 import { PrivateKernelTailCircuitPublicInputs } from '@aztec-labs/stdlib/kernel';
 import { PrivateLog } from '@aztec-labs/stdlib/logs';
 import {
+  LEANVM_KEY_PREFIX_FR1,
   LEANVM_TX_PROOF_VERSION,
   type LeanVmStatementV1a,
   LeanVmTxProof,
@@ -18,8 +20,21 @@ import {
 } from '@aztec-labs/stdlib/proofs';
 import type { BlockHeader, PrivateExecutionResult, TxExecutionRequest } from '@aztec-labs/stdlib/tx';
 import { jest } from '@jest/globals';
+import { Buffer } from 'buffer';
+import { readFileSync } from 'fs';
+import { fileURLToPath } from 'url';
 
-import { type ZkVmModule, ZkVmPackageTxProver, type ZkVmTxHostSession } from './zkvm_tx_prover.js';
+import {
+  type ZkVmModule,
+  ZkVmPackageTxProver,
+  type ZkVmTxHostSession,
+  zkVmStatementV3Digest,
+} from './zkvm_tx_prover.js';
+
+/** The VM's own v3 statement and D under the pq1-fr keys (leanVM-bake baa5709c8a e_vectors_v3.json, `v3`). */
+const VM_FR1 = JSON.parse(
+  readFileSync(fileURLToPath(new URL('./fixtures/vm_fr1_statement_v3.json', import.meta.url)), 'utf8'),
+);
 
 const statement: LeanVmStatementV1a = {
   anchorHeaderHash: 1n,
@@ -179,6 +194,44 @@ describe('ZkVmPackageTxProver statement versions', () => {
     expect(parsed.header).toEqual(HEADER);
     expect(statementV3MatchesKernel(parsed, kernelFixture())).toEqual([]);
     expect(LeanVmTxProof.fromBuffer(proof.toBuffer()).equals(proof)).toBe(true);
+  });
+
+  describe('v3 key set from the protocol hash scheme', () => {
+    afterEach(() => setProtocolHashScheme(undefined));
+    const vmStatement = Buffer.from(VM_FR1.statement, 'hex');
+
+    it("under pq1fr the PXE's D of the VM's statement is the VM's D (fr1 keys)", () => {
+      setProtocolHashScheme('pq1fr');
+      expect(zkVmStatementV3Digest(vmStatement).toString('hex')).toBe(VM_FR1.D);
+      expect(VM_FR1.D).toBe('8ea2fb2538d9e2a8c1f70377c6889b7d440207ae166f31e830490334095d81ef');
+    });
+
+    it('under the default scheme D is unchanged (v1 keys)', () => {
+      expect(zkVmStatementV3Digest(vmStatement).toString('hex')).toBe(VM_FR1.D_v1_keys);
+      expect(zkVmStatementV3Digest(vmStatement)).toEqual(leanVmStatementV3Digest(vmStatement).D);
+    });
+
+    it('an explicit key set overrides the scheme', () => {
+      setProtocolHashScheme('pq1fr');
+      expect(zkVmStatementV3Digest(vmStatement, 'v1').toString('hex')).toBe(VM_FR1.D_v1_keys);
+      setProtocolHashScheme('poseidon2');
+      expect(zkVmStatementV3Digest(vmStatement, 'fr1').toString('hex')).toBe(VM_FR1.D);
+    });
+
+    it('under pq1fr the prover commits to D with the fr1 keys', async () => {
+      setProtocolHashScheme('pq1fr');
+      let publicInput: [bigint, bigint] | undefined;
+      const zkvm = fakeZkVm(new Uint8Array(32), undefined, [0n, 0n]);
+      zkvm.execute = (_p, pi, host) => {
+        publicInput = pi;
+        return { tape: Uint8Array.from(host.call('get_note', [1n], 2).map(Number)), cycles: 7 };
+      };
+      const prover = new ZkVmPackageTxProver(zkvm, { program: 'tx.py', sizeClass: 1, statementVersion: 'v3' });
+      const { proof } = await prover.prove(v3Host());
+      const fr1 = leanVmStatementV3Digest(proof.statement, LEANVM_KEY_PREFIX_FR1).D;
+      expect(publicInput).toEqual(leanVmPublicInput(toBigIntLE(fr1)));
+      expect(fr1).not.toEqual(leanVmStatementV3Digest(proof.statement).D);
+    });
   });
 
   it('v3: proveTxWithZkVm returns the host kernel public inputs, which match the proven statement', async () => {
