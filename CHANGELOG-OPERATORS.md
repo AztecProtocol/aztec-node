@@ -32,6 +32,18 @@ setting it starts with the default of 30s rather than the value it was given.
 
 ## Unreleased
 
+### leanVM client proofs: `LEANVM_VERIFIER_ADDON`, `LEANVM_PROGRAMS_FILE`, `LEANVM_STATEMENT_BINDING` (prototype)
+
+A node can verify leanVM tx proofs instead of Chonk proofs. Set `LEANVM_VERIFIER_ADDON` to the native addon built from leanVM-bake `crates/node_verifier_napi`, and `LEANVM_PROGRAMS_FILE` to a JSON list of the tx programs it accepts (`[{ "source": "tx.py", "classes": [1, 2], "expectedId": "0x..." }]`). `LEANVM_STATEMENT_BINDING` is `strict` (default) or `digest-only`, which the node refuses unless `LEANVM_ALLOW_DIGEST_ONLY=1` is also set (tests only: it trusts the proof's own range checks). With these set, the program set replaces the VK tree root in the p2p version, so the node only peers with nodes accepting the same programs. The node refuses to start if any `BAKE_*` variable is set. The gossip and req/resp tx size limit rises from 512 KB to 1 MB. Statements may be v1a, v2 (VM rev 4: 12 effect-group chains, which the node rebuilds from the tx) or v3 (the rev 4 VM's statement: items in full plus the block header; up to 128 KiB). v3 is test-only for now: the verifier refuses it unless `LEANVM_ALLOW_V3=1` is set, until the VM constrains fee payer, gas and expiry. `LEANVM_KEYS` picks the v2/v3 statement key set: `v1` or `fr1` for pq1-fr programs. It defaults to `fr1` when `AZTEC_PROTOCOL_HASH=pq1fr` and `v1` otherwise, and a pq1fr node set to `v1` refuses to start.
+
+**Migration:** none for a node that does not set `LEANVM_VERIFIER_ADDON`, apart from the larger tx size limit.
+
+### `P2P_MAX_PENDING_TX_BYTES`: byte cap on the pending tx pool
+
+New, default 0 (off). When set, the pool evicts its lowest-priority pending txs (and refuses lower-priority newcomers) to keep the pending txs' total serialized size under the cap, alongside `P2P_MAX_PENDING_TX_COUNT`. A leanVM tx is 0.3-0.4 MB, so a count of 1,000 alone could hold 400 MB.
+
+**Migration:** none.
+
 ### `PROVER_NODE_LEANVM_AGGREGATE` and `LEANVM_AGGREGATOR_BIN_PATH`: the prover node merges leanVM client proofs
 
 With `PROVER_NODE_EPOCH_PROOF=zkvm` and `PROVER_NODE_LEANVM_AGGREGATE=1`, the prover node merges each epoch's leanVM client proofs into one aggregate as its checkpoints arrive: every merge is a `LEANVM_MERGE` job at the broker, which prover agents run with the leanVM aggregator (`LEANVM_AGGREGATOR_BIN_PATH`, `LEANVM_AGGREGATOR_LIB`, `LEANVM_AGGREGATOR_THREADS`; each agent keeps one aggregator process). The epoch's input is then written by `PROVER_NODE_LEANVM_AGG_INPUT_BUILDER_BIN`. An agent without the aggregator configured fails `LEANVM_MERGE` jobs without retrying them.
