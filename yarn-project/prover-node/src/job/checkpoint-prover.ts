@@ -12,6 +12,7 @@ import type { ITxProvider } from '@aztec-labs/stdlib/interfaces/server';
 import type { BlockHeader, Tx, TxHash } from '@aztec-labs/stdlib/tx';
 
 import type { EpochInputFeeder } from '../epoch-builder/feeder.js';
+import type { LeanVmAggregator } from '../leanvm-agg/aggregator.js';
 import type { ProverNodeJobMetrics } from '../metrics.js';
 import { sliceMessagesPerBlock } from './slice-messages.js';
 
@@ -29,6 +30,8 @@ export type CheckpointProverDeps = {
    * transactions are gathered.
    */
   epochInputFeeder?: Pick<EpochInputFeeder, 'addTxs' | 'addCheckpoint'>;
+  /** Merges the epoch's leanVM client proofs as its checkpoints are accepted (the aggregate route). */
+  leanVmAggregator?: Pick<LeanVmAggregator, 'addCheckpoint'>;
   /**
    * Fired once when the prover's execution rejects for a genuine (non-cancel) reason — a gather or
    * epoch input builder fault. Useful for performing post mortem on failures.
@@ -302,6 +305,17 @@ export class CheckpointProver {
           return;
         }
       }
+      // After the feeder: it accepts checkpoints in chain order only, which is the order the aggregate chains them in.
+      this.deps.leanVmAggregator?.addCheckpoint(
+        this.epochNumber,
+        {
+          number: this.checkpoint.number,
+          archiveRoot: this.checkpoint.archive.root.toString(),
+          lastArchiveRoot: this.checkpoint.header.lastArchiveRoot.toString(),
+          lastBlock: this.checkpoint.blocks.at(-1)!.number,
+        },
+        this.checkpoint.blocks.flatMap(block => block.body.txEffects.map(effect => txs.get(effect.txHash.toString())!)),
+      );
 
       this.completed = true;
       const numTxs = this.checkpoint.blocks.reduce((acc, block) => acc + block.body.txEffects.length, 0);

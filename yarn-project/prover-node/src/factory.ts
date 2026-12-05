@@ -14,6 +14,7 @@ import { KeystoreManager } from '@aztec-labs/node-keystore';
 import { createL1TxUtilsFromSigners } from '@aztec-labs/node-lib/factories';
 import { type ProverClientConfig, type ProverClientUserConfig, createProverClient } from '@aztec-labs/prover-client';
 import { createAndStartProvingBroker } from '@aztec-labs/prover-client/broker';
+import type { EpochInputSource } from '@aztec-labs/prover-client/orchestrator';
 import {
   type ProverPublisherConfig,
   type ProverTxSenderConfig,
@@ -34,6 +35,7 @@ import { createPublicClient } from 'viem';
 import type { SpecificProverNodeConfig } from './config.js';
 import { EpochInputFeeder } from './epoch-builder/feeder.js';
 import { SUBMIT_EPOCH_PROOF_REFERENCE_SEND } from './gas_constants.js';
+import { LeanVmAggInputSource, LeanVmAggregator, binaryTranscoder } from './leanvm-agg/index.js';
 import { ProverNode } from './prover-node.js';
 import { ProverPublisherFactory } from './prover-publisher-factory.js';
 
@@ -93,12 +95,28 @@ export async function createProverNode(
 
   const broker = deps.broker ?? (await createAndStartProvingBroker(config, telemetry));
 
+  // The aggregate route: the aggregator's merges go through the prover client's broker facade, which exists once the
+  // client runs, and the epoch's input is the builder's with the aggregate in place of the transactions' proofs.
+  let leanVmAggregator: LeanVmAggregator | undefined;
+  let epochInputSource: EpochInputSource | undefined = epochInputFeeder;
+  if (epochInputFeeder && config.proverNodeLeanVmAggregate) {
+    if (!config.proverNodeLeanVmAggInputBuilderBin) {
+      throw new Error('PROVER_NODE_LEANVM_AGG_INPUT_BUILDER_BIN must be set with PROVER_NODE_LEANVM_AGGREGATE');
+    }
+    leanVmAggregator = new LeanVmAggregator(() => prover.getFacade());
+    epochInputSource = new LeanVmAggInputSource(
+      epochInputFeeder,
+      leanVmAggregator,
+      binaryTranscoder(config.proverNodeLeanVmAggInputBuilderBin),
+    );
+  }
+
   const prover = await createProverClient(
     proverClientConfig,
     worldStateSynchronizer,
     broker,
     telemetry,
-    epochInputFeeder,
+    epochInputSource,
   );
 
   const { l1RpcUrls: rpcUrls, l1ChainId: chainId } = config;
@@ -163,6 +181,7 @@ export async function createProverNode(
       'proverNodeDisableFullEpochProving',
       'proverNodeEpochProof',
       'proverNodeEpochBuilderBin',
+      'proverNodeLeanVmAggregate',
       'dataDirectory',
       'l1ChainId',
       'rollupVersion',
@@ -189,6 +208,7 @@ export async function createProverNode(
     delayer,
     dateProvider,
     epochInputFeeder,
+    leanVmAggregator,
   );
 }
 

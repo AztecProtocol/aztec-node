@@ -32,6 +32,12 @@ setting it starts with the default of 30s rather than the value it was given.
 
 ## Unreleased
 
+### `PROVER_NODE_LEANVM_AGGREGATE` and `LEANVM_AGGREGATOR_BIN_PATH`: the prover node merges leanVM client proofs
+
+With `PROVER_NODE_EPOCH_PROOF=zkvm` and `PROVER_NODE_LEANVM_AGGREGATE=1`, the prover node merges each epoch's leanVM client proofs into one aggregate as its checkpoints arrive: every merge is a `LEANVM_MERGE` job at the broker, which prover agents run with the leanVM aggregator (`LEANVM_AGGREGATOR_BIN_PATH`, `LEANVM_AGGREGATOR_LIB`, `LEANVM_AGGREGATOR_THREADS`; each agent keeps one aggregator process). The epoch's input is then written by `PROVER_NODE_LEANVM_AGG_INPUT_BUILDER_BIN`. An agent without the aggregator configured fails `LEANVM_MERGE` jobs without retrying them.
+
+**Migration**: none; off by default.
+
 ### `aztec start --prover-node --prover-broker` starts the broker in the prover node's process
 
 The combination was refused with "Starting a prover broker with --node, --sequencer, ... is not supported", because `--prover-node` implies `--node`. It now starts a prover node with an in-process proving broker, as `--prover-node` with `--prover-broker-url` already worked against a remote one. A broker next to `--sequencer`, `--p2p-bootstrap` or `--txe`, or next to a plain `--node` without `--prover-node`, is still refused.

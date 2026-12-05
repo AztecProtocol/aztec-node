@@ -61,6 +61,8 @@ export type SpecificProverNodeConfig = {
   proofSubmissionTargetAddress?: EthAddress;
   proverNodeEpochProof?: ProverNodeEpochProofMode;
   proverNodeEpochBuilderBin?: string;
+  proverNodeLeanVmAggregate?: boolean;
+  proverNodeLeanVmAggInputBuilderBin?: string;
 };
 
 export const specificProverNodeConfigMappings: ConfigMappingsType<SpecificProverNodeConfig> = {
@@ -147,6 +149,20 @@ export const specificProverNodeConfigMappings: ConfigMappingsType<SpecificProver
   proverNodeEpochBuilderBin: {
     env: 'PROVER_NODE_EPOCH_BUILDER_BIN',
     description: "Path of the aztec-epoch-builder binary. Required when PROVER_NODE_EPOCH_PROOF is 'zkvm'.",
+    defaultValue: undefined,
+  },
+  proverNodeLeanVmAggregate: {
+    env: 'PROVER_NODE_LEANVM_AGGREGATE',
+    description:
+      "With PROVER_NODE_EPOCH_PROOF 'zkvm': merge each epoch's leanVM client proofs into one aggregate as its " +
+      'checkpoints arrive (LEANVM_MERGE jobs), and prove the aggregate route of the epoch program.',
+    ...booleanConfigHelper(false),
+  },
+  proverNodeLeanVmAggInputBuilderBin: {
+    env: 'PROVER_NODE_LEANVM_AGG_INPUT_BUILDER_BIN',
+    description:
+      "Path of Turbo's leanvm-agg-epoch-input-builder, which writes the aggregate route's input. Required with " +
+      'PROVER_NODE_LEANVM_AGGREGATE.',
     defaultValue: undefined,
   },
 };

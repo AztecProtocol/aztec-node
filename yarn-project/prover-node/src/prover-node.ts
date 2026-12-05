@@ -54,6 +54,7 @@ import type { SpecificProverNodeConfig } from './config.js';
 import type { EpochInputFeeder } from './epoch-builder/feeder.js';
 import type { CheckpointProver, CheckpointProverTestHooks } from './job/checkpoint-prover.js';
 import type { EpochSessionHooks } from './job/epoch-session.js';
+import type { LeanVmAggregator } from './leanvm-agg/aggregator.js';
 import { ProverNodeJobMetrics, ProverNodeRewardsMetrics } from './metrics.js';
 import { ProofPublishingService } from './proof-publishing-service.js';
 import type { ProverPublisherFactory } from './prover-publisher-factory.js';
@@ -132,6 +133,7 @@ export class ProverNode implements L2BlockStreamEventHandler, ProverNodeApi, Tra
     private delayer?: Delayer,
     private readonly dateProvider: DateProvider = new DateProvider(),
     private readonly epochInputFeeder?: EpochInputFeeder,
+    private readonly leanVmAggregator?: LeanVmAggregator,
   ) {
     this.config = {
       proverNodePollingIntervalMs: 1_000,
@@ -165,6 +167,7 @@ export class ProverNode implements L2BlockStreamEventHandler, ProverNodeApi, Tra
         metrics: this.jobMetrics,
         txGatheringTimeoutMs: this.config.txGatheringTimeoutMs,
         epochInputFeeder: this.epochInputFeeder,
+        leanVmAggregator: this.leanVmAggregator,
         // A checkpoint prover that fails (a gather or epoch input builder fault) uploads a
         // post-mortem for its own checkpoint, independently of any session. Fire-and-forget.
         onFailed: prover => void this.tryUploadCheckpointFailure(prover),
@@ -424,6 +427,7 @@ export class ProverNode implements L2BlockStreamEventHandler, ProverNodeApi, Tra
     }
 
     const affected = this.checkpointStore.cancelAndRemoveAboveBlock(prunedToBlock.number);
+    this.leanVmAggregator?.prune(prunedToBlock.number);
     await this.epochInputFeeder
       ?.prune(prunedToBlock.number)
       .catch(err =>
@@ -554,6 +558,7 @@ export class ProverNode implements L2BlockStreamEventHandler, ProverNodeApi, Tra
    */
   private async expireEpoch(epoch: EpochNumber): Promise<void> {
     this.checkpointStore.reapExpired(epoch);
+    this.leanVmAggregator?.expire(epoch);
     await this.epochInputFeeder
       ?.expire(epoch)
       .catch(err => this.log.error(`Failed to abort the epoch input builder's runs up to epoch ${epoch}`, err));
@@ -640,6 +645,7 @@ export class ProverNode implements L2BlockStreamEventHandler, ProverNodeApi, Tra
       ).catch(err => this.log.warn(`Timed out stopping proof publishing service`, err));
     }
     await this.epochInputFeeder?.stop();
+    await this.leanVmAggregator?.stop();
     await this.checkpointStore.stop();
     await this.prover.stop();
     await tryStop(this.publisherFactory);
