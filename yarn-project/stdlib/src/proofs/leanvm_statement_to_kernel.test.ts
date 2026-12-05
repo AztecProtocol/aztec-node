@@ -107,4 +107,22 @@ describe('leanVmStatementToKernel', () => {
     const s = parseLeanVmStatementV1a(readFileSync(join(FIXTURES, 'txA.stmt')));
     expect(() => leanVmStatementToKernel(s, ctx)).toThrow(LeanVmKernelMapError);
   });
+
+  it('reduces values >= r when asked, lists them, and strict binding then fails exactly on those fields', () => {
+    const s = { ...statement(), noteHashes: [11n, Fr.MODULUS + 5n], privateLogs: [[31n, Fr.MODULUS]] };
+    const { publicInputs, reduced } = leanVmStatementToKernel(s, { ...ctx, outOfRange: 'reduce' });
+    expect(reduced).toEqual([
+      { field: 'noteHashes[1]', statement: Fr.MODULUS + 5n, kernel: 5n },
+      { field: 'privateLogs[0].fields[1]', statement: Fr.MODULUS, kernel: 0n },
+    ]);
+    expect(statementMatchesKernel(s, publicInputs)).toEqual(['noteHashes', 'privateLogs']);
+  });
+
+  it('reduces every out-of-range value of the txA fixture and nothing else disagrees', () => {
+    const s = parseLeanVmStatementV1a(readFileSync(join(FIXTURES, 'txA.stmt')));
+    const { publicInputs, reduced } = leanVmStatementToKernel(s, { ...ctx, outOfRange: 'reduce' });
+    expect(reduced.length).toBeGreaterThan(0);
+    const names = new Set(reduced.map(r => r.field.replace(/\[.*$/, '')));
+    expect(new Set(statementMatchesKernel(s, publicInputs))).toEqual(names);
+  });
 });

@@ -81,6 +81,7 @@ export async function createPXE(
     options.zkvm,
     undefined,
     createLogger('pxe:zkvm', { actor }),
+    async url => new Uint8Array(await (await fetch(url)).arrayBuffer()),
   );
 
   const pxeLogger = loggers.pxe ?? createLogger('pxe:service', { actor });

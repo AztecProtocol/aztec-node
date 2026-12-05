@@ -841,6 +841,7 @@ export class PXE {
       publicInputs,
       proof,
       stubbed,
+      reduced,
       cycles,
       timings: zkvmTimings,
     } = await proveTxWithZkVm(this.zkvm!, { txRequest, privateExecutionResult, anchorBlockHeader });
@@ -854,6 +855,11 @@ export class PXE {
       unaccounted: totalTime - (syncTime + proving),
     };
     this.log.debug(`zkVM proving completed in ${totalTime}ms`, { timings, zkvmTimings, cycles, stubbed });
+    if (reduced.length > 0) {
+      this.log.warn(`zkVM tx data carries ${reduced.length} statement values reduced mod r (digest-only binding)`, {
+        fields: reduced.map(r => r.field),
+      });
+    }
 
     const txProvingResult = new TxProvingResult(
       privateExecutionResult,

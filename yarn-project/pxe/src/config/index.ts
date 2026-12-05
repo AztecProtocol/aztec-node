@@ -24,7 +24,10 @@ export interface KernelProverConfig {
    * leanVM execute+prove of the tx program and attaches a LeanVmTxProof. Simulation always uses the kernel path.
    */
   proverBackend?: ProverBackend;
-  /** zkVM backend: the tx program (a path or URL for `loadProgram`). Required when `proverBackend` is `zkvm`. */
+  /**
+   * zkVM backend: where the tx program's zkDSL source is (a file path on servers, a URL in browsers); it is read and
+   * passed to `loadProgram` as text. Required when `proverBackend` is `zkvm` unless the entrypoint is given the source.
+   */
   zkvmTxProgram?: string;
   /** zkVM backend: ZK size class id the tx program was built for (leanVM-bake `zk_class::CLASSES`, 1 = c20). */
   zkvmSizeClass?: number;
@@ -32,7 +35,18 @@ export interface KernelProverConfig {
   zkvmLogInvRate?: number;
   /** zkVM backend: verify the proof locally before returning it. */
   zkvmVerifyAfterProve?: boolean;
+  /**
+   * zkVM backend: the statement binding of the nodes the tx goes to. `strict` (default) refuses statement values >=
+   * the BN254 modulus (spec S1). `digest-only` emits them reduced mod r in `Tx.data` (and logs them), for nodes in
+   * `LEANVM_STATEMENT_BINDING=digest-only` until client hashes are on pq1-fr. Never on a network.
+   */
+  zkvmStatementBinding?: ZkVmStatementBinding;
 }
+
+/** Statement bindings the zkVM backend can build `Tx.data` for. */
+export const ZKVM_STATEMENT_BINDINGS = ['strict', 'digest-only'] as const;
+/** See {@link KernelProverConfig.zkvmStatementBinding}. */
+export type ZkVmStatementBinding = (typeof ZKVM_STATEMENT_BINDINGS)[number];
 
 /** Tx proving backends of the PXE. */
 export const PROVER_BACKENDS = ['chonk', 'zkvm'] as const;
@@ -123,6 +137,11 @@ export const pxeConfigMappings: ConfigMappingsType<PXEConfig> = {
     env: 'PXE_ZKVM_VERIFY_AFTER_PROVE',
     description: 'zkVM backend: verify the proof locally before returning it',
     ...booleanConfigHelper(false),
+  },
+  zkvmStatementBinding: {
+    env: 'PXE_ZKVM_STATEMENT_BINDING',
+    description: 'zkVM backend: strict (refuse statement values >= r) or digest-only (emit them reduced; prototype)',
+    ...enumConfigHelper([...ZKVM_STATEMENT_BINDINGS], 'strict'),
   },
   syncChainTip: {
     env: 'PXE_SYNC_CHAIN_TIP',

@@ -10,6 +10,7 @@ import { getStandardHandshakeRegistry } from '@aztec-labs/standard-contracts/han
 import { getStandardMultiCallEntrypoint } from '@aztec-labs/standard-contracts/multi-call-entrypoint';
 import { getStandardPostQuantumPublicKeyRegistry } from '@aztec-labs/standard-contracts/post-quantum-public-key-registry';
 import type { AztecNode } from '@aztec-labs/stdlib/interfaces/client';
+import { readFile } from 'fs/promises';
 
 import type { PXEConfig } from '../../config/index.js';
 import { PXE } from '../../pxe.js';
@@ -98,6 +99,7 @@ export async function createPXE(
     // eslint-disable-next-line import-x/no-unresolved
     () => import('@aztec/zkvm'),
     createLogger('pxe:zkvm', { actor }),
+    path => readFile(path, 'utf8'),
   );
 
   const pxeLogger = loggers.pxe ?? createLogger('pxe:service', { actor });
