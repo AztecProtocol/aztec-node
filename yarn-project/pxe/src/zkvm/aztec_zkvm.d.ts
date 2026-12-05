@@ -13,7 +13,7 @@ declare module '@aztec/zkvm' {
   }
 
   /** Witness streams not yet migrated to host calls, by stream name. */
-  export type Streams = Record<string, Cell[]>;
+  export type Streams = Record<string, Cell[][]> | Array<[string, Cell[][]]>;
 
   /** A loaded (compiled and cached) program. */
   export interface ProgramHandle {
@@ -28,13 +28,14 @@ declare module '@aztec/zkvm' {
   export function execute(
     p: ProgramHandle,
     publicInput: [Cell, Cell],
-    host: HostCallbacks,
+    host: HostCallbacks | undefined,
     side?: Streams,
   ): { tape: Uint8Array; cycles: number };
   export function prove(
     p: ProgramHandle,
     tape: Uint8Array,
-    opts?: { logInvRate?: number; zk?: boolean; sizeClass?: number | string },
+    opts?: { logInvRate?: number; zk?: boolean; sizeClass?: number | string; side?: Streams },
   ): Promise<Uint8Array>;
+  export function parseWitness(witText: string): { side: Uint8Array; publicInput: [Cell, Cell] };
   export function verify(programId: Uint8Array, statement: Uint8Array, proof: Uint8Array): Promise<boolean>;
 }

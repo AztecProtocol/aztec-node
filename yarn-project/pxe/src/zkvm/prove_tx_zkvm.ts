@@ -11,13 +11,14 @@ import {
 } from '@aztec-labs/stdlib/proofs';
 import type { BlockHeader, PrivateExecutionResult, TxExecutionRequest } from '@aztec-labs/stdlib/tx';
 
-import type { ZkVmPxeContext } from './pxe_host_api.js';
 import {
   type CompiledCallProofOutput,
   type ZkVmCompiledCallBackend,
   ZkVmCompiledCallOnlyError,
   proveCompiledCallOfTx,
 } from './compiled_call.js';
+import { type CompiledTxReport, type ZkVmCompiledTxBackend, proveCompiledTx } from './compiled_tx.js';
+import type { ZkVmPxeContext } from './pxe_host_api.js';
 import type { ZkVmTxHostFactory, ZkVmTxProofOutput, ZkVmTxProver } from './zkvm_tx_prover.js';
 
 /** What the PXE needs to prove txs on the zkVM backend. */
@@ -30,6 +31,8 @@ export type ZkVmBackend = {
   statementBinding?: 'strict' | 'digest-only';
   /** Compiled-call mode: also prove the compiled program of one call and check its PCPI binding PXE-side. */
   compiledCall?: ZkVmCompiledCallBackend;
+  /** Compiled-tx mode: the tx is proven with the compiler's composed program of the simulated calls. */
+  compiledTx?: ZkVmCompiledTxBackend;
 };
 
 /** Output of {@link proveTxWithZkVm}. */
@@ -44,6 +47,8 @@ export type ZkVmTxProvingOutput = {
   timings: ZkVmTxProofOutput['timings'];
   /** The compiled-call proof, in compiled-call mode. */
   compiledCall?: CompiledCallProofOutput;
+  /** The compose/prove report, in compiled-tx mode. */
+  compiledTx?: CompiledTxReport;
 };
 
 /**
@@ -62,6 +67,24 @@ export async function proveTxWithZkVm(
     pxe?: ZkVmPxeContext;
   },
 ): Promise<ZkVmTxProvingOutput> {
+  if (backend.compiledTx) {
+    const { proof, statement, report } = await proveCompiledTx(backend.compiledTx, args);
+    const { publicInputs, stubbed, reduced } = leanVmStatementToKernel(statement, {
+      anchorBlockHeader: args.anchorBlockHeader,
+      vkTreeRoot: backend.compiledTx.vkTreeRoot,
+      outOfRange: backend.statementBinding === 'digest-only' ? 'reduce' : 'refuse',
+    });
+    const { execute, prove, verify } = report.timings;
+    return {
+      publicInputs,
+      proof,
+      stubbed,
+      reduced,
+      cycles: report.cycles,
+      timings: { execute, prove, verify },
+      compiledTx: report,
+    };
+  }
   let compiledCall: CompiledCallProofOutput | undefined;
   if (backend.compiledCall) {
     compiledCall = await proveCompiledCallOfTx(backend.compiledCall, args.privateExecutionResult);

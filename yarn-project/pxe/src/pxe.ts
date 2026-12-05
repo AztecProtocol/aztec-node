@@ -845,6 +845,7 @@ export class PXE {
       cycles,
       timings: zkvmTimings,
       compiledCall,
+      compiledTx,
     } = await proveTxWithZkVm(this.zkvm!, {
       txRequest,
       privateExecutionResult,
@@ -874,6 +875,20 @@ export class PXE {
         proofBytes: compiledCall.proof.length,
         pcpiFields: compiledCall.pcpiFields,
         verified: compiledCall.verified,
+      });
+    }
+    if (compiledTx) {
+      this.log.info(`zkVM tx proved with the composed program of the simulated calls (compiled-tx)`, {
+        programId: compiledTx.programId,
+        D: compiledTx.D,
+        calls: compiledTx.calls,
+        dec: compiledTx.dec.dec,
+        decReason: compiledTx.dec.reason,
+        cycles: compiledTx.cycles,
+        proofBytes: compiledTx.proofBytes,
+        sizeClass: compiledTx.sizeClass,
+        composeMs: compiledTx.timings.compose,
+        workDir: compiledTx.composed.dir,
       });
     }
     if (reduced.length > 0) {

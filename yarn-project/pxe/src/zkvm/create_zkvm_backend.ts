@@ -1,8 +1,11 @@
 import type { Logger } from '@aztec-labs/foundation/log';
+import { getVKTreeRoot } from '@aztec-labs/noir-protocol-circuits-types/vk-tree';
+import { protocolContractsHash } from '@aztec-labs/protocol-contracts';
 import { FunctionSelector } from '@aztec-labs/stdlib/abi';
 
 import type { KernelProverConfig } from '../config/index.js';
 import type { ZkVmCompiledCallBackend, ZkVmCompiledCallModule } from './compiled_call.js';
+import type { ZkVmTxComposer } from './compiled_tx.js';
 import type { ZkVmBackend } from './prove_tx_zkvm.js';
 import { type ZkVmModule, ZkVmPackageTxProver, type ZkVmTxHostFactory } from './zkvm_tx_prover.js';
 
@@ -16,6 +19,8 @@ export type ZkVmCreationOptions = {
   program?: string | Uint8Array;
   /** Compiled-call mode (`zkvmMode: 'compiled-call'`): lowers and proves the target call's compiled program. */
   compiledCall?: ZkVmCompiledCallModule;
+  /** Compiled-tx mode (`zkvmMode: 'compiled-tx'`): composes the simulated calls into the tx program. */
+  compiledTx?: ZkVmTxComposer;
 };
 
 function compiledCallBackend(
@@ -61,6 +66,35 @@ export async function createZkVmBackend(
 ): Promise<ZkVmBackend | undefined> {
   if (config.proverBackend !== 'zkvm') {
     return undefined;
+  }
+  if (config.zkvmMode === 'compiled-tx') {
+    if (!options?.compiledTx) {
+      throw new Error(`PXE zkvmMode 'compiled-tx' needs options.zkvm.compiledTx (the compiler's tx composer)`);
+    }
+    let zkvm = options.module;
+    if (!zkvm) {
+      if (!loadModule) {
+        throw new Error(`PXE proverBackend 'zkvm' needs options.zkvm.module in this environment`);
+      }
+      zkvm = await loadModule();
+    }
+    // The composed program replaces the tx program and its host session: no tx program or host factory is used.
+    return {
+      prover: NO_TX_PROVER,
+      hostFactory: options.hostFactory ?? NO_TX_HOST,
+      statementBinding: config.zkvmStatementBinding,
+      compiledTx: {
+        composer: options.compiledTx,
+        zkvm,
+        stub: config.zkvmCompiledTxStub ?? [],
+        sizeClass: config.zkvmSizeClass ?? 0,
+        minLog: config.zkvmMinLog,
+        logInvRate: config.zkvmLogInvRate,
+        verifyAfterProve: config.zkvmVerifyAfterProve,
+        protocolContractsHash,
+        vkTreeRoot: getVKTreeRoot(),
+      },
+    };
   }
   const compiledOnly =
     config.zkvmMode === 'compiled-call' && options?.program === undefined && config.zkvmTxProgram === undefined;
