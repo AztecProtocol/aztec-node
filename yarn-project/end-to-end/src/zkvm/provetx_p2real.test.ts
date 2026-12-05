@@ -338,8 +338,14 @@ function summarizeCalls(
 
     const zkvm = (await import(pathToFileURL(process.env.ZKVM_E2E_PKG!).href)) as ZkVmModule & {
       initThreads?: (n: number) => number;
+      configureVerifier?: (c: { classes: number[] }) => void;
     };
     zkvm.initThreads?.(Number(process.env.ZKVM_E2E_THREADS ?? 8));
+    // The local verify-after-prove checks a classed proof under the same class policy the node uses.
+    const sizeClass = Number(process.env.PXE_ZKVM_SIZE_CLASS ?? 0);
+    if (sizeClass > 0) {
+      zkvm.configureVerifier?.({ classes: [sizeClass] });
+    }
     // Stand-in: the v1a statement is gen.py's (the host would compute it as the guest does; pxe-host has no statement
     // builder yet). The host answers come from the PXE only.
     const statementBytes = readFileSync(`${TX}.stmt`);
